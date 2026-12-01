@@ -35,6 +35,7 @@ export const EVENT_KINDS = [
   'verify_folded',
   'seat_limited',
   'seat_past_line',
+  'owed',
 ] as const;
 
 export type EventKind = (typeof EVENT_KINDS)[number];

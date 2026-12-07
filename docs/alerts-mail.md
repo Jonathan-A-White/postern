@@ -30,6 +30,11 @@
     when its subject has "transaction": a statement, a payment received, a promotion or a security notice is `unread`. But
     exactly $1.00 at a fuel seller (GAS or FUEL in the merchant's name, or a pump brand at its start) is a gas pump's
     pre-authorisation, `hold` with the same fields, which sends no push (`alerts.IsPumpHold`). So is exactly $1.00 at GOOGLE*GPAY TEMP, a Google Pay card check (`alerts.IsCardCheckHold`; `alerts.IsHold` asks both).
+  - Target Circle Card (RedCard) alerts, "Your Target Circle Card transaction exceeds $1.00" from
+    TargetCard.Services@mycirclecard.target.com: `charge` (or `hold`, by the same rule) with `amount` and `merchant` from "A
+    transaction of $x at <merchant> has been approved", `last4` from "Card ending in", and the mail's Date as `when`
+    (the mail names no time). A target.com mail whose subject lacks "transaction", or a forward from another address whose
+    subject is not Target's, or one without that sentence, is `unread`.
   - PNC's "You sent a Zelle payment to ..." mail (from pnc.com): `zelle-sent` with the payee as `merchant`, `amount`,
     the account's `last4`, the payment date as `when` and the `memo`; PNC's "A $X deposit was credited to your
     account." mail: `deposit` with the payer ("Deposit made by") as `merchant`, `amount`, `last4` and the date as
@@ -76,7 +81,7 @@
     address too), or another subject from that address, is `unread`. The log says `posted a service-recording alert`.
   - Anything else: `unread` with its subject only. When the sender or subject of an unread mail nearly fit a
     parser (a sermon-notes subject from another domain, a recording subject from another sender, a subsplash.com mail with another subject, a mail from chase.com,
-    citi.com, pnc.com or amazon.com that gave no amount, payee or order number, or that was not a transaction, or that cancels, refunds or returns an order) the log says so in one line:
+    citi.com, target.com, pnc.com or amazon.com that gave no amount, payee or order number, or that was not a transaction, or that cancels, refunds or returns an order) the log says so in one line:
     `a mail is unread; the checks that nearly fit it failed: sermon notes: sender's domain "example.com", not
     subsplash.com; ...`. Each note is a fixed phrase and at most the sender's domain; no token, address, subject,
     body, amount, merchant or account is ever logged. A mail that some parser reads logs nothing of this kind.

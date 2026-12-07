@@ -103,7 +103,7 @@ func Parse(raw []byte) Facts {
 	unread := Facts{Kind: alerts.KindUnread, Subject: cut(subject)}
 	m := mailView{subject: subject, from: senderDomain(msg.Header.Get("From")), addr: senderAddress(msg.Header.Get("From")), date: mailDate(msg.Header), misses: new([]string)}
 	m.lines = textLines(msg.Header.Get("Content-Type"), msg.Header.Get("Content-Transfer-Encoding"), msg.Body)
-	for _, parse := range []func(mailView) (Facts, bool){parseChase, parseCiti, parsePNCZelleSent, parsePNCDeposit, parseAmazon, parseGmailConfirm, parseSermonNotes, parseServiceRecording} {
+	for _, parse := range []func(mailView) (Facts, bool){parseChase, parseCiti, parseTarget, parsePNCZelleSent, parsePNCDeposit, parseAmazon, parseGmailConfirm, parseSermonNotes, parseServiceRecording} {
 		if facts, ok := parse(m); ok {
 			if facts.Kind == alerts.KindSermonNotes {
 				facts.Notes, facts.NotesWhy = sermonNotesPDF(raw)
@@ -246,6 +246,50 @@ func parseCiti(m mailView) (Facts, bool) {
 	if f.Amount == "" {
 		m.miss("citi", "no amount")
 		return Facts{}, false
+	}
+	f.Kind = cardKind(f)
+	return f, true
+}
+
+// ---- Target Circle Card ----------------------------------------------------
+
+var (
+	targetSubject  = regexp.MustCompile(`(?i)\bTarget Circle(?:\(TM\)|\x{2122})? Card transaction exceeds \$`)
+	targetSentence = regexp.MustCompile(`(?i)\bA transaction of \$([0-9,]+\.\d{2}) at (.+?) has been approved\b`)
+	targetEnding   = regexp.MustCompile(`(?i)\bCard ending in:?\s*(\d{4})\b`)
+)
+
+// parseTarget reads a Target Circle Card (RedCard) charge alert, sent from TargetCard.Services@mycirclecard.target.com
+// with the subject "Your Target Circle Card transaction exceeds $1.00": "For Target Circle Card ending in 1234",
+// then "A transaction of $41.27 at TARGET 0001 555 0100 has been approved on your Target Circle Card." (mw-mr4xgrw.20).
+// The mail names no time, so its when is the mail's Date; the cardholder's name in "Hello ...," is never read.
+// A target.com sender needs only "transaction" in the subject; any other sender (a forward) needs Target's whole subject.
+// The sentence may wrap anywhere, so the text is read joined.
+//
+// Sweep (mw-6ww.148.9): the amount is the one in the "A transaction of $x at ..." sentence, not a label's value, and the
+// subject's "$1.00" is a threshold the sentence never reads.
+func parseTarget(m mailView) (Facts, bool) {
+	if m.fromDomain("target.com") {
+		if !strings.Contains(strings.ToLower(m.subject), "transaction") {
+			m.miss("target", "subject is not a transaction alert")
+			return Facts{}, false
+		}
+	} else if !targetSubject.MatchString(m.subject) {
+		return Facts{}, false
+	}
+	text := strings.Join(m.lines, " ")
+	s := targetSentence.FindStringSubmatch(text)
+	if s == nil {
+		m.miss("target", "no transaction sentence")
+		return Facts{}, false
+	}
+	f := Facts{Kind: alerts.KindCharge, Amount: money(s[1]), Merchant: strings.TrimSpace(s[2]), When: m.date}
+	if f.Amount == "" || f.Merchant == "" {
+		m.miss("target", "no amount")
+		return Facts{}, false
+	}
+	if e := targetEnding.FindStringSubmatch(text); e != nil {
+		f.Last4 = e[1]
 	}
 	f.Kind = cardKind(f)
 	return f, true

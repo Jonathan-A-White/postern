@@ -41,6 +41,8 @@ func TestCardAlertsYieldAmountMerchantLast4AndWhen(t *testing.T) {
 		{"chase-amazon.eml", Facts{Kind: alerts.KindCharge, Amount: "42.17", Merchant: "AMAZON MKTPLACE PMTS", Last4: "1234", When: "2026-10-21T03:12:00-04:00"}},
 		{"citi.eml", Facts{Kind: alerts.KindCharge, Amount: "187.53", Merchant: "EXAMPLE OUTFITTERS NEW YORK USA", Last4: "4321", When: "2026-10-31T16:53:00-04:00"}},
 		{"citi-costco.eml", Facts{Kind: alerts.KindCharge, Amount: "76.25", Merchant: "EXAMPLE CLUB *ANNUAL RENEWAL 800-555-0100 US", Last4: "8765", When: "2026-11-01T08:18:00-05:00"}},
+		// Target's mail has no time of its own: its when is the mail's Date.
+		{"target.eml", Facts{Kind: alerts.KindCharge, Amount: "41.27", Merchant: "EXAMPLE STORE 0001 555 0100", Last4: "2468", When: "2026-12-08T10:14:00-05:00"}},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			if got := Parse(fixture(t, tc.file)); got != tc.want {
@@ -800,6 +802,10 @@ func TestAMailThatNearlyFitsAParserButIsUnreadLogsWhichCheckFailed(t *testing.T)
 			`pnc deposit: subject has no "deposit"`},
 		{"pnc deposit, no amount", mailOf("pncalerts@pnc.com", "A deposit was credited to your account.", "Deposit made by: SOMEONE", "Account ending in: x1234"),
 			"pnc deposit: no amount"},
+		{"target, no transaction sentence", mailOf("TargetCard.Services@mycirclecard.target.com", "Your Target Circle Card transaction exceeds $1.00", "For Target Circle Card ending in 2468"),
+			"target: no transaction sentence"},
+		{"target, another subject", mailOf("TargetCard.Services@mycirclecard.target.com", "Your Target Circle Card statement is ready", "For Target Circle Card ending in 2468"),
+			"target: subject is not a transaction alert"},
 		{"amazon, no order id", mailOf("auto-confirm@amazon.com", "Ordered: Widget", "Order # 12-34", "Grand Total: $25.00"),
 			"amazon: no order number"},
 	} {
@@ -826,7 +832,7 @@ func TestAMailThatNearlyFitsAParserButIsUnreadLogsWhichCheckFailed(t *testing.T)
 // A mail that is read, one no parser nearly fits, and a mail that one parser
 // misses but another reads, log nothing of this kind.
 func TestOnlyAMailThatNearlyFitsAndIsUnreadLogsAMiss(t *testing.T) {
-	for _, file := range []string{"subsplash-notes.eml", "whiteplains-recording.eml", "chase.eml", "chase-amazon.eml", "citi.eml", "citi-costco.eml", "chase-gas-hold.eml", "citi-gas-hold.eml", "chase-gpay-hold.eml", "citi-gpay-hold.eml", "pnc-zelle-sent.eml", "pnc-deposit.eml", "amazon-order.eml", "unknown.eml"} {
+	for _, file := range []string{"subsplash-notes.eml", "whiteplains-recording.eml", "chase.eml", "chase-amazon.eml", "citi.eml", "citi-costco.eml", "chase-gas-hold.eml", "citi-gas-hold.eml", "chase-gpay-hold.eml", "citi-gpay-hold.eml", "target.eml", "pnc-zelle-sent.eml", "pnc-deposit.eml", "amazon-order.eml", "unknown.eml"} {
 		if _, logged := parseLogged(t, fixture(t, file)); logged != "" {
 			t.Errorf("%s: logged %q, want nothing", file, logged)
 		}
@@ -1117,6 +1123,55 @@ func TestANonChargeMailFromABankOrChurchSenderIsUnread(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if got := Parse(raw); got.Kind != alerts.KindUnread {
 				t.Fatalf("Parse = %+v, want unread", got)
+			}
+		})
+	}
+}
+
+// Target's alert is read by its sender (any target.com host, in any case) or, when the From is not Target's,
+// by its subject; either way the body must say "A transaction of $x at <merchant> has been approved".
+func TestATargetAlertIsReadWhateverTheCaseOfItsSenderAndWhoeverForwardedIt(t *testing.T) {
+	mailOf := func(from, subject string, body ...string) []byte {
+		return []byte("Date: Tue, 8 Dec 2026 10:14:00 -0500\r\nFrom: x <" + from + ">\r\nSubject: " + subject + "\r\nContent-Type: text/plain\r\n\r\n" + strings.Join(body, "\r\n") + "\r\n")
+	}
+	want := Facts{Kind: alerts.KindCharge, Amount: "41.27", Merchant: "EXAMPLE STORE 0001", Last4: "2468", When: "2026-12-08T10:14:00-05:00"}
+	body := []string{"For Target Circle Card ending in 2468", "Hello PAT,", "A transaction of $41.27 at EXAMPLE STORE 0001 has been", "approved on your Target Circle(TM) Card."}
+	for name, raw := range map[string][]byte{
+		"upper-case sender":          mailOf("TARGETCARD.SERVICES@MYCIRCLECARD.TARGET.COM", "Your Target Circle Card transaction exceeds $1.00", body...),
+		"a body on one line":         mailOf("targetcard.services@mycirclecard.target.com", "Your Target Circle Card transaction exceeds $5.00", "For Target Circle Card ending in 2468", "A transaction of $41.27 at EXAMPLE STORE 0001 has been approved on your Target Circle(TM) Card."),
+		"forwarded, other From":      mailOf("pat@example.com", "Fwd: Your Target Circle Card transaction exceeds $1.00", body...),
+		"another From, same subject": mailOf("pat@example.com", "Your Target Circle Card transaction exceeds $1", body...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := Parse(raw); got != want {
+				t.Fatalf("Parse =\n %+v\nwant\n %+v", got, want)
+			}
+		})
+	}
+}
+
+// A Target mail that is not a transaction alert, or whose body does not say one, is unread with its subject only:
+// a statement, a promotion, a security notice, an alert with no amount, and a mail of another sender whose subject
+// is not Target's.
+func TestAnUnrecognisedTargetMailIsUnreadWithItsSubjectOnly(t *testing.T) {
+	mailOf := func(from, subject string, body ...string) []byte {
+		return []byte("Date: Tue, 8 Dec 2026 10:14:00 -0500\r\nFrom: x <" + from + ">\r\nSubject: " + subject + "\r\nContent-Type: text/plain\r\n\r\n" + strings.Join(body, "\r\n") + "\r\n")
+	}
+	const sender = "TargetCard.Services@mycirclecard.target.com"
+	for name, tc := range map[string]struct {
+		raw     []byte
+		subject string
+	}{
+		"statement ready":                 {mailOf(sender, "Your Target Circle Card statement is ready", "For Target Circle Card ending in 2468", "A transaction of $41.27 at EXAMPLE STORE 0001 has been approved on your Target Circle(TM) Card."), "Your Target Circle Card statement is ready"},
+		"promotion":                       {mailOf("offers@target.com", "5% off this week", "A transaction of $41.27 at EXAMPLE STORE 0001 has been approved"), "5% off this week"},
+		"security notice":                 {mailOf(sender, "Security alert: your password changed", "Amount $41.27"), "Security alert: your password changed"},
+		"alert with no sentence":          {mailOf(sender, "Your Target Circle Card transaction exceeds $1.00", "For Target Circle Card ending in 2468", "Hello PAT,", "See your account."), "Your Target Circle Card transaction exceeds $1.00"},
+		"alert with no amount":            {mailOf(sender, "Your Target Circle Card transaction exceeds $1.00", "A transaction of at EXAMPLE STORE 0001 has been approved on your Target Circle(TM) Card."), "Your Target Circle Card transaction exceeds $1.00"},
+		"another sender, another subject": {mailOf("pat@example.com", "Lunch?", "A transaction of $41.27 at EXAMPLE STORE 0001 has been approved on your Target Circle(TM) Card."), "Lunch?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, want := Parse(tc.raw), (Facts{Kind: alerts.KindUnread, Subject: tc.subject}); got != want {
+				t.Fatalf("Parse = %+v, want %+v", got, want)
 			}
 		})
 	}

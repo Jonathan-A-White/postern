@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.149",
+    "date": "2026-12-08",
+    "story": "mw-mr4xgrw.20",
+    "kind": "new",
+    "text": "A Target Circle Card purchase alert is now read like the Chase and Citi ones, with its amount, store and card."
+  },
+  {
     "version": "0.8.139",
     "date": "2026-11-20",
     "story": "mw-gq6.1570",

@@ -94,7 +94,11 @@ export function FactoryPulse({ index, now = new Date() }: { index: ViewIndex; no
         <div className="no-scrollbar flex gap-2 overflow-x-auto">
           {hosts.map((host) => {
             const synced = host.last_sync ? new Date(host.last_sync) : undefined;
-            const stale = !synced || now.getTime() - synced.getTime() > STALE_MS;
+            // mw-gq6.1963: a host that gives way to him at its screen says so (mw's own chip words) and is not red.
+            const givesWay = !!host.gives_way || !!host.chip;
+            const stale = !givesWay && (!synced || now.getTime() - synced.getTime() > STALE_MS);
+            const age = synced ? relativeTime(synced, now) : 'never';
+            const shown = givesWay ? host.chip || `gives way (${host.gives_way})` : age;
             return (
               <span
                 key={host.name}
@@ -106,7 +110,7 @@ export function FactoryPulse({ index, now = new Date() }: { index: ViewIndex; no
               >
                 <Icon name="host" size={14} />
                 <span className="font-medium text-fg">{host.name}</span>
-                {synced ? relativeTime(synced, now) : 'never'}
+                {shown}
               </span>
             );
           })}

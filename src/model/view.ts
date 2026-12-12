@@ -104,6 +104,12 @@ export interface UpNextStory {
 export interface HostState {
   name: string;
   last_sync: string;
+  /** mw-gq6.1962: why this host gives way to him at its screen (e.g. 'windows-unlock'); absent from an older mw's view or when it does not. */
+  gives_way?: string;
+  /** mw-gq6.1962: the chip's words for a host that gives way, 'gives way (<reason>)'; drawn in place of the age. */
+  chip?: string;
+  /** mw-gq6.1962: true only for a host silent past the stale limit that does not give way; absent from an older mw's view. */
+  down?: boolean;
   /** §11: the first stories a dispatch on this host would start, in its start order; absent from an older mw's view or when none is ready. */
   up_next?: UpNextStory[];
 }
@@ -357,7 +363,16 @@ export function decodeView(text: string): View {
         .filter((host): host is Record<string, unknown> => host !== undefined && typeof host.name === 'string')
         .map((host) => {
           const upNext = decodeUpNext(host.up_next);
-          return { name: str(host.name), last_sync: str(host.last_sync), ...(upNext.length > 0 ? { up_next: upNext } : {}) };
+          const givesWay = str(host.gives_way);
+          const chip = str(host.chip);
+          return {
+            name: str(host.name),
+            last_sync: str(host.last_sync),
+            ...(givesWay ? { gives_way: givesWay } : {}),
+            ...(chip ? { chip } : {}),
+            ...(typeof host.down === 'boolean' ? { down: host.down } : {}),
+            ...(upNext.length > 0 ? { up_next: upNext } : {}),
+          };
         })
     : [];
   const seq = typeof raw.seq === 'number' && Number.isFinite(raw.seq) ? raw.seq : undefined;

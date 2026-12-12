@@ -825,6 +825,12 @@ events say. A number; optional, and absent from an older mw's view. The app comp
 with seqs (a one-tap action waits on it, §13), never `written_at` with its own clock, which
 is the host's time and may differ from the phone's by minutes.
 
+`hosts[].gives_way`, `hosts[].chip`, `hosts[].down` — optional, on a host (mw-gq6.1962): `gives_way` is the reason the
+host gives way to him at its screen (e.g. `windows-unlock`), `chip` is `gives way (<reason>)`, and `down` is true only
+for a host silent past the stale limit that does not give way. The Map's host chip shows `chip` in place of the age
+and drops its red border when `gives_way` or `chip` is set; with none of them (an older mw's view) it draws the
+age, red when over 20 minutes, as before.
+
 `hosts[].up_next` — optional, on a host: the first three stories a dispatch on that host would start,
 in its start order (`mw queue`), each `{ "id": "<full bead id>", "title": "<title>" }`. Omitted when
 none is ready, and absent from an older mw's view; the app then shows nothing. A story may carry an

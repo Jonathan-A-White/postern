@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.150",
+    "date": "2026-12-12",
+    "story": "mw-gq6.1963",
+    "kind": "fixed",
+    "text": "a computer that gives way to you at its own screen now says so on the Map, instead of showing a red hours-ago age."
+  },
+  {
     "version": "0.8.149",
     "date": "2026-12-08",
     "story": "mw-mr4xgrw.20",

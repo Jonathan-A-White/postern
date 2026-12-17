@@ -4,6 +4,7 @@
 import '@testing-library/react/dont-cleanup-after-each';
 import { render, screen, cleanup, within, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { BeadScreen } from '../../src/cockpit/BeadScreen';
@@ -11,6 +12,7 @@ import { TalkScreen } from '../../src/cockpit/TalkScreen';
 import { Shell } from '../../src/cockpit/Shell';
 import { db } from '../../src/data/db';
 import { viewRepo } from '../../src/data/repositories';
+import { barFloor, barInsetCss, barInsetPx } from '../../src/ui/barInset';
 import { fixtureView } from '../../tests/support/cockpit-fixture';
 
 const BEAD = 'mw-f758y.30.4';
@@ -129,7 +131,7 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
   });
 
-  Scenario("mw-6yhrp1: the inset every bar at the foot keeps is never less than a three-button bar's 48 px", ({ Given, Then, And }) => {
+  Scenario("mw-6yhrp1: the inset every bar at the foot keeps is never less than a three-button bar's 48 px when that bar covers the window", ({ Given, Then, And }) => {
     // Android Chrome with three-button navigation reports env(safe-area-inset-bottom) as 0 and still draws its bar over the page
     // (the real proof is tests/e2e/bottom-bar.spec.ts); jsdom has no env(), so this reads the rule and where it is used.
     const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -137,7 +139,7 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     Given("the app's stylesheet", () => {
       css = read('../../src/index.css');
     });
-    Then("the bottom inset is the phone's reported one or 48 px, whichever is more", () => {
+    Then("the bottom inset starts as the phone's reported one or 48 px, whichever is more", () => {
       expect(css).toMatch(/--pc-bar-inset:\s*max\(env\(safe-area-inset-bottom\),\s*48px\)/);
       expect(css).toMatch(/\.pb-safe\s*{\s*padding-bottom:\s*var\(--pc-bar-inset\)/);
       expect(css).toMatch(/\.mb-safe\s*{\s*margin-bottom:\s*var\(--pc-bar-inset\)/);
@@ -148,6 +150,37 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       expect(read('../../src/cockpit/Composer.tsx')).toContain("wide && 'pb-safe'");
       expect(read('../../src/ui/toast.tsx')).toContain('var(--pc-bar-inset)');
       expect(css).not.toMatch(/padding-bottom:\s*env\(safe-area-inset-bottom\)/);
+    });
+  });
+  Scenario("mw-6ww.191: the 48 px floor is kept only when the phone's own bar covers the window, not when it sits below it", ({ Given, When, Then, And }) => {
+    // The e2e proof is tests/e2e/bottom-bar.spec.ts (the bar's foot is the window's foot when the phone's bar is below it); the rule
+    // itself is src/ui/barInset, and the page starts it in src/main.tsx.
+    let screenHeight = 0;
+    let covered: { innerHeight: number; screenHeight: number } | undefined;
+    let below: { innerHeight: number; screenHeight: number } | undefined;
+    Given('a phone screen 915 px tall', () => {
+      screenHeight = 915;
+    });
+    When("the window reaches the screen's foot, the phone's bar is over it", () => {
+      covered = { innerHeight: 915, screenHeight };
+    });
+    Then("the bottom inset is the phone's reported one or 48 px, whichever is more", () => {
+      expect(barFloor(covered!)).toBe(48);
+      expect(barInsetCss(covered!)).toBe('max(env(safe-area-inset-bottom), 48px)');
+    });
+    When("the window ends 48 px above the screen's foot, the phone's bar is below it", () => {
+      below = { innerHeight: 867, screenHeight };
+    });
+    Then("the bottom inset is the phone's reported one alone, with no floor", () => {
+      expect(barFloor(below!)).toBe(0);
+      expect(barInsetCss(below!)).toBe('env(safe-area-inset-bottom)');
+    });
+    And('a reported 34 px inset is kept both ways', () => {
+      expect(barInsetPx({ ...covered!, bottomInset: 34 })).toBe(48);
+      expect(barInsetPx({ ...below!, bottomInset: 34 })).toBe(34);
+    });
+    And('the page starts watching the window, so a turn or a resize sets the inset again', () => {
+      expect(readFileSync(join(process.cwd(), 'src/main.tsx'), 'utf8')).toContain("watchBarInset({ property: '--pc-bar-inset' })");
     });
   });
 });

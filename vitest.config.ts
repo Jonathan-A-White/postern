@@ -8,6 +8,8 @@ const MAIN_INCLUDE = [
   'tests/unit/**/*.test.tsx',
   'features/steps/**/*.steps.ts',
   'features/steps/**/*.steps.tsx',
+  // Self-contained pieces carry their own tests beside them (src/ui/barInset, mw-6ww.191).
+  'src/ui/barInset/**/*.test.ts',
 ];
 
 // Every test file that runs a real vite build.

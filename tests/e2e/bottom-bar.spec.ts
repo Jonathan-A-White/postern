@@ -88,3 +88,23 @@ test('the sidebar keeps its live badge above the phone navigation bar at a wide 
     expect(badge.y + badge.height, `${name}: the live badge's foot (px) against the system bar's top edge`).toBeLessThanOrEqual(VISIBLE_BOTTOM);
   }
 });
+
+// mw-6ww.191: the other way the phone draws its bar. His phone with three-button navigation today (Governor, 2026-12-17): the window
+// ends ABOVE the system bar, which sits below it, over nothing of the page. The page can see that by its window being shorter than the
+// screen (867 of 915), so no floor is wanted: the Places bar's foot is the window's foot, not 48 px above it with an empty gap between.
+test.describe('the phone navigation bar below the window, not over it (mw-6ww.191)', () => {
+  test.use({ viewport: { width: SCREEN.width, height: VISIBLE_BOTTOM }, contextOptions: { screen: SCREEN } });
+
+  test('the Places bar ends at the window foot on every screen that shows it, with no empty gap under it', async ({ page }) => {
+    await unlock(page);
+    expect(await page.evaluate(() => [window.innerHeight, window.screen.height]), 'the model: a window above the system bar').toEqual([VISIBLE_BOTTOM, SCREEN.height]);
+    for (const [name, url] of SCREENS) {
+      await page.goto(url);
+      const bar = page.getByRole('navigation', { name: 'Places' });
+      await expect(bar, `${name}: the Places bar is shown`).toBeVisible();
+      const box = (await bar.boundingBox())!;
+      const gap = VISIBLE_BOTTOM - (box.y + box.height);
+      expect(Math.abs(gap), `${name}: the gap (px) between the bar's foot and the window's foot`).toBeLessThanOrEqual(2);
+    }
+  });
+});

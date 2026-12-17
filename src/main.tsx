@@ -8,10 +8,13 @@ import { App } from './App';
 import { startAppUpdates } from 'pwa-kit/app-update';
 import { updateOptions } from './services/whatsNew';
 import { installScrollGuard } from './ui/scrollGuard';
+import { watchBarInset } from './ui/barInset';
 import { restoreLastRoute } from './nav/lastRoute';
 import { restoreScrolls } from './nav/scrollMemory';
 
 installScrollGuard();
+// The room under every bar at the foot (--pc-bar-inset) is set from the window as it is: a floor only where the phone's own bar covers it (mw-6ww.191).
+watchBarInset({ property: '--pc-bar-inset' });
 // A bare open goes back to where he left it (mw-f758y.31); an address that names a place is left alone.
 restoreLastRoute();
 restoreScrolls();

@@ -123,8 +123,11 @@ html {
 }
 
 /* What the phone's own navigation bar may cover at the foot of the window (mw-6yhrp1). Android Chrome with three-button
- * navigation reports env(safe-area-inset-bottom) as 0 under viewport-fit=cover, yet draws its 48 px Back/Home/Recents bar over the
- * page, so every bar at the foot has this floor, never the bare inset. */
+ * navigation reports env(safe-area-inset-bottom) as 0 under viewport-fit=cover, and may draw its 48 px Back/Home/Recents bar
+ * over the page, so a bar at the foot then has this floor, never the bare inset. It may instead sit below a window that ends
+ * above it, and a floor there is an empty gap: so src/ui/barInset (started in src/main.tsx) sets this property on <html> from the
+ * window as it is, the floor only when the window reaches the screen's foot, else the bare inset (mw-6ww.191). The value here is
+ * the covered case, for the moment before the script runs. */
 :root {
   --pc-bar-inset: max(env(safe-area-inset-bottom), 48px);
 }

@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.151",
+    "date": "2026-12-18",
+    "story": "mw-6ww.191",
+    "kind": "fixed",
+    "text": "The tab bar no longer leaves an empty band above Android's own bottom buttons."
+  },
+  {
     "version": "0.8.150",
     "date": "2026-12-12",
     "story": "mw-gq6.1963",

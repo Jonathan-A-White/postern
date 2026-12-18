@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.151
+_2026-12-18_
+- Fixed: The tab bar no longer leaves an empty band above Android's own bottom buttons.
+
 ## 0.8.150
 _2026-12-12_
 - Fixed: a computer that gives way to you at its own screen now says so on the Map, instead of showing a red hours-ago age.

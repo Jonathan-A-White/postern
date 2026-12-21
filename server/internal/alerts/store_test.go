@@ -3,7 +3,6 @@ package alerts
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -100,6 +99,12 @@ func TestAddRefusesAnUnknownTokenAndAnAlertThatIsNotParsedFacts(t *testing.T) {
 		"a long link":    {Kind: KindForwardConfirm, Link: "https://mail.google.com/mail/vf-" + strings.Repeat("a", MaxLinkRunes)},
 		"another host":   {Kind: KindForwardConfirm, Link: "https://evil.example/mail/vf-%5BX%5D--y"},
 		"a cancel link":  {Kind: KindForwardConfirm, Link: "https://mail.google.com/mail/uf-%5BX%5D--y"},
+		// Postern no longer takes Subsplash's sermon notes (mw-qtu3zvz.318)
+		"a sermon-notes alert": {Kind: KindSermonNotes, Title: "The Day of the Lord", Reference: "2 Peter 3:10-18"},
+		"a posted title":       {Kind: KindUnread, Subject: "x", Title: "The Day of the Lord"},
+		"a posted reference":   {Kind: KindUnread, Subject: "x", Reference: "2 Peter 3:10-18"},
+		"a posted sha256":      {Kind: KindUnread, Subject: "x", NotesSHA256: sha256Hex([]byte("x"))},
+		"a posted size":        {Kind: KindUnread, Subject: "x", NotesSize: 10},
 	} {
 		var invalid *InvalidError
 		if _, _, err := s.Add(token, a); !errors.As(err, &invalid) {
@@ -255,30 +260,6 @@ func TestAnAmazonAlertIsKeptWithItsOrderNumberAndItemsAndSurvivesARestart(t *tes
 	}
 }
 
-func TestASermonNotesAlertIsKeptWithItsTitleReferenceAndDateAndSurvivesARestart(t *testing.T) {
-	dir, c := t.TempDir(), newClock()
-	s := openStore(t, dir, c)
-	token, _ := s.Address("sermons")
-	notes, _, err := s.Add(token, Alert{Kind: KindSermonNotes, Title: "The Day of the Lord", Reference: "2 Peter 3:10-18", When: "2026-11-08T00:00:00-05:00"})
-	if err != nil {
-		t.Fatalf("Add sermon-notes: %v", err)
-	}
-	got := openStore(t, dir, c).List("sermons", 0)
-	if len(got) != 1 || got[0] != notes || got[0].Title != "The Day of the Lord" || got[0].Reference != "2 Peter 3:10-18" {
-		t.Fatalf("after a restart: %+v", got)
-	}
-	if _, _, err := s.Add(token, Alert{Kind: KindSermonNotes, Title: strings.Repeat("t", MaxFieldRunes+1)}); err == nil {
-		t.Fatal("an over-long title was kept")
-	}
-	if _, _, err := s.Add(token, Alert{Kind: KindSermonNotes, Reference: strings.Repeat("r", MaxFieldRunes+1)}); err == nil {
-		t.Fatal("an over-long reference was kept")
-	}
-	raw, _ := json.Marshal(Alert{Kind: KindCharge, Amount: "1.00"})
-	if strings.Contains(string(raw), "title") || strings.Contains(string(raw), "reference") {
-		t.Fatalf("a charge answers a title or reference: %s", raw)
-	}
-}
-
 // A confirm link is https, on one of Gmail's own hosts exactly (the ones real
 // confirmations have carried: mail.google.com, mail-settings.google.com in
 // 2021, isolated.mail.google.com in 2012), the /mail/vf- path, a token and
@@ -316,7 +297,7 @@ func TestAConfirmLinkIsOnAnExactAllowListOfGmailHosts(t *testing.T) {
 	}
 }
 
-// ---- a sermon-notes alert's notes ------------------------------------------
+// ---- sermon-notes alerts stored before the receiver stopped taking them ----
 
 // notesPDF is n bytes that begin '%PDF-', with a marker a test can look for
 // in the store's files.
@@ -355,164 +336,6 @@ func filesHold(t *testing.T, dir string, marker []byte) bool {
 func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
-}
-
-// A sermon-notes alert posted with its notes keeps their bytes beside the
-// list, which carries their sha256 and size and never the bytes; the bytes are
-// the family's alone, and survive a restart.
-func TestASermonNotesAlertKeepsItsNotesForItsFamilyOnly(t *testing.T) {
-	dir, c := t.TempDir(), newClock()
-	s := openStore(t, dir, c)
-	token, _ := s.Address("sermons")
-	s.Address("bank")
-	pdf := notesPDF(3000)
-	added, _, err := s.Add(token, Alert{Kind: KindSermonNotes, Title: "Grace", Notes: base64.StdEncoding.EncodeToString(pdf)})
-	if err != nil {
-		t.Fatalf("Add with notes: %v", err)
-	}
-	want := Alert{ID: added.ID, Seq: added.Seq, Kind: KindSermonNotes, Title: "Grace", NotesSHA256: sha256Hex(pdf), NotesSize: len(pdf)}
-	if added != want {
-		t.Fatalf("Add answered %+v, want %+v", added, want)
-	}
-	if got := s.List("sermons", 0); len(got) != 1 || got[0] != want {
-		t.Fatalf("List = %+v, want %+v", got, want)
-	}
-	listed, _ := json.Marshal(s.List("sermons", 0))
-	if strings.Contains(string(listed), `"notes"`) || strings.Contains(string(listed), base64.StdEncoding.EncodeToString(pdf[:30])) {
-		t.Fatalf("the list carries the notes' bytes: %s", listed)
-	}
-	if raw, _ := os.ReadFile(filepath.Join(dir, "alerts.json")); bytes.Contains(raw, []byte("NOTES-MARKER")) || strings.Contains(string(raw), base64.StdEncoding.EncodeToString(pdf[:30])) {
-		t.Fatal("alerts.json holds the notes' bytes")
-	}
-	for _, store := range []*Store{s, openStore(t, dir, c)} {
-		got, found, err := store.Notes("sermons", added.ID)
-		if err != nil || !found || !bytes.Equal(got, pdf) {
-			t.Fatalf("Notes = %d bytes, %v, %v; want the PDF", len(got), found, err)
-		}
-	}
-	if _, found, _ := s.Notes("bank", added.ID); found {
-		t.Fatal("another family was given the notes")
-	}
-	if _, found, _ := s.Notes("sermons", "0123456789abcdef"); found {
-		t.Fatal("an unknown id was given notes")
-	}
-	plain, _, _ := s.Add(token, Alert{Kind: KindSermonNotes, Title: "No notes"})
-	if plain.NotesSHA256 != "" || plain.NotesSize != 0 {
-		t.Fatalf("an alert with no notes answers %+v", plain)
-	}
-	if _, found, _ := s.Notes("sermons", plain.ID); found {
-		t.Fatal("an alert with no notes was given notes")
-	}
-	raw, _ := json.Marshal(plain)
-	if strings.Contains(string(raw), `"notes`) {
-		t.Fatalf("an alert with no notes answers notes fields: %s", raw)
-	}
-}
-
-// Notes are kept only for a sermon-notes alert, only as base64 of bytes that
-// begin '%PDF-' and are no more than MaxNotesBytes; the sha256 and size are
-// the store's to give. A refused alert leaves nothing in the store's files.
-func TestNotesAreKeptOnlyAsASermonNotesPDFWithinTheLimit(t *testing.T) {
-	dir := t.TempDir()
-	s := openStore(t, dir, newClock())
-	token, _ := s.Address("sermons")
-	b64 := base64.StdEncoding.EncodeToString
-	for name, a := range map[string]Alert{
-		"a charge with notes":   {Kind: KindCharge, Amount: "1.00", Notes: b64(notesPDF(100))},
-		"an unread with notes":  {Kind: KindUnread, Subject: "x", Notes: b64(notesPDF(100))},
-		"not base64":            {Kind: KindSermonNotes, Title: "t", Notes: "%PDF-1.7 NOTES-MARKER-7f3a raw"},
-		"not '%PDF-'":           {Kind: KindSermonNotes, Title: "t", Notes: b64(append([]byte("<html>NOTES-MARKER-7f3a"), notesPDF(50)...))},
-		"over the limit":        {Kind: KindSermonNotes, Title: "t", Notes: b64(notesPDF(MaxNotesBytes + 1))},
-		"a posted sha256":       {Kind: KindSermonNotes, Title: "t", NotesSHA256: sha256Hex([]byte("x"))},
-		"a posted size":         {Kind: KindSermonNotes, Title: "t", NotesSize: 10},
-		"a posted size + notes": {Kind: KindSermonNotes, Title: "t", Notes: b64(notesPDF(100)), NotesSize: 100},
-	} {
-		var invalid *InvalidError
-		if _, _, err := s.Add(token, a); !errors.As(err, &invalid) {
-			t.Errorf("%s: Add = %v, want an InvalidError", name, err)
-		}
-	}
-	if got := s.List("sermons", 0); len(got) != 0 {
-		t.Fatalf("a refused alert was kept: %+v", got)
-	}
-	if filesHold(t, dir, []byte("NOTES-MARKER-7f3a")) {
-		t.Fatal("a refused alert's notes were written to the store's files")
-	}
-	atLimit := notesPDF(MaxNotesBytes)
-	added, _, err := s.Add(token, Alert{Kind: KindSermonNotes, Title: "t", Notes: b64(atLimit)})
-	if err != nil || added.NotesSize != MaxNotesBytes {
-		t.Fatalf("notes at the limit: %+v, %v", added, err)
-	}
-}
-
-// Claiming the alert removes its notes, and nothing of the PDF is left in the
-// store's files.
-func TestClaimingASermonNotesAlertRemovesItsNotes(t *testing.T) {
-	dir := t.TempDir()
-	s := openStore(t, dir, newClock())
-	token, _ := s.Address("sermons")
-	pdf := notesPDF(2000)
-	added, _, err := s.Add(token, Alert{Kind: KindSermonNotes, Title: "Grace", Notes: base64.StdEncoding.EncodeToString(pdf)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !filesHold(t, dir, []byte("NOTES-MARKER-7f3a")) {
-		t.Fatal("the notes are not in the store's files: the test checks nothing")
-	}
-	if found, err := s.Claim("sermons", added.ID); !found || err != nil {
-		t.Fatalf("Claim = %v, %v", found, err)
-	}
-	if _, found, _ := s.Notes("sermons", added.ID); found {
-		t.Fatal("the notes are served after the claim")
-	}
-	if filesHold(t, dir, []byte("NOTES-MARKER-7f3a")) {
-		t.Fatal("the notes are left in the store's files after the claim")
-	}
-}
-
-// The 30-day forgetting removes an alert's notes with it, and leaves a
-// younger alert's; notes no alert names (left by a crash) are swept too.
-func TestTheSweepRemovesTheNotesOfTheAlertsItDrops(t *testing.T) {
-	dir, c := t.TempDir(), newClock()
-	s := openStore(t, dir, c)
-	token, _ := s.Address("sermons")
-	old, _, err := s.Add(token, Alert{Kind: KindSermonNotes, Title: "Old", Notes: base64.StdEncoding.EncodeToString(notesPDF(2000))})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.now = c.now.Add(29 * 24 * time.Hour)
-	young := []byte("%PDF-1.7 YOUNG-NOTES and garbage \x00\xff")
-	fresh, _, err := s.Add(token, Alert{Kind: KindSermonNotes, Title: "Fresh", Notes: base64.StdEncoding.EncodeToString(young)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.now = c.now.Add(2 * 24 * time.Hour)
-	if n, err := s.Sweep(); err != nil || n != 1 {
-		t.Fatalf("Sweep = %d, %v, want the old alert dropped", n, err)
-	}
-	if _, found, _ := s.Notes("sermons", old.ID); found {
-		t.Fatal("the swept alert's notes are served")
-	}
-	if filesHold(t, dir, []byte("NOTES-MARKER-7f3a")) {
-		t.Fatal("the swept alert's notes are left in the store's files")
-	}
-	if got, found, _ := s.Notes("sermons", fresh.ID); !found || !bytes.Equal(got, young) {
-		t.Fatal("the sweep took a younger alert's notes")
-	}
-
-	stray := filepath.Join(dir, "alert-notes", "00000000deadbeef.pdf")
-	if err := os.WriteFile(stray, []byte("%PDF- STRAY-NOTES"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Sweep(); err != nil {
-		t.Fatal(err)
-	}
-	if filesHold(t, dir, []byte("STRAY-NOTES")) {
-		t.Fatal("notes no alert names were left by the sweep")
-	}
-	if _, found, _ := s.Notes("sermons", fresh.ID); !found {
-		t.Fatal("the stray sweep took a kept alert's notes")
-	}
 }
 
 // A store file written before holds were a kind holds a pump's $1.00 pre-authorisation as a charge,
@@ -581,5 +404,117 @@ func TestOpeningAStoreWithNoPumpHoldDoesNotWriteTheFile(t *testing.T) {
 	openStore(t, dir, newClock())
 	if raw, _ := os.ReadFile(path); string(raw) != old {
 		t.Fatalf("the file was rewritten: %s", raw)
+	}
+}
+
+// legacyStore writes a store file as it stood before mw-qtu3zvz.318: a family "sermons" with its address, a
+// sermon-notes alert received at `received` with its notes beside it, and a charge of another family; it answers
+// the sermon-notes alert's id.
+func legacyStore(t *testing.T, dir string, received time.Time, pdf []byte) (id string) {
+	t.Helper()
+	id = "00000000feedface"
+	file := map[string]any{
+		"nextSeq":   2,
+		"addresses": map[string]string{"sermons": "sermonstoken", "bank": "banktoken000"},
+		"alerts": []map[string]any{
+			{"id": id, "seq": 1, "kind": "sermon-notes", "title": "The Day of the Lord", "reference": "2 Peter 3:10-18", "when": "2026-11-08T00:00:00-05:00",
+				"notes_sha256": sha256Hex(pdf), "notes_size": len(pdf), "family": "sermons", "receivedAt": received.Format(time.RFC3339)},
+			{"id": "00000000cafef00d", "seq": 2, "kind": "charge", "amount": "9.38", "family": "bank", "receivedAt": received.Format(time.RFC3339)},
+		},
+	}
+	raw, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "alerts.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "alert-notes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "alert-notes", id+".pdf"), pdf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// A sermon-notes alert stored before the receiver stopped taking Subsplash's notes is still listed, for its
+// family only, with its title, reference and the notes' hash and size; its PDF is still served to that family,
+// and both survive a restart.
+func TestAStoredSermonNotesAlertIsStillListedAndItsNotesServed(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	pdf := notesPDF(3000)
+	id := legacyStore(t, dir, c.now, pdf)
+	for _, s := range []*Store{openStore(t, dir, c), openStore(t, dir, c)} {
+		got := s.List("sermons", 0)
+		if len(got) != 1 || got[0].ID != id || got[0].Kind != KindSermonNotes || got[0].Title != "The Day of the Lord" || got[0].Reference != "2 Peter 3:10-18" ||
+			got[0].NotesSHA256 != sha256Hex(pdf) || got[0].NotesSize != len(pdf) {
+			t.Fatalf("the sermons family's feed = %+v, want its sermon-notes alert as stored", got)
+		}
+		if bytes, found, err := s.Notes("sermons", id); err != nil || !found || string(bytes) != string(pdf) {
+			t.Fatalf("Notes = %d bytes, %v, %v; want the stored PDF", len(bytes), found, err)
+		}
+		if _, found, _ := s.Notes("bank", id); found {
+			t.Fatal("another family was given the notes")
+		}
+		for _, a := range s.List("bank", 0) {
+			if a.Kind == KindSermonNotes {
+				t.Fatalf("another family's feed lists a sermon-notes alert: %+v", a)
+			}
+		}
+	}
+}
+
+// Claiming such an alert removes its notes with it, and nothing of the PDF is left in the store's files.
+func TestClaimingAStoredSermonNotesAlertRemovesItsNotes(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	id := legacyStore(t, dir, c.now, notesPDF(2000))
+	s := openStore(t, dir, c)
+	if !filesHold(t, dir, []byte("NOTES-MARKER-7f3a")) {
+		t.Fatal("the notes are not in the store's files: the test checks nothing")
+	}
+	if found, err := s.Claim("sermons", id); !found || err != nil {
+		t.Fatalf("Claim = %v, %v", found, err)
+	}
+	if _, found, _ := s.Notes("sermons", id); found {
+		t.Fatal("the notes are served after the claim")
+	}
+	if filesHold(t, dir, []byte("NOTES-MARKER-7f3a")) {
+		t.Fatal("the notes are left in the store's files after the claim")
+	}
+}
+
+// The 30-day forgetting removes such an alert's notes with it, as it does any alert; until then nothing removes
+// them, and notes no alert names (left by a crash) are swept too.
+func TestTheSweepKeepsAStoredSermonNotesAlertsNotesUntilItIsThirtyDaysOld(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	id := legacyStore(t, dir, c.now, notesPDF(2000))
+	s := openStore(t, dir, c)
+	c.now = c.now.Add(29 * 24 * time.Hour)
+	if n, err := s.Sweep(); err != nil || n != 0 {
+		t.Fatalf("Sweep at 29 days = %d, %v, want nothing dropped", n, err)
+	}
+	if _, found, _ := s.Notes("sermons", id); !found {
+		t.Fatal("the notes were taken before the alert is 30 days old")
+	}
+	stray := filepath.Join(dir, "alert-notes", "00000000deadbeef.pdf")
+	if err := os.WriteFile(stray, []byte("%PDF- STRAY-NOTES"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	if filesHold(t, dir, []byte("STRAY-NOTES")) {
+		t.Fatal("notes no alert names were left by the sweep")
+	}
+	if _, found, _ := s.Notes("sermons", id); !found {
+		t.Fatal("the stray sweep took a kept alert's notes")
+	}
+	c.now = c.now.Add(2 * 24 * time.Hour)
+	if n, err := s.Sweep(); err != nil || n != 2 {
+		t.Fatalf("Sweep at 31 days = %d, %v, want both alerts dropped", n, err)
+	}
+	if filesHold(t, dir, []byte("NOTES-MARKER-7f3a")) {
+		t.Fatal("the swept alert's notes are left in the store's files")
 	}
 }

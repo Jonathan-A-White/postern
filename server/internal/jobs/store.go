@@ -26,7 +26,7 @@ const (
 
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// Item is one thing the job is done over: a sermon, say. Done says, per check
+// Item is one thing the job is done over: a shelf, say. Done says, per check
 // named in the job's Checks, whether that check passes; a check it leaves out has not passed.
 type Item struct {
 	Label string          `json:"label"`

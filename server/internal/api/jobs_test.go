@@ -24,11 +24,11 @@ func newJobsServer(t *testing.T, files map[string]string) gristServer {
 	return newGristServer(t, WithJobs(jobs.Open(dir)))
 }
 
-const subsplashJob = `{"id":"subsplash-links","title":"Subsplash links","updated":"2026-11-11T18:00:00Z","checks":["mail","link"],
-"items":[{"label":"Romans 8","done":{"mail":true,"link":true}},{"label":"Romans 7","done":{"mail":true}}],"here":1}`
+const pantryJob = `{"id":"pantry-count","title":"Pantry count","updated":"2026-11-11T18:00:00Z","checks":["mail","link"],
+"items":[{"label":"Shelf C","done":{"mail":true,"link":true}},{"label":"Shelf B","done":{"mail":true}}],"here":1}`
 
 func TestGetJobsListsEachJobFromItsFile(t *testing.T) {
-	s := newJobsServer(t, map[string]string{"subsplash-links.json": subsplashJob, "broken.json": "{nope"})
+	s := newJobsServer(t, map[string]string{"pantry-count.json": pantryJob, "broken.json": "{nope"})
 	resp := s.do(t, "governor", http.MethodGet, "/api/jobs", "")
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -49,7 +49,7 @@ func TestGetJobsListsEachJobFromItsFile(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Jobs) != 1 || body.Jobs[0].ID != "subsplash-links" || body.Jobs[0].Done != 1 || body.Jobs[0].Total != 2 || body.Jobs[0].Title != "Subsplash links" {
+	if len(body.Jobs) != 1 || body.Jobs[0].ID != "pantry-count" || body.Jobs[0].Done != 1 || body.Jobs[0].Total != 2 || body.Jobs[0].Title != "Pantry count" {
 		t.Fatalf("jobs = %+v", body.Jobs)
 	}
 }
@@ -68,8 +68,8 @@ func TestGetJobsWithNoneIsAnEmptyListNotNull(t *testing.T) {
 }
 
 func TestGetJobServesTheWholeFeed(t *testing.T) {
-	s := newJobsServer(t, map[string]string{"subsplash-links.json": subsplashJob})
-	resp := s.do(t, "governor", http.MethodGet, "/api/jobs/subsplash-links", "")
+	s := newJobsServer(t, map[string]string{"pantry-count.json": pantryJob})
+	resp := s.do(t, "governor", http.MethodGet, "/api/jobs/pantry-count", "")
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d, want 200", resp.StatusCode)
@@ -78,7 +78,7 @@ func TestGetJobServesTheWholeFeed(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&j); err != nil {
 		t.Fatal(err)
 	}
-	if j.ID != "subsplash-links" || len(j.Checks) != 2 || len(j.Items) != 2 || j.Items[1].Label != "Romans 7" || j.Here == nil || *j.Here != 1 {
+	if j.ID != "pantry-count" || len(j.Checks) != 2 || len(j.Items) != 2 || j.Items[1].Label != "Shelf B" || j.Here == nil || *j.Here != 1 {
 		t.Fatalf("job = %+v", j)
 	}
 }
@@ -95,9 +95,9 @@ func TestGetJobIsA404ForAnUnknownOrBadFile(t *testing.T) {
 }
 
 func TestJobsAreForACockpitKeyOnly(t *testing.T) {
-	s := newJobsServer(t, map[string]string{"subsplash-links.json": subsplashJob})
+	s := newJobsServer(t, map[string]string{"pantry-count.json": pantryJob})
 	for _, as := range []string{"cairnPhone", "mill"} {
-		for _, path := range []string{"/api/jobs", "/api/jobs/subsplash-links"} {
+		for _, path := range []string{"/api/jobs", "/api/jobs/pantry-count"} {
 			resp := s.do(t, as, http.MethodGet, path, "")
 			resp.Body.Close()
 			if resp.StatusCode != http.StatusForbidden {

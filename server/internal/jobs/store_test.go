@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-const goodJob = `{"id":"subsplash-links","title":"Subsplash links","updated":"2026-11-11T18:00:00Z",
+const goodJob = `{"id":"pantry-count","title":"Pantry count","updated":"2026-11-11T18:00:00Z",
 "checks":["mail","link","live"],
 "items":[
- {"label":"Romans 8","date":"2026-11-09","link":"https://example.org/romans-8","done":{"mail":true,"link":true,"live":true}},
- {"label":"Romans 7","date":"2026-11-02","done":{"mail":true,"link":false}},
- {"label":"Romans 6","done":{}}
+ {"label":"Shelf C","date":"2026-11-09","link":"https://example.org/shelf-c","done":{"mail":true,"link":true,"live":true}},
+ {"label":"Shelf B","date":"2026-11-02","done":{"mail":true,"link":false}},
+ {"label":"Shelf A","done":{}}
 ],
-"here":1,"note":"Romans 7 waits on its link"}`
+"here":1,"note":"Shelf B waits on its labels"}`
 
 func write(t *testing.T, dir, name, body string) {
 	t.Helper()
@@ -38,21 +38,21 @@ func logged(t *testing.T) *bytes.Buffer {
 
 func TestListSummarisesEachJobWithItsDoneOfTotal(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "subsplash-links.json", goodJob)
+	write(t, dir, "pantry-count.json", goodJob)
 	got := Open(dir).List()
 	if len(got) != 1 {
 		t.Fatalf("List = %+v, want one job", got)
 	}
 	s := got[0]
-	if s.ID != "subsplash-links" || s.Title != "Subsplash links" || s.Updated != "2026-11-11T18:00:00Z" || s.Done != 1 || s.Total != 3 {
-		t.Fatalf("summary = %+v, want subsplash-links, 1 of 3", s)
+	if s.ID != "pantry-count" || s.Title != "Pantry count" || s.Updated != "2026-11-11T18:00:00Z" || s.Done != 1 || s.Total != 3 {
+		t.Fatalf("summary = %+v, want pantry-count, 1 of 3", s)
 	}
 }
 
 func TestAnItemIsDoneWhenEveryCheckIsTrue(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "subsplash-links.json", goodJob)
-	j, ok := Open(dir).Get("subsplash-links")
+	write(t, dir, "pantry-count.json", goodJob)
+	j, ok := Open(dir).Get("pantry-count")
 	if !ok {
 		t.Fatal("Get found nothing")
 	}
@@ -63,10 +63,10 @@ func TestAnItemIsDoneWhenEveryCheckIsTrue(t *testing.T) {
 	if len(done) != 3 || !done[0] || done[1] || done[2] {
 		t.Fatalf("done = %v, want [true false false]", done)
 	}
-	if j.Here == nil || *j.Here != 1 || j.Note != "Romans 7 waits on its link" {
+	if j.Here == nil || *j.Here != 1 || j.Note != "Shelf B waits on its labels" {
 		t.Fatalf("here/note = %v / %q", j.Here, j.Note)
 	}
-	if len(j.Items) != 3 || j.Items[0].Label != "Romans 8" {
+	if len(j.Items) != 3 || j.Items[0].Label != "Shelf C" {
 		t.Fatalf("items keep the feed's order: %+v", j.Items)
 	}
 }
@@ -94,7 +94,7 @@ func TestNoJobsDirectoryIsNoJobs(t *testing.T) {
 func TestABadFileIsSkippedWithALogLine(t *testing.T) {
 	buf := logged(t)
 	dir := t.TempDir()
-	write(t, dir, "good.json", strings.Replace(goodJob, "subsplash-links", "good", 1))
+	write(t, dir, "good.json", strings.Replace(goodJob, "pantry-count", "good", 1))
 	for name, body := range map[string]string{
 		"notjson.json":    `{not json`,
 		"wrongid.json":    `{"id":"other","title":"T","updated":"2026-11-11T18:00:00Z","checks":["a"],"items":[]}`,

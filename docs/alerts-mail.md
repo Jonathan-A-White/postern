@@ -8,8 +8,8 @@
 <!-- toc -->
 
 - [What it does](#what-it-does)
-- [A second token, for sermon notes](#a-second-token-for-sermon-notes)
-- [A third token, for the church's service recording](#a-third-token-for-the-churchs-service-recording)
+- [A family's token](#a-familys-token)
+- [A second token, for the church's service recording](#a-second-token-for-the-churchs-service-recording)
 - [Install on the VPS](#install-on-the-vps)
 - [The way back](#the-way-back)
 
@@ -22,7 +22,7 @@
   backend once (`GET /api/alerts/inbound/{token}`, with the shared secret). Another domain is refused `550 5.7.1`; an
   unknown token `550 5.1.1`; a backend that does not answer `451` (the sender tries again later).
 - A mail over 8 MiB is refused `552` (at `MAIL FROM` when the sender declares its size, else while it is sent): a
-  card alert is a few tens of kilobytes, and 8 MiB fits a notes mail with a 5 MiB PDF in base64. At
+  card alert is a few tens of kilobytes, and 8 MiB fits a mail with a PDF of a few MiB attached (never read). At
   most 5 recipients a mail; a connection idle for 2 minutes is closed.
 - Each mail is parsed in memory into one alert and posted once per family it was sent to:
   - Chase and Citi charge alerts: `charge` with `amount`, `merchant`, `last4` and `when` (the mail's ET time). A Chase mail
@@ -58,45 +58,32 @@
     the log says so in one line with the host of each link it turned down and the check that link failed
     (`"mail-settings.google.com" (the cancel link)`, `"evil.example" (host not on the allow-list)`), or `no link in N
     lines`; one from another domain logs that domain. Neither line holds a token, a path or an address.
-  - Subsplash notes mail (a church's "Notes for "The Day of the Lord" - 2 Peter 3:10-18", from subsplash.com):
-    `sermon-notes` with the `title` and `reference` from the subject and the date a line of the body gives as `when`
-    (midnight Eastern; the mail's own Date when no line is a date). The body is read for that date and nothing else.
-    The attached notes PDF is the one attachment the receiver keeps: when the mail has exactly one PDF (a part typed
-    `application/pdf` or named `*.pdf`) whose bytes begin `%PDF-` and are at most 5 MiB (5242880 bytes,
-    `alerts.MaxNotesBytes`), those bytes are posted as they came, base64, as the alert's `notes`, and nothing reads
-    them: no PDF library is used, and the sermon index on the Laptop reads the notes. The backend keeps them with the
-    alert (`alert-notes/<id>.pdf` under `POSTERN_DATA`) until the alert is claimed or is 30 days old, and serves them
-    to the alert's family at `GET /api/alerts/{id}/notes`. A notes mail with no PDF, more than one, one over 5 MiB or
-    one that does not begin `%PDF-` is posted with its title, reference and date and no notes. The log says one line
-    for each notes mail posted: `posted a sermon-notes alert with notes (N bytes)`, or `posted a sermon-notes alert
-    without notes: <why>`, the why one of `no PDF attached`, `N PDFs attached, not one`, `the PDF is over 5242880
-    bytes`, `the PDF does not begin %PDF-` or `the PDF could not be decoded`; neither holds a token, an address, a
-    subject or a byte of the PDF. A "Notes for ..." subject from any other domain is `unread`, and keeps nothing.
-    No other mail's attachments are read or kept: a bank mail, a Gmail confirmation or an unread mail with a PDF
-    attached is read as it would be without it.
+  - Subsplash notes mail ("Notes for "The Day of the Lord" - 2 Peter 3:10-18", from subsplash.com): not read. Postern
+    stopped taking Subsplash's sermon notes (2026-12-21), so such a mail is `unread` with its subject
+    only, as any other mail no parser reads is, with its PDF attached and unread: no `sermon-notes` alert, no title,
+    reference, date or notes, no bank alert and no push. Sermon-notes alerts stored before are still listed and their
+    notes still served (`GET /api/alerts/{id}/notes`) until each is claimed or is 30 days old; nothing new is stored.
+    No mail's attachments are read or kept: a bank mail, a Gmail confirmation or an unread mail with a PDF attached is
+    read as it would be without it.
   - White Plains service-recording mail ("White Plains: Recording of Service on 11/01/2026", from exactly
     `whiteplainsnac@gmail.com`, sent by nac-service-media on the church PC after a Sunday recording):
     `service-recording` with the date in the subject as `when` (midnight Eastern) and nothing else: no address, Cc,
     subject or body is kept or logged, and it sends no push. The same subject from any other sender (another Gmail
     address too), or another subject from that address, is `unread`. The log says `posted a service-recording alert`.
   - Anything else: `unread` with its subject only. When the sender or subject of an unread mail nearly fit a
-    parser (a sermon-notes subject from another domain, a recording subject from another sender, a subsplash.com mail with another subject, a mail from chase.com,
+    parser (a recording subject from another sender, a mail from chase.com,
     citi.com, target.com, pnc.com or amazon.com that gave no amount, payee or order number, or that was not a transaction, or that cancels, refunds or returns an order) the log says so in one line:
-    `a mail is unread; the checks that nearly fit it failed: sermon notes: sender's domain "example.com", not
-    subsplash.com; ...`. Each note is a fixed phrase and at most the sender's domain; no token, address, subject,
+    `a mail is unread; the checks that nearly fit it failed: service recording: sender is not the church's; ...`. Each note is a fixed phrase and at most the sender's domain; no token, address, subject,
     body, amount, merchant or account is ever logged. A mail that some parser reads logs nothing of this kind.
 - Nothing is written to disk: no queue, no spool, no mail in the log. The log says only that an alert of a kind was
-  posted (for a notes mail, with its notes' size or why it has none), or why one was not, and why a Gmail
+  posted, or why one was not, and why a Gmail
   confirmation gave no link (above).
 
-## A second token, for sermon notes
+## A family's token
 
-The sermon-notes reader (sermon-index) is a licensed key of its own, so it is a family of its own
-(`docs/protocol.md` §26) with its own `<token>@alerts.allmymind.org`. The receiver is the same, with no new
-domain, certificate or daemon: a Gmail filter forwards the Subsplash notes mail to that address, and the bank
-filters keep forwarding to the family's. A family's token is the only thing that routes a mail, so a notes mail sent to
-the bank token would be listed in the bank feed and a bank mail sent to the sermon token in the reader's: the
-filters decide. The reader claims only its own alerts.
+A family's token is the only thing that routes a mail: a Gmail filter forwards each mail to the address of the family that
+is to see it, and the filters decide. A second address is a second family (a licensed key of its own, `docs/protocol.md`
+§26), not a second token per family; the church's service recording below is one.
 
 The parsers were built from mails printed from Gmail, so the first real forwarded mail of each kind is the one to
 check them against (`journalctl -u alerts-mail` says `posted a charge alert`, not `posted a unread alert`).
@@ -104,16 +91,16 @@ check them against (`journalctl -u alerts-mail` says `posted a charge alert`, no
 It does not check SPF or DKIM: the token is what keeps strangers out, so a mail forged to look like a bank's and
 sent to a family's address would be listed as a charge. It keeps no per-sender rate limit.
 
-## A third token, for the church's service recording
+## A second token, for the church's service recording
 
 The Sunday watch (nac-service-media, on the Laptop) is a licensed key of its own, so it is a family of its own
-(`docs/protocol.md` §26) with its own `<token>@alerts.allmymind.org`, made as sermon-index's was: the key asks
+(`docs/protocol.md` §26) with its own `<token>@alerts.allmymind.org`, made as any family's is: the key asks
 `POST /api/alerts/address` once and gets a token that is the same for ever after. The receiver is the same; a Gmail
 filter forwards the A/V team's recording mail to that address. The mail is read as `service-recording` (see What it
 does): only its kind and its date are kept, so the watch learns that a recording came for a Sunday, and nothing of
 who got it.
 
-How the reader lists and claims its alerts is the API sermon-index's fetch uses (`docs/api.md`, alerts), signed
+How the reader lists and claims its alerts is the alerts API (`docs/api.md`), signed
 with the nac-service-media key:
 
 - `GET /api/alerts?since=<seq>` lists the family's alerts: `{"alerts": [{"id", "seq", "kind": "service-recording",

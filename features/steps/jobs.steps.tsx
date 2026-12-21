@@ -15,22 +15,22 @@ import { challengeResponse, isChallengeRequest } from '../../tests/support/chall
 import type { Job } from '../../src/services/jobs';
 
 const HIM_KEY = new Uint8Array(Utils.toArray('46'.repeat(32), 'hex'));
-const CHECKS = ['mail', 'link', 'live'];
+const CHECKS = ['counted', 'labelled', 'shelved'];
 
-/** A feed of n sermons, newest first ("Sermon 1" is the newest). The first `done` have every check; the rest have
- * the mail only. 'You are here' is the first sermon that is not done. */
-function feed(id: string, title: string, sermons: number, done: number, minutesAgo: number): Job {
+/** A feed of n shelves, newest first ("Shelf 1" is the newest). The first `done` have every check; the rest have
+ * the count only. 'You are here' is the first shelf that is not done. */
+function feed(id: string, title: string, shelves: number, done: number, minutesAgo: number): Job {
   return {
     id,
     title,
     updated: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
     checks: CHECKS,
-    items: Array.from({ length: sermons }, (_, i) => ({
-      label: `Sermon ${i + 1}`,
+    items: Array.from({ length: shelves }, (_, i) => ({
+      label: `Shelf ${i + 1}`,
       date: `2026-11-${String(Math.max(1, 28 - i)).padStart(2, '0')}`,
-      done: i < done ? { mail: true, link: true, live: true } : { mail: true },
+      done: i < done ? { counted: true, labelled: true, shelved: true } : { counted: true },
     })),
-    ...(done < sermons ? { here: done } : {}),
+    ...(done < shelves ? { here: done } : {}),
   };
 }
 
@@ -111,8 +111,8 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     };
   });
 
-  const hasJob = (_c: unknown, id: string, title: string, sermons: number, done: number, minutes: number) => {
-    feeds.push(feed(id, title, sermons, done, minutes));
+  const hasJob = (_c: unknown, id: string, title: string, shelves: number, done: number, minutes: number) => {
+    feeds.push(feed(id, title, shelves, done, minutes));
   };
   const openJobsPage = () => {
     window.history.replaceState(null, '', '/?v=jobs');
@@ -131,8 +131,8 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
   };
 
   Scenario("mw-6ww.166.1 AC2: Home shows a Jobs chip with the count of open jobs", ({ Given, And, When, Then }) => {
-    Given('the backend has the job {string} titled {string} with {int} sermons, {int} done on every check, updated {int} minutes ago', hasJob);
-    And('the backend has the job {string} titled {string} with {int} sermons, {int} done on every check, updated {int} minutes ago', hasJob);
+    Given('the backend has the job {string} titled {string} with {int} shelves, {int} done on every check, updated {int} minutes ago', hasJob);
+    And('the backend has the job {string} titled {string} with {int} shelves, {int} done on every check, updated {int} minutes ago', hasJob);
     When('Home opens', () => {
       render(<Harness />);
     });
@@ -162,8 +162,28 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
   });
 
+  Scenario('mw-qtu3zvz.318 AC4: with no job feeds there is no Jobs chip on Home and the Jobs page says there are none', ({ Given, When, Then, And }) => {
+    Given('the backend has no jobs', () => {
+      feeds = [];
+    });
+    When('Home opens', () => {
+      render(<Harness />);
+    });
+    Then('Home shows no Jobs chip', async () => {
+      await waitFor(() => expect(asked).toContain('jobs'));
+      await screen.findByRole('heading', { level: 1 });
+      expect(screen.queryByRole('link', { name: /^Jobs/ })).not.toBeInTheDocument();
+    });
+    When('the Jobs page opens', () => {
+      cleanup();
+      openJobsPage();
+    });
+    Then('the page says {string}', pageSays);
+    And('the page says {string}', pageSays);
+  });
+
   Scenario('mw-6ww.166.1 AC2: the Jobs page lists a job with its title, N of M done and when it was updated', ({ Given, When, Then, And }) => {
-    Given('the backend has the job {string} titled {string} with {int} sermons, {int} done on every check, updated {int} minutes ago', hasJob);
+    Given('the backend has the job {string} titled {string} with {int} shelves, {int} done on every check, updated {int} minutes ago', hasJob);
     When('the Jobs page opens', openJobsPage);
     Then('the job {string} says {string}', async (_c, title: string, words: string) => {
       expect((await jobRow(title)).getByText(words)).toBeInTheDocument();
@@ -174,13 +194,13 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
   });
 
   Scenario("mw-6ww.166.1 AC2: a job's page lists its items in the feed's order with a mark per check, and marks and scrolls to where you are", ({ Given, When, Then, And }) => {
-    Given('the backend has the job {string} titled {string} with {int} sermons, {int} done on every check, updated {int} minutes ago', hasJob);
+    Given('the backend has the job {string} titled {string} with {int} shelves, {int} done on every check, updated {int} minutes ago', hasJob);
     When('the page of the job {string} opens', (_c, id: string) => {
       window.history.replaceState(null, '', `/?v=jobs&j=${id}`);
       render(<Harness />);
     });
     Then('the items are listed in the order {string}', async (_c, order: string) => {
-      await screen.findByTestId('job-item-Sermon 1');
+      await screen.findByTestId('job-item-Shelf 1');
       const labels = screen.getAllByTestId(/^job-item-/).map((row) => row.getAttribute('data-testid')?.replace('job-item-', ''));
       expect(labels.join(', ')).toBe(order);
     });
@@ -203,8 +223,8 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
   });
 
   Scenario('mw-6ww.166.1 AC3: a job whose items are all done shows Done and sits under the Done fold', ({ Given, And, When, Then }) => {
-    Given('the backend has the job {string} titled {string} with {int} sermons, {int} done on every check, updated {int} minutes ago', hasJob);
-    And('the backend has the job {string} titled {string} with {int} sermons, {int} done on every check, updated {int} minutes ago', hasJob);
+    Given('the backend has the job {string} titled {string} with {int} shelves, {int} done on every check, updated {int} minutes ago', hasJob);
+    And('the backend has the job {string} titled {string} with {int} shelves, {int} done on every check, updated {int} minutes ago', hasJob);
     When('the Jobs page opens', openJobsPage);
     Then('the job {string} is listed', listed);
     And('the job {string} is not listed', async (_c, title: string) => {
@@ -219,13 +239,13 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       await userEvent.click(await screen.findByRole('link', { name: new RegExp(`^${title}`) }));
     });
     Then('the page says {string}', async (_c, words: string) => {
-      await screen.findByTestId('job-item-Sermon 1');
+      await screen.findByTestId('job-item-Shelf 1');
       expect(screen.getByText(words, { selector: '[data-testid="job-done"]' })).toBeInTheDocument();
     });
   });
 
   Scenario("mw-6ww.166.1 AC4: a job of 354 items draws every row within the test's budget", ({ Given, When, Then }) => {
-    Given('the backend has the job {string} titled {string} with {int} sermons, {int} done on every check, updated {int} minutes ago', hasJob);
+    Given('the backend has the job {string} titled {string} with {int} shelves, {int} done on every check, updated {int} minutes ago', hasJob);
     When('the page of the job {string} opens', (_c, id: string) => {
       window.history.replaceState(null, '', `/?v=jobs&j=${id}`);
       render(<Harness />);
@@ -242,7 +262,7 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
     When('the Jobs page opens', openJobsPage);
     Then('the page says {string}', pageSays);
-    When('the backend comes back with the job {string} titled {string} with {int} sermons, {int} done on every check, updated {int} minutes ago', (_c, id: string, title: string, s: number, d: number, m: number) => {
+    When('the backend comes back with the job {string} titled {string} with {int} shelves, {int} done on every check, updated {int} minutes ago', (_c, id: string, title: string, s: number, d: number, m: number) => {
       down = false;
       hasJob(_c, id, title, s, d, m);
     });

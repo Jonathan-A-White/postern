@@ -20,9 +20,8 @@ import (
 )
 
 // MaxMessageBytes is the largest mail the receiver takes: a card alert is a
-// few tens of kilobytes, but a sermon-notes mail carries a PDF of up to
-// alerts.MaxNotesBytes (5 MiB), which base64 makes about 6.9 MiB with its line
-// breaks. 8 MiB takes that and the mail around it.
+// few tens of kilobytes, and a mail with a PDF of a few MiB attached (never
+// read) fits too. 8 MiB takes that and the mail around it.
 const MaxMessageBytes = 8 << 20
 
 // maxRecipients caps the recipients of one mail: a forwarded alert has one.
@@ -180,17 +179,10 @@ func (s *session) Data(r io.Reader) error {
 	return nil
 }
 
-// postedLine is what the log says of a posted alert: its kind, and for a
-// sermon-notes alert whether it carried notes (their size) or why not. It
-// never holds a token, an address, a subject or a byte of the notes.
+// postedLine is what the log says of a posted alert: its kind. It never holds
+// a token, an address, a subject or a byte of the mail.
 func postedLine(facts Facts) string {
-	switch {
-	case facts.Kind != alerts.KindSermonNotes:
-		return fmt.Sprintf("posted a %s alert", facts.Kind)
-	case facts.Notes != "":
-		return fmt.Sprintf("posted a sermon-notes alert with notes (%d bytes)", len(facts.Notes))
-	}
-	return "posted a sermon-notes alert without notes: " + facts.NotesWhy
+	return fmt.Sprintf("posted a %s alert", facts.Kind)
 }
 
 func (s *session) Reset()        { s.tokens = nil }
@@ -264,12 +256,7 @@ func (h *HTTPInbound) Post(ctx context.Context, token string, alert alerts.Alert
 		// an amazon alert's order number and items.
 		OrderID string `json:"order_id,omitempty"`
 		Items   string `json:"items,omitempty"`
-		// a sermon-notes alert's own facts; every other kind leaves them out.
-		// Notes is the base64 of the mail's notes PDF, when it had one.
-		Title     string `json:"title,omitempty"`
-		Reference string `json:"reference,omitempty"`
-		Notes     string `json:"notes,omitempty"`
-	}{token, alert.Kind, alert.Amount, alert.Merchant, alert.Last4, alert.When, alert.Subject, alert.Code, alert.Link, alert.Memo, alert.OrderID, alert.Items, alert.Title, alert.Reference, alert.Notes})
+	}{token, alert.Kind, alert.Amount, alert.Merchant, alert.Last4, alert.When, alert.Subject, alert.Code, alert.Link, alert.Memo, alert.OrderID, alert.Items})
 	if err != nil {
 		return err
 	}

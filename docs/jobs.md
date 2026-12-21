@@ -1,7 +1,8 @@
 # Jobs: the feed for by-hand work
 
-A job is work the Governor does by hand over a list of things, and wants to see the progress of: his
-Subsplash mails and links, one per sermon, is the first. Postern's **Jobs** page shows each job; the
+A job is work the Governor does by hand over a list of things, and wants to see the progress of: counting the
+shelves of a pantry, say, one item per shelf. Postern keeps no job of its own: with no feed there are no jobs, and
+the next hand job is only a feed file. Postern's **Jobs** page shows each job; the
 **factory keeps the feed current** (an hourly sweep, or whatever owns the job). Postern only reads it.
 The feed is reusable by any rig: write a file in the shape below and the job appears.
 
@@ -27,17 +28,17 @@ Nothing else in Postern reads or writes those files: the app asks the backend, n
 
 ```json
 {
-  "id": "subsplash-links",
-  "title": "Subsplash links",
+  "id": "pantry-count",
+  "title": "Pantry count",
   "updated": "2026-11-11T18:00:00Z",
-  "checks": ["mail", "link", "live"],
+  "checks": ["counted", "labelled", "shelved"],
   "items": [
-    {"label": "Romans 8", "date": "2026-11-09", "link": "https://example.org/romans-8",
-     "done": {"mail": true, "link": true, "live": true}},
-    {"label": "Romans 7", "date": "2026-11-02", "done": {"mail": true, "link": false}}
+    {"label": "Shelf C", "date": "2026-11-09", "link": "https://example.org/shelf-c",
+     "done": {"counted": true, "labelled": true, "shelved": true}},
+    {"label": "Shelf B", "date": "2026-11-02", "done": {"counted": true, "labelled": false}}
   ],
   "here": 1,
-  "note": "Romans 7 waits on its link"
+  "note": "Shelf B waits on its labels"
 }
 ```
 
@@ -80,7 +81,8 @@ answer `501`. Both are answered with `Cache-Control: no-store`.
 
 ## What the page shows
 
-- **Home** (Needs you) shows a **Jobs** chip while any job exists, with the count of open jobs.
+- **Home** (Needs you) shows a **Jobs** chip while any job exists, with the count of open jobs; with no job feeds it shows
+  no Jobs chip, and the **Jobs** page says "No jobs yet".
 - **Jobs** lists open jobs (title, "N of M done", updated), then a **Done** fold with the finished ones.
 - A job's page lists its items in the feed's order, a tick or a dot per check, the `here` row marked and scrolled
   to, the `note`, and "Updated <time ago>". A job whose items are all done shows "Done".

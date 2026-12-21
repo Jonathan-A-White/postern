@@ -1,8 +1,7 @@
 // Package alertsmail is the alerts mail receiver (docs/protocol.md §26,
 // docs/alerts-mail.md): an SMTP listener that takes mail only for a family's
 // address token, reads each mail in memory into the facts §26 keeps, posts
-// them to the backend and keeps nothing of the mail. The one exception is a
-// sermon-notes mail's attached notes PDF, whose bytes it posts unread.
+// them to the backend and keeps nothing of the mail. It reads no attachment.
 package alertsmail
 
 import (
@@ -28,8 +27,7 @@ import (
 )
 
 // Facts is what one mail says, as far as the receiver understands it. OrderID
-// and Items are an Amazon mail's. Every field is passed by Alert but NotesWhy
-// (see the comment beside Alert).
+// and Items are an Amazon mail's. Every field is passed by Alert.
 type Facts struct {
 	Kind     string
 	Amount   string
@@ -42,47 +40,25 @@ type Facts struct {
 	OrderID  string
 	Items    string
 	Memo     string
-	// Title and Reference are a sermon-notes mail's: the sermon and its passage.
-	Title     string
-	Reference string
-	// Notes is a sermon-notes mail's one attached PDF, its bytes as they came
-	// and never read; NotesWhy says why a sermon-notes mail has none. Every
-	// other kind of mail leaves both empty: its attachments are never read.
-	Notes    string
-	NotesWhy string
 }
 
 // Alert is the facts as POST /api/alerts/inbound takes them: only §26's
-// fields, each cut to its limit. Every field of Facts is passed but NotesWhy,
-// which is left out on purpose: it is the receiver's own log line about a
-// sermon-notes mail with no PDF, and §26 has no field for it
+// fields, each cut to its limit. Every field of Facts is passed by Alert
 // (TestEveryFactIsPassedByAlertOrNamedAsLeftOut holds this).
 func (f Facts) Alert() alerts.Alert {
 	return alerts.Alert{
-		Kind:      f.Kind,
-		Amount:    cut(f.Amount),
-		Merchant:  cut(f.Merchant),
-		Last4:     f.Last4,
-		When:      f.When,
-		Subject:   cut(f.Subject),
-		Code:      cut(f.Code),
-		Link:      f.Link,
-		Memo:      cut(f.Memo),
-		OrderID:   cut(f.OrderID),
-		Items:     cut(f.Items),
-		Title:     cut(f.Title),
-		Reference: cut(f.Reference),
-		Notes:     f.notesBase64(),
+		Kind:     f.Kind,
+		Amount:   cut(f.Amount),
+		Merchant: cut(f.Merchant),
+		Last4:    f.Last4,
+		When:     f.When,
+		Subject:  cut(f.Subject),
+		Code:     cut(f.Code),
+		Link:     f.Link,
+		Memo:     cut(f.Memo),
+		OrderID:  cut(f.OrderID),
+		Items:    cut(f.Items),
 	}
-}
-
-// notesBase64 is the notes as POST /api/alerts/inbound takes them: base64, and
-// only for a sermon-notes alert.
-func (f Facts) notesBase64() string {
-	if f.Kind != alerts.KindSermonNotes || f.Notes == "" {
-		return ""
-	}
-	return base64.StdEncoding.EncodeToString([]byte(f.Notes))
 }
 
 // maxParts caps how many MIME parts are read from one mail, and maxDepth how
@@ -103,11 +79,8 @@ func Parse(raw []byte) Facts {
 	unread := Facts{Kind: alerts.KindUnread, Subject: cut(subject)}
 	m := mailView{subject: subject, from: senderDomain(msg.Header.Get("From")), addr: senderAddress(msg.Header.Get("From")), date: mailDate(msg.Header), misses: new([]string)}
 	m.lines = textLines(msg.Header.Get("Content-Type"), msg.Header.Get("Content-Transfer-Encoding"), msg.Body)
-	for _, parse := range []func(mailView) (Facts, bool){parseChase, parseCiti, parseTarget, parsePNCZelleSent, parsePNCDeposit, parseAmazon, parseGmailConfirm, parseSermonNotes, parseServiceRecording} {
+	for _, parse := range []func(mailView) (Facts, bool){parseChase, parseCiti, parseTarget, parsePNCZelleSent, parsePNCDeposit, parseAmazon, parseGmailConfirm, parseServiceRecording} {
 		if facts, ok := parse(m); ok {
-			if facts.Kind == alerts.KindSermonNotes {
-				facts.Notes, facts.NotesWhy = sermonNotesPDF(raw)
-			}
 			return facts
 		}
 	}
@@ -646,54 +619,6 @@ func hostName(host string) string {
 	return "(not a host name)"
 }
 
-// ---- Subsplash sermon notes ------------------------------------------------
-
-var (
-	// sermonNotesSubject: Notes for "The Day of the Lord" - 2 Peter 3:10-18,
-	// the title in straight or curly quotes, the passage after a hyphen or a
-	// typographic dash, the passage optional, a forward's prefix allowed. The
-	// title takes everything up to the last closing quote before the dash.
-	sermonNotesSubject = regexp.MustCompile(`(?i)^(?:(?:fwd?|re):\s*)*Notes for [“"](.+)[”"](?:\s+[-–—]\s+(.+))?$`)
-	// sermonNotesDate: the layouts a notes mail's date line may take.
-	sermonNotesDate = []string{
-		"January 2, 2006", "Jan 2, 2006", "Monday, January 2, 2006", "Mon, Jan 2, 2006",
-		"1/2/2006", "01/02/2006", "1/2/06", "01/02/06", "2006-01-02",
-	}
-	sermonNotesLabel = regexp.MustCompile(`(?i)^(?:sermon\s+)?date:\s*`)
-)
-
-// parseSermonNotes reads the notes mail a church sends from Subsplash, as the
-// family forwards it to its sermon-notes address: the title and passage are in
-// the subject ('Notes for "The Day of the Lord" - 2 Peter 3:10-18'), the date
-// is a line of the body, and the notes are an attached PDF, which is never
-// read as text (textLines skips every attachment); Parse takes its bytes with
-// sermonNotesPDF. The date is the mail's own Date when no line is a date.
-func parseSermonNotes(m mailView) (Facts, bool) {
-	s := sermonNotesSubject.FindStringSubmatch(m.subject)
-	if !m.fromDomain("subsplash.com") {
-		if s != nil {
-			m.miss("sermon notes", fmt.Sprintf("sender's domain %q, not subsplash.com", hostName(m.from)))
-		}
-		return Facts{}, false
-	}
-	if s == nil {
-		m.miss("sermon notes", `subject is not Notes for "title"`)
-		return Facts{}, false
-	}
-	if strings.TrimSpace(s[1]) == "" {
-		m.miss("sermon notes", "the title is blank")
-		return Facts{}, false
-	}
-	f := Facts{Kind: alerts.KindSermonNotes, Title: strings.TrimSpace(s[1]), Reference: strings.TrimSpace(s[2]), When: m.date}
-	for _, line := range m.lines {
-		if when := easternTime(sermonNotesLabel.ReplaceAllString(line, ""), "", sermonNotesDate...); when != "" {
-			f.When = when
-			break
-		}
-	}
-	return f, true
-}
-
 // ---- White Plains service recording -----------------------------------------
 
 // serviceRecordingSender is the one address the church's A/V team mails the
@@ -725,43 +650,6 @@ func parseServiceRecording(m mailView) (Facts, bool) {
 		return Facts{}, false
 	}
 	return Facts{Kind: alerts.KindServiceRecording, When: when}, true
-}
-
-// sermonNotesPDF is the one PDF attached to a sermon-notes mail, as the bytes
-// it came as, or "" and why there is none: no PDF, more than one, one over
-// alerts.MaxNotesBytes, one that does not begin '%PDF-' or cannot be decoded.
-// A part is a PDF by its type (application/pdf) or its file name (.pdf).
-// Nothing reads the PDF past its first five bytes: the sermon index reads it.
-func sermonNotesPDF(raw []byte) (notes, why string) {
-	msg, err := mail.ReadMessage(bytes.NewReader(raw))
-	if err != nil {
-		return "", "the mail could not be read again"
-	}
-	var pdfs []mimePart
-	walkParts(msg.Header.Get("Content-Type"), msg.Header.Get("Content-Transfer-Encoding"), msg.Body, func(p mimePart) {
-		if p.mediaType == "application/pdf" || strings.HasSuffix(strings.ToLower(p.filename), ".pdf") {
-			pdf := p
-			// the body is read before the walk moves on: keep the bytes only
-			pdf.data, pdf.err = io.ReadAll(io.LimitReader(decodeReader(p.encoding, p.body), alerts.MaxNotesBytes+1))
-			pdfs = append(pdfs, pdf)
-		}
-	})
-	switch {
-	case len(pdfs) == 0:
-		return "", "no PDF attached"
-	case len(pdfs) > 1:
-		return "", fmt.Sprintf("%d PDFs attached, not one", len(pdfs))
-	}
-	pdf := pdfs[0]
-	switch {
-	case pdf.err != nil:
-		return "", "the PDF could not be decoded"
-	case len(pdf.data) > alerts.MaxNotesBytes:
-		return "", fmt.Sprintf("the PDF is over %d bytes", alerts.MaxNotesBytes)
-	case !bytes.HasPrefix(pdf.data, []byte("%PDF-")):
-		return "", "the PDF does not begin %PDF-"
-	}
-	return string(pdf.data), ""
 }
 
 // ---- reading a mail --------------------------------------------------------
@@ -842,9 +730,6 @@ type mimePart struct {
 	filename    string
 	encoding    string
 	body        io.Reader
-	// data and err are what sermonNotesPDF decoded of the body.
-	data []byte
-	err  error
 }
 
 // walkParts calls visit with each part of a mail that is not a multipart, in

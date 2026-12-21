@@ -2,7 +2,6 @@ package api
 
 import (
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,10 +22,9 @@ import (
 // hundred bytes.
 const maxAlertBodyBytes = 1 << 14
 
-// maxInboundBodyBytes caps a post to POST /api/alerts/inbound: a parsed alert
-// and, for a sermon-notes alert, the base64 of a notes PDF of at most
-// alerts.MaxNotesBytes. It is that route's limit alone.
-var maxInboundBodyBytes = maxAlertBodyBytes + base64.StdEncoding.EncodedLen(alerts.MaxNotesBytes)
+// maxInboundBodyBytes caps a post to POST /api/alerts/inbound: a parsed alert.
+// It is that route's limit alone.
+const maxInboundBodyBytes = maxAlertBodyBytes
 
 // Families names the family a key belongs to: the keys of one licence, its
 // devices. Family answers "" for a key that belongs to no family, which is a
@@ -117,7 +115,7 @@ func alertFacts(a alerts.Alert) push.AlertFacts {
 // do with does: a charge (the app's Waiting list holds a card to sort) and Gmail's forwarding
 // confirmation (its link waits in the app's family settings to be tapped). Every other kind is stored
 // and listed, and pings no one: a bare push can only be worded as a charge to sort, and the apps
-// keep no card or action for amazon, zelle-sent, deposit, unread, sermon-notes, service-recording or hold (a gas pump's $1.00
+// keep no card or action for amazon, zelle-sent, deposit, unread, service-recording or hold (a gas pump's $1.00
 // pre-authorisation, which never posts as $1.00; docs/protocol.md §26).
 func pushesKind(kind string) bool {
 	return kind == alerts.KindCharge || kind == alerts.KindForwardConfirm
@@ -203,8 +201,9 @@ func handleAlertClaim(o *options) http.HandlerFunc {
 }
 
 // handleAlertNotes answers GET /api/alerts/{id}/notes: the notes PDF of a
-// sermon-notes alert of the family, as it came (application/pdf), or 404 for
-// an alert of another family, an unknown id or an alert with no notes.
+// sermon-notes alert of the family stored before the receiver stopped taking
+// them, as it came (application/pdf), or 404 for an alert of another family, an
+// unknown id or an alert with no notes.
 func handleAlertNotes(o *options) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if alertsOff(w, o) {

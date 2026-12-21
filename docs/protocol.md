@@ -2550,10 +2550,10 @@ A family's **address** is `<token>@<domain>`: `token` is 12 random characters of
 first time the family asks and the same for ever after; `domain` is `POSTERN_ALERTS_DOMAIN` (the alerts mail
 domain), never written in the repo. The receiver finds the family from the token alone.
 
-A family may be a licensed key alone, and **a second address is a second family**: the sermon-notes reader
-(sermon-index) holds a licensed key of its own, asks `POST /api/alerts/address` and gets a token of its own. Nothing
-makes one family hold two tokens (the church-recording watch, nac-service-media, is a third family so: its `service-recording` alerts are its own). The receiver posts a `sermon-notes` alert to that token, so the alert is listed,
-listed and claimed by that family only (a `sermon-notes` alert is not pushed), and the family's bank feed never sees it (and a bank alert never reaches the
+A family may be a licensed key alone, and **a second address is a second family**: the church-recording watch
+(nac-service-media) holds a licensed key of its own, asks `POST /api/alerts/address` and gets a token of its own. Nothing
+makes one family hold two tokens. The receiver posts its `service-recording` alerts to that token, so the alert is listed
+and claimed by that family only, and the family's bank feed never sees it (and a bank alert never reaches the
 reader). Which token a mail is sent to is decided by the Gmail filter that forwards it, not by the backend.
 
 ### The alert
@@ -2564,35 +2564,35 @@ One alert is parsed facts, as JSON:
 |---|---|
 | `id` | the backend's name for it: 16 hex characters, new for every alert |
 | `seq` | a whole number that only grows, for `since`; never reused, even after a claim |
-| `kind` | `charge`, `forward-confirm`, `amazon`, `unread`, `zelle-sent`, `deposit`, `sermon-notes`, `service-recording` or `hold` |
+| `kind` | `charge`, `forward-confirm`, `amazon`, `unread`, `zelle-sent`, `deposit`, `service-recording` or `hold`; a `sermon-notes` alert stored before Postern stopped taking Subsplash's notes (2026-12-21) is still listed |
 | `amount` | a charge's amount, as the receiver parsed it (`"42.17"`); optional |
 | `merchant` | the merchant of a charge, the shop of an `amazon` alert, the payee of a `zelle-sent` alert or the payer of a `deposit` alert (PNC's "Deposit made by"); optional |
 | `last4` | the last four digits of the card (of the account, for a `zelle-sent` or `deposit` alert), at most 4 characters; optional |
-| `when` | when the mail says it happened, RFC 3339; for a `zelle-sent` or `deposit` alert, whose mail gives a date only, the mail's own time when it came that day (Eastern), else midnight Eastern of that date; for a `sermon-notes` alert, midnight Eastern of the date in the mail's body (the mail's own `Date` when the body gives none); for a `service-recording` alert, midnight Eastern of the date in the mail's subject; optional |
+| `when` | when the mail says it happened, RFC 3339; for a `zelle-sent` or `deposit` alert, whose mail gives a date only, the mail's own time when it came that day (Eastern), else midnight Eastern of that date; for a `service-recording` alert, midnight Eastern of the date in the mail's subject; optional |
 | `subject` | an `unread` alert's subject line; optional |
 | `code` | a `forward-confirm` alert's confirmation code, the one the mail provider sent when the family forwarded its first mail (Gmail sends a link and no code, so it is usually absent); optional |
 | `memo` | a `zelle-sent` alert's memo, the words its sender wrote with the payment; optional |
 | `order_id` | an `amazon` alert's order number, `NNN-NNNNNNN-NNNNNNN`, so an order can be linked to a charge; at most 200 characters; optional |
 | `items` | an `amazon` alert's items, as the mail lists them (`2 Widgets, 1 Kitchen Gadgets`); at most 200 characters; optional |
-| `title` | a `sermon-notes` alert's sermon title, from the mail's subject; optional |
-| `reference` | a `sermon-notes` alert's passage (`2 Peter 3:10-18`), from the mail's subject; optional |
+| `title` | a stored `sermon-notes` alert's sermon title; no new alert has one, and a post that carries one is refused |
+| `reference` | a stored `sermon-notes` alert's passage (`2 Peter 3:10-18`); no new alert has one, and a post that carries one is refused |
 | `link` | a `forward-confirm` alert's confirmation link, `https://<host>/mail/vf-...` whole, its host exactly `mail.google.com`, `mail-settings.google.com` or `isolated.mail.google.com`, at most 500 characters, the one link an alert carries; optional |
-| `notes_sha256` | a `sermon-notes` alert's notes PDF: the sha256 of its bytes, 64 hex characters; only when the alert has notes, given by the backend |
-| `notes_size` | the same PDF's size in bytes, at most 5 MiB (5242880); only with `notes_sha256` |
+| `notes_sha256` | a stored `sermon-notes` alert's notes PDF: the sha256 of its bytes, 64 hex characters; only when the alert has notes, given by the backend then; a post that carries one is refused |
+| `notes_size` | the same PDF's size in bytes; only with `notes_sha256` |
 
 A `hold` is a gas pump's pre-authorisation, a card alert of exactly $1.00 at a fuel seller (a merchant whose name holds the word GAS or FUEL, or begins with a pump brand, `alerts.IsPumpHold`) or a Google Pay card check, exactly $1.00 at a merchant whose words begin GOOGLE GPAY TEMP (`alerts.IsCardCheckHold`; `alerts.IsHold` asks both, `mw-6ww.148.43`); it never posts as $1.00, so it is stored and listed, sends no push and is no charge to sort, and a charge the rule calls a hold that was stored before is made a hold once when the backend starts (the Governor, 2026-11-11; `mw-mr4xgrw.49`).
 
-A `sermon-notes` alert is the forwarded Subsplash notes mail's title, passage and date and, when the mail had exactly
-one attached PDF (by its type, `application/pdf`, or a `.pdf` file name) that begins `%PDF-` and is at most 5 MiB,
-that PDF's bytes as they came. The receiver posts them, base64, as `notes` (a field of the post only: an alert as
-listed has `notes_sha256` and `notes_size` instead, and the bytes are fetched with `GET /api/alerts/{id}/notes`).
-Nothing on the VPS reads the PDF; the sermon index does. No other kind of alert carries notes, and no other
-attachment of any mail is read or kept. (Keeping the notes is the Mayor's decision of 2026-11-10, provisional until
-the Governor confirms it; `mw-qtu3zvz.49.19`.)
+A `sermon-notes` alert was the forwarded Subsplash notes mail's title, passage and date and its one attached PDF. The
+Governor ended it on 2026-12-21 (the collection costs too much to do by hand and breaks the source's terms of service;
+`mw-qtu3zvz.318`): the receiver no longer reads such a
+mail, which is `unread` with its subject only, and the backend takes no new `sermon-notes` alert, nor a post that
+carries `notes`, `title`, `reference`, `notes_sha256` or `notes_size`. An alert of that kind stored before is still
+listed and its notes PDF (a file of its own, `alert-notes/<id>.pdf`) still served by `GET /api/alerts/{id}/notes`
+until it is claimed or is 30 days old, as any alert is. No attachment of any mail is read or kept.
 
 Every text field but `link` is at most 200 characters, and there is no field for a mail's body. **A mail body never reaches
 the backend**: the receiver reads the mail, keeps nothing of it, and posts the facts above. An alert with any
-field not in this table (but `notes`) is refused, so a body cannot be posted by mistake.
+field not in this table is refused, so a body cannot be posted by mistake.
 
 ### The routes
 
@@ -2604,15 +2604,15 @@ The first four are signed (§19) by a licensed key, a cockpit key or an app key;
 | `POST /api/alerts/address` | `200 {"address": "<token>@<domain>"}`: makes the family's address, or returns it |
 | `GET /api/alerts?since=<seq>` | `200 {"alerts": [...], "next": <seq>}`: the family's alerts with a `seq` above `since` (default 0), oldest first; `next` is the highest `seq` in the list, or `since` when it is empty, the value to ask from next time. `400` for a `since` that is no whole number |
 | `DELETE /api/alerts/{id}` | **claims** one: `204`, and it is gone for every phone of the family, its notes too. `404` for an id the family does not have, another family's included |
-| `GET /api/alerts/{id}/notes` | a `sermon-notes` alert's notes PDF: `200`, `Content-Type: application/pdf`, the bytes as the mail carried them (their sha256 is the listed `notes_sha256`), `Cache-Control: no-store`. `404` for an id the family does not have (another family's included), an unknown id, or an alert with no notes |
-| `POST /api/alerts/inbound` | from the receiver, not a key: body `{"token": "<token>", ...the alert's fields without id, seq, notes_sha256 and notes_size}`, and `notes` (base64 of the PDF) on a `sermon-notes` alert that has them. Proved by the shared secret `POSTERN_ALERTS_SECRET`, sent as `Authorization: Bearer <secret>`. `201 {"id", "seq"}` once stored; `401` for a wrong or missing secret; `404` for a token no family has; `400` for an unknown field, a `kind` not in the table, a text field over 200 characters, a `when` that is no RFC 3339 time, a body over 16 KiB plus the base64 of 5 MiB (7006892 bytes), or `notes` on another kind, not base64, over 5 MiB or not beginning `%PDF-`, or a posted `notes_sha256` or `notes_size`. With no secret configured the backend answers `501` and takes nothing |
+| `GET /api/alerts/{id}/notes` | a stored `sermon-notes` alert's notes PDF (none is kept any more): `200`, `Content-Type: application/pdf`, the bytes as the mail carried them (their sha256 is the listed `notes_sha256`), `Cache-Control: no-store`. `404` for an id the family does not have (another family's included), an unknown id, or an alert with no notes |
+| `POST /api/alerts/inbound` | from the receiver, not a key: body `{"token": "<token>", ...the alert's fields without id, seq}`. Proved by the shared secret `POSTERN_ALERTS_SECRET`, sent as `Authorization: Bearer <secret>`. `201 {"id", "seq"}` once stored; `401` for a wrong or missing secret; `404` for a token no family has; `400` for an unknown field, a `kind` not in the table, a text field over 200 characters, a `when` that is no RFC 3339 time, a body over 16 KiB, or a `kind` of `sermon-notes`, or a `title`, `reference`, `notes_sha256` or `notes_size` (a sermon-notes alert's, which no post may carry now). With no secret configured the backend answers `501` and takes nothing |
 | `GET /api/alerts/inbound/{token}` | from the receiver, proved by the same secret: `204` when a family owns the token, `404` when none does, `401` for a wrong or missing secret, `501` with no secret configured. It stores nothing; the receiver asks it before it takes a mail's body (`docs/alerts-mail.md`) |
 
 ### What is kept, and for how long
 
 Only the facts in the table, in `alerts.json` under `POSTERN_DATA`, with the time the backend received each, and a
-`sermon-notes` alert's notes PDF in a file of its own, `alert-notes/<id>.pdf` beside it (readable by the backend
-alone), never in `alerts.json`. A **claim deletes** the alert and its notes at once. A sweep, at start and every hour,
+stored `sermon-notes` alert's notes PDF in a file of its own, `alert-notes/<id>.pdf` beside it (readable by the backend
+alone), never in `alerts.json`; nothing writes one now. A **claim deletes** the alert and its notes at once. A sweep, at start and every hour,
 drops every alert received more than **30 days** ago, claimed or not, with its notes, and any notes file no kept
 alert names. A family keeps its address when its alerts are gone.
 
@@ -2622,7 +2622,7 @@ When an inbound alert is stored, the backend pushes every push subscription of e
 /api/push/subscribe`, §9 item 6), whether the subscribing key is a cockpit key or an app key, **only when a phone
 has something to do with that kind of alert**: a `charge` (the app's Waiting list holds a card to sort) and a
 `forward-confirm` (Gmail's confirmation link waits in the app to be tapped). An alert of any other kind (`amazon`,
-`zelle-sent`, `deposit`, `unread`, `sermon-notes`, `service-recording`, `hold`) is stored and listed exactly as before and **sends no push**:
+`zelle-sent`, `deposit`, `unread`, `service-recording`, `hold`) is stored and listed exactly as before and **sends no push**:
 a bare push names no kind, a phone must show a notification for every push it gets, and the apps word a bare
 push as a charge to sort, so a push for an alert with nothing to sort is a false ping (the Governor's Amazon order
 mail, 2026-11-11; `mw-mr4xgrw.48`). Such an alert reaches a phone when the app reads the feed. The bare push is
@@ -2640,7 +2640,7 @@ decided per subscription, by the `last4s` it sent (§9 item 6): a list of at mos
   subscription's list names the `last4`, and its own does not) it gets **no push at all**: the charge is not that
   person's.
 - A subscription that sent no list (a cockpit key, an older app) gets the bare push for every alert that is pushed at all (a `charge` or a `forward-confirm`).
-- A `forward-confirm` alert is pushed bare to every subscription. An alert of any other kind that is not a charge (`amazon`, `unread`, `zelle-sent`, `deposit`, `sermon-notes`, `service-recording`, `hold`) is pushed to none.
+- A `forward-confirm` alert is pushed bare to every subscription. An alert of any other kind that is not a charge (`amazon`, `unread`, `zelle-sent`, `deposit`, `service-recording`, `hold`) is pushed to none.
 
 The backend keeps only the lists. It keeps no card name and no owner: which person a card is, and which
 charges a phone shows, stay in the app. The facts are never written to a log line. Two keys on one phone are two

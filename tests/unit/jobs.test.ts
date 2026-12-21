@@ -20,9 +20,9 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 describe('the jobs route', () => {
   it('round-trips the list and a job', () => {
     expect(parseRoute('?v=jobs')).toEqual({ view: 'jobs' });
-    expect(parseRoute('?v=jobs&j=subsplash-links')).toEqual({ view: 'jobs', id: 'subsplash-links' });
+    expect(parseRoute('?v=jobs&j=pantry-count')).toEqual({ view: 'jobs', id: 'pantry-count' });
     expect(formatRoute({ view: 'jobs' })).toBe('?v=jobs');
-    expect(formatRoute({ view: 'jobs', id: 'subsplash-links' })).toBe('?v=jobs&j=subsplash-links');
+    expect(formatRoute({ view: 'jobs', id: 'pantry-count' })).toBe('?v=jobs&j=pantry-count');
   });
   it('is a step down from Home, which shows Back', () => {
     expect(isDeep({ view: 'jobs' })).toBe(true);

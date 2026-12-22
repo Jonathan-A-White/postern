@@ -28,7 +28,7 @@ import (
 // with the given handler options, answering WhatsOnChain calls with 404.
 func newServerWithOptions(t *testing.T, opts ...Option) (*httptest.Server, *index.Store) {
 	t.Helper()
-	return newServerWithNonces(t, auth.NewNonceStore(time.Minute), opts...)
+	return newServerWithNonces(t, steadyNonces(), opts...)
 }
 
 // newServerWithNonces is newServerWithOptions with the nonce store given.

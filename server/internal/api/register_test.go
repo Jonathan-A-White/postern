@@ -564,7 +564,7 @@ func TestRegisterPersonAnswersOnlyTheMillOrThePersonsOwnDevices(t *testing.T) {
 // AC3 (mw-cvwm1u.9): once the nonce store is full a signed request is 429,
 // not a store that grows without end.
 func TestASignedRequestIs429WhenTheNonceStoreIsFull(t *testing.T) {
-	server, _ := newServerWithNonces(t, auth.NewNonceStore(time.Minute, auth.WithMaxSpent(2)))
+	server, _ := newServerWithNonces(t, steadyNonces(auth.WithMaxSpent(2)))
 	key, _ := newKey(t)
 	statuses := []int{}
 	var last map[string]any

@@ -10,9 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/Jonathan-A-White/postern/server/internal/auth"
 	"github.com/Jonathan-A-White/postern/server/internal/blobs"
 	"github.com/Jonathan-A-White/postern/server/internal/chain"
 	"github.com/Jonathan-A-White/postern/server/internal/index"
@@ -57,7 +55,7 @@ func newFakeChainServer(t *testing.T, c chain.Chain) *httptest.Server {
 	if err != nil {
 		t.Fatalf("blobs.OpenStore: %v", err)
 	}
-	server := httptest.NewServer(NewHandler(store, c, "test-vapid-public-key", pushStore, blobStore, auth.NewNonceStore(time.Minute), &stubChecker{held: true}))
+	server := httptest.NewServer(NewHandler(store, c, "test-vapid-public-key", pushStore, blobStore, steadyNonces(), &stubChecker{held: true}))
 	t.Cleanup(server.Close)
 	return server
 }

@@ -6,9 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
-	"github.com/Jonathan-A-White/postern/server/internal/auth"
 	"github.com/Jonathan-A-White/postern/server/internal/blobs"
 	"github.com/Jonathan-A-White/postern/server/internal/index"
 	"github.com/Jonathan-A-White/postern/server/internal/push"
@@ -161,7 +159,7 @@ func TestAFailingLicenceCheckNeverCutsTheMayorsStreamNorOpensTheCockpit(t *testi
 	}
 	// The chain read fails, though the checker would claim a licence.
 	checker := &stubChecker{held: true, err: errCheckerFailed}
-	server := httptest.NewServer(NewHandler(store, woc.NewClient("http://unused.invalid"), "test-vapid-public-key", pushStore, blobStore, auth.NewNonceStore(time.Minute), checker,
+	server := httptest.NewServer(NewHandler(store, woc.NewClient("http://unused.invalid"), "test-vapid-public-key", pushStore, blobStore, steadyNonces(), checker,
 		WithIdentity(mayorHex, "testnet")))
 	t.Cleanup(server.Close)
 

@@ -136,7 +136,7 @@ func newGristServerChecking(t *testing.T, checker auth.LicenceChecker, opts ...O
 	}
 
 	opts = append([]Option{WithGrist(v.Keys["mill"].PublicKeyHex, v.Apps)}, opts...)
-	handler := NewHandler(store, client, "test-vapid-public-key", pushStore, blobStore, auth.NewNonceStore(time.Minute), checker, opts...)
+	handler := NewHandler(store, client, "test-vapid-public-key", pushStore, blobStore, steadyNonces(), checker, opts...)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return gristServer{Server: server, store: store, blobs: blobStore, v: v}

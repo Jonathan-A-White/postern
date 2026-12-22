@@ -64,6 +64,12 @@ func stepsBack() func() time.Time {
 	}
 }
 
+// steadyNonces is a nonce store of one minute on a steady clock; opts follow,
+// so one that names its own clock wins.
+func steadyNonces(opts ...auth.NonceStoreOption) *auth.NonceStore {
+	return auth.NewNonceStore(time.Minute, append([]auth.NonceStoreOption{auth.WithClock(steadyClock(time.Now))}, opts...)...)
+}
+
 func newBillingRig(t *testing.T) *billingRig {
 	t.Helper()
 	return newBillingRigOn(t, steadyClock(time.Now))

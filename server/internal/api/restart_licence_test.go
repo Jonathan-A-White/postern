@@ -69,7 +69,7 @@ func bareServer(t *testing.T, checker auth.LicenceChecker, opts ...Option) *http
 	if err != nil {
 		t.Fatalf("blobs.OpenStore: %v", err)
 	}
-	server := httptest.NewServer(NewHandler(store, woc.NewClient("http://unused.invalid"), "test-vapid-public-key", pushStore, blobStore, auth.NewNonceStore(time.Minute), checker, opts...))
+	server := httptest.NewServer(NewHandler(store, woc.NewClient("http://unused.invalid"), "test-vapid-public-key", pushStore, blobStore, steadyNonces(), checker, opts...))
 	t.Cleanup(server.Close)
 	return server
 }

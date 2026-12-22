@@ -17,7 +17,6 @@ import (
 
 	"github.com/Jonathan-A-White/postern/server/internal/alerts"
 	"github.com/Jonathan-A-White/postern/server/internal/alertsmail"
-	"github.com/Jonathan-A-White/postern/server/internal/auth"
 	"github.com/Jonathan-A-White/postern/server/internal/blobs"
 	"github.com/Jonathan-A-White/postern/server/internal/index"
 	"github.com/Jonathan-A-White/postern/server/internal/push"
@@ -128,7 +127,7 @@ func newAlertsServerAt(t *testing.T, alertsDir string, licensed []string, famili
 	}
 	sender := push.NewSender(push.VAPIDKeys{PublicKey: vapidPub, PrivateKey: vapidPriv}, "https://postern.example", pushStore)
 
-	handler := NewHandler(store, client, vapidPub, pushStore, blobStore, auth.NewNonceStore(time.Minute), checker,
+	handler := NewHandler(store, client, vapidPub, pushStore, blobStore, steadyNonces(), checker,
 		WithGrist("02"+strings.Repeat("11", 32), map[string]string{"cairn": "cairn"}),
 		WithAlerts(alertStore, families, sender, alertsDomain, secret))
 	server := httptest.NewServer(handler)

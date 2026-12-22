@@ -58,7 +58,7 @@ func newTestServerWithPush(t *testing.T, wocHandler http.HandlerFunc) (*httptest
 // requireLicence without a real chain reader.
 func newTestServerWithChecker(t *testing.T, wocHandler http.HandlerFunc, checker auth.LicenceChecker) (*httptest.Server, *index.Store, *push.Store, *auth.NonceStore) {
 	t.Helper()
-	return newTestServerFull(t, wocHandler, checker, auth.NewNonceStore(time.Minute))
+	return newTestServerFull(t, wocHandler, checker, steadyNonces())
 }
 
 func newTestServerFull(t *testing.T, wocHandler http.HandlerFunc, checker auth.LicenceChecker, nonces *auth.NonceStore) (*httptest.Server, *index.Store, *push.Store, *auth.NonceStore) {
@@ -114,7 +114,7 @@ func newTestServerWithBlobs(t *testing.T, wocHandler http.HandlerFunc) (*httptes
 		t.Fatalf("blobs.OpenStore: %v", err)
 	}
 
-	handler := NewHandler(store, client, "test-vapid-public-key", pushStore, blobStore, auth.NewNonceStore(time.Minute), &stubChecker{held: true})
+	handler := NewHandler(store, client, "test-vapid-public-key", pushStore, blobStore, steadyNonces(), &stubChecker{held: true})
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return server, blobStore
@@ -687,7 +687,7 @@ func TestMessagesRejects401ForASignatureByTheWrongKey(t *testing.T) {
 }
 
 func TestMessagesRejects401WhenNoLicenceIsHeld(t *testing.T) {
-	server, _, _, _ := newTestServerFull(t, func(w http.ResponseWriter, r *http.Request) {}, &stubChecker{held: false}, auth.NewNonceStore(time.Minute))
+	server, _, _, _ := newTestServerFull(t, func(w http.ResponseWriter, r *http.Request) {}, &stubChecker{held: false}, steadyNonces())
 
 	resp := doAuthorized(t, http.MethodGet, server.URL+"/api/messages", nil, server)
 	defer resp.Body.Close()
@@ -698,7 +698,7 @@ func TestMessagesRejects401WhenNoLicenceIsHeld(t *testing.T) {
 
 func TestMessagesSurfaces502WhenTheLicenceCheckFails(t *testing.T) {
 	checkerErr := &stubChecker{err: errCheckerFailed}
-	server, _, _, _ := newTestServerFull(t, func(w http.ResponseWriter, r *http.Request) {}, checkerErr, auth.NewNonceStore(time.Minute))
+	server, _, _, _ := newTestServerFull(t, func(w http.ResponseWriter, r *http.Request) {}, checkerErr, steadyNonces())
 
 	resp := doAuthorized(t, http.MethodGet, server.URL+"/api/messages", nil, server)
 	defer resp.Body.Close()
@@ -838,7 +838,7 @@ func TestBlobDownloadRejects401WithNoAuthorizationHeader(t *testing.T) {
 }
 
 func TestHealthzRequiresNoAuthorization(t *testing.T) {
-	server, _, _, _ := newTestServerFull(t, func(w http.ResponseWriter, r *http.Request) {}, &stubChecker{held: false}, auth.NewNonceStore(time.Minute))
+	server, _, _, _ := newTestServerFull(t, func(w http.ResponseWriter, r *http.Request) {}, &stubChecker{held: false}, steadyNonces())
 
 	resp, err := http.Get(server.URL + "/healthz")
 	if err != nil {
@@ -1071,9 +1071,9 @@ func nonceRefusal(t *testing.T, server *httptest.Server, header http.Header) (st
 func TestANonceFromAnotherHostIsRefusedWithReasonNonceAndLoggedAsHost(t *testing.T) {
 	key := bytes.Repeat([]byte{9}, 32)
 	home, _, _, _ := newTestServerFull(t, http.NotFound, &stubChecker{held: true},
-		auth.NewNonceStore(time.Minute, auth.WithKey(key), auth.WithHostname("laptop")))
+		steadyNonces(auth.WithKey(key), auth.WithHostname("laptop")))
 	standby, _, _, _ := newTestServerFull(t, http.NotFound, &stubChecker{held: true},
-		auth.NewNonceStore(time.Minute, auth.WithKey(key), auth.WithHostname("desktop")))
+		steadyNonces(auth.WithKey(key), auth.WithHostname("desktop")))
 
 	header := authorizedRequest(t, home)
 	status, reason, line := nonceRefusal(t, standby, header)

@@ -393,7 +393,7 @@ describeFeature(feature, ({ Scenario }) => {
     And('"Approve and run" is tapped on the step "linger" and confirmed', async () => {
       const step = await screen.findByRole('listitem', { name: 'Step linger' });
       await userEvent.click(within(step).getByRole('button', { name: 'Approve and run' }));
-      await userEvent.click(within(step).getByRole('button', { name: 'Confirm and run' }));
+      await userEvent.click(await within(step).findByRole('button', { name: 'Confirm and run' }));
     });
     Then('a run action for step "linger" of "mw-f758y.8" is delivered, signed by his key over that exact step', async () => {
       await waitFor(() => expect(delivered).toHaveLength(1));

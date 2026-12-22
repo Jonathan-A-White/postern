@@ -51,7 +51,7 @@ describe('a hands step on the bead page', () => {
     render(<BeadScreen id={BEAD} />);
     const under = await screen.findByLabelText(`Run ${step.id}`);
     await userEvent.click(within(under).getByRole('button', { name: 'Approve and run' }));
-    await userEvent.click(within(under).getByRole('button', { name: 'Confirm and run' }));
+    await userEvent.click(await within(under).findByRole('button', { name: 'Confirm and run' }));
     expect(approveHandsStep).toHaveBeenCalledWith(BEAD, expect.objectContaining({ id: step.id, sha256: step.sha256 }));
   });
 

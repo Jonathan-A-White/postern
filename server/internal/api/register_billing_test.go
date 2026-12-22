@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/Jonathan-A-White/postern/server/internal/auth"
 	"github.com/Jonathan-A-White/postern/server/internal/licence"
 	"github.com/Jonathan-A-White/postern/server/internal/register"
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -39,7 +41,36 @@ type billingRig struct {
 	call         func(method, path string, signer *btcec.PrivateKey, body any) (int, map[string]any)
 }
 
+// steadyClock reads wall once and then counts only elapsed (monotonic) time
+// from it, so a step of the host's wall clock (WSL2 steps it back now and then)
+// never lands between a nonce store starting and the first nonce it issues:
+// NonceStore.Spend refuses, as stale, a nonce issued before the store started,
+// and a signed request made at once after the server comes up would be 401.
+func steadyClock(wall func() time.Time) func() time.Time {
+	start, began := wall(), time.Now()
+	return func() time.Time { return start.Add(time.Since(began)) }
+}
+
+// stepsBack is a wall clock that reads now once and 2 s earlier from then on:
+// the host's clock stepped back just after the server started.
+func stepsBack() func() time.Time {
+	now, reads := time.Now(), 0
+	return func() time.Time {
+		reads++
+		if reads == 1 {
+			return now
+		}
+		return now.Add(-2 * time.Second)
+	}
+}
+
 func newBillingRig(t *testing.T) *billingRig {
+	t.Helper()
+	return newBillingRigOn(t, steadyClock(time.Now))
+}
+
+// newBillingRigOn is the rig whose nonce store reads clock.
+func newBillingRigOn(t *testing.T, clock func() time.Time) *billingRig {
 	t.Helper()
 	r := &billingRig{}
 	var governorPub, millPub string
@@ -54,7 +85,7 @@ func newBillingRig(t *testing.T) *billingRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, _ := newServerWithOptions(t,
+	server, _ := newServerWithNonces(t, auth.NewNonceStore(time.Minute, auth.WithClock(clock)),
 		WithRegistration(svc, ""),
 		WithGrist(millPub, nil),
 		WithCatalogue([]string{"postern"}, nil, governorPub),
@@ -169,6 +200,25 @@ func TestBillingRefusesWhatIsNotMaxOrAPIOrAKey(t *testing.T) {
 		if status, body := r.call(http.MethodPut, "/api/register/billing", r.governor, bad); status != http.StatusBadRequest {
 			t.Fatalf("PUT %v = %d %v, want 400", bad, status, body)
 		}
+	}
+}
+
+// mw-qtu3zvz.322: TestBillingRefusesWhatIsNotMaxOrAPIOrAKey failed now and then
+// with a 401 where it wanted 400: the host's wall clock stepped back between the
+// server starting and the first signed request, so the nonce was refused as
+// stale. A rig on a wall clock that steps back shows the 401; the rig's own
+// steady clock does not feel the step.
+func TestBillingRigIsNotUndoneByAWallClockStep(t *testing.T) {
+	bad := map[string]string{"holder": "nonsense", "billing": "api"}
+
+	unsteady := newBillingRigOn(t, stepsBack())
+	if status, _ := unsteady.call(http.MethodPut, "/api/register/billing", unsteady.governor, bad); status != http.StatusUnauthorized {
+		t.Fatalf("on a wall clock that stepped back PUT = %d, want the 401 the flake gave", status)
+	}
+
+	steady := newBillingRigOn(t, steadyClock(stepsBack()))
+	if status, body := steady.call(http.MethodPut, "/api/register/billing", steady.governor, bad); status != http.StatusBadRequest {
+		t.Fatalf("on the rig's steady clock PUT = %d %v, want 400", status, body)
 	}
 }
 

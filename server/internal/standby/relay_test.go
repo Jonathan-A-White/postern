@@ -19,6 +19,14 @@ import (
 	"github.com/btcsuite/btcd/btcec/v2/ecdsa"
 )
 
+// steadyClock reads the wall clock once and counts on from there by the
+// monotonic clock, so a step of the host's clock never lands between a nonce
+// store starting and the first nonce it issues (mw-qtu3zvz.327).
+func steadyClock() func() time.Time {
+	start, began := time.Now(), time.Now()
+	return func() time.Time { return start.Add(time.Since(began)) }
+}
+
 // logLines collects what a monitor or relay logs.
 type logLines struct {
 	mu    sync.Mutex
@@ -328,8 +336,8 @@ func TestAStandbyThatIsToldTheRequestWasRelayedServesItItself(t *testing.T) {
 // reach (mw-xhtcup.6).
 func TestANonceSpentThroughTheRelayOnTheHomeCannotBeSpentOnTheStandby(t *testing.T) {
 	key := make([]byte, 32)
-	homeNonces := auth.NewNonceStore(time.Minute, auth.WithKey(key), auth.WithHostname("laptop"))
-	standbyNonces := auth.NewNonceStore(time.Minute, auth.WithKey(key), auth.WithHostname("desktop"))
+	homeNonces := auth.NewNonceStore(time.Minute, auth.WithKey(key), auth.WithHostname("laptop"), auth.WithClock(steadyClock()))
+	standbyNonces := auth.NewNonceStore(time.Minute, auth.WithKey(key), auth.WithHostname("desktop"), auth.WithClock(steadyClock()))
 
 	// A backend that issues on /api/challenge and spends whatever POST /api/messages names.
 	backend := func(name string, n *auth.NonceStore) http.Handler {

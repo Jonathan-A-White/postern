@@ -50,7 +50,7 @@ func TestHealthz(t *testing.T) {
 		t.Fatalf("blobs.OpenStore: %v", err)
 	}
 
-	nonces := auth.NewNonceStore(time.Minute)
+	nonces := auth.NewNonceStore(time.Minute, auth.WithClock(steadyClock()))
 	server := httptest.NewServer(api.NewHandler(store, client, "test-vapid-public-key", pushStore, blobStore, nonces, &stubChecker{held: true}))
 	defer server.Close()
 
@@ -1102,4 +1102,12 @@ func TestAppRegistrationIsClosedWithoutTwilioAndOpenWithIt(t *testing.T) {
 	if got := start(open); got != http.StatusBadRequest {
 		t.Fatalf("Twilio env and site issuer key set: start of bad input = %d, want 400 (open, and validating)", got)
 	}
+}
+
+// steadyClock reads the wall clock once and counts on from there by the
+// monotonic clock, so a step of the host's clock never lands between a nonce
+// store starting and the first nonce it issues (mw-qtu3zvz.327).
+func steadyClock() func() time.Time {
+	start, began := time.Now(), time.Now()
+	return func() time.Time { return start.Add(time.Since(began)) }
 }

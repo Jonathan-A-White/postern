@@ -2,6 +2,7 @@ package auth
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,17 @@ import (
 // nonce it issues next 'stale' (NonceStore.Spend refuses a nonce issued
 // before the store started). Every nonce store a test builds names its clock.
 func TestEveryTestNonceStoreNamesItsClock(t *testing.T) {
-	files, err := filepath.Glob("*_test.go")
+	// every test file under server/, not only this package's (mw-qtu3zvz.327)
+	var files []string
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(path, "_test.go") {
+			files = append(files, path)
+		}
+		return nil
+	})
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no test files: %v", err)
 	}
@@ -41,7 +52,7 @@ func TestEveryTestNonceStoreNamesItsClock(t *testing.T) {
 		}
 	}
 	if len(bare) > 0 {
-		t.Fatalf("nonce stores on the host's wall clock (use steadyNonces): %s", strings.Join(bare, " "))
+		t.Fatalf("nonce stores on the host's wall clock (name a clock that cannot step back, as steadyNonces does): %s", strings.Join(bare, " "))
 	}
 }
 

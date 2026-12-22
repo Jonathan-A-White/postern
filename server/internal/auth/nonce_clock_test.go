@@ -2,9 +2,13 @@ package auth
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -29,30 +33,90 @@ func TestEveryTestNonceStoreNamesItsClock(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no test files: %v", err)
 	}
-	call := "NewNonce" + "Store("
 	var bare []string
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		lines := strings.Split(string(raw), "\n")
-		for i, line := range lines {
-			if !strings.Contains(line, call) || strings.Contains(line, "func ") {
-				continue
-			}
-			// the call may run on to the next line
-			text := line
-			if i+1 < len(lines) {
-				text += lines[i+1]
-			}
-			if !strings.Contains(text, "WithClock") && !strings.Contains(text, "clock)") {
-				bare = append(bare, fmt.Sprintf("%s:%d", f, i+1))
-			}
+		found, err := bareNonceStores(f, string(raw))
+		if err != nil {
+			t.Fatal(err)
 		}
+		bare = append(bare, found...)
 	}
 	if len(bare) > 0 {
 		t.Fatalf("nonce stores on the host's wall clock (name a clock that cannot step back, as steadyNonces does): %s", strings.Join(bare, " "))
+	}
+}
+
+// bareNonceStores names (as file:line) each NewNonceStore call in src whose own
+// text, from its opening paren to its matching closing one, names no clock.
+func bareNonceStores(file, src string) ([]string, error) {
+	fset := token.NewFileSet()
+	tree, err := parser.ParseFile(fset, file, src, 0)
+	if err != nil {
+		return nil, err
+	}
+	namesClock := regexp.MustCompile(`WithClock|\bclock\b`)
+	var bare []string
+	ast.Inspect(tree, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		name := ""
+		switch f := c.Fun.(type) {
+		case *ast.Ident:
+			name = f.Name
+		case *ast.SelectorExpr:
+			name = f.Sel.Name
+		}
+		if name != "NewNonce"+"Store" {
+			return true
+		}
+		// the call's own text, from its opening paren to its matching close
+		text := src[fset.Position(c.Lparen).Offset : fset.Position(c.Rparen).Offset+1]
+		if !namesClock.MatchString(text) {
+			bare = append(bare, fmt.Sprintf("%s:%d", file, fset.Position(c.Pos()).Line))
+		}
+		return true
+	})
+	return bare, nil
+}
+
+func TestBareNonceStoresReadsTheCallsOwnText(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want []string // lines
+	}{
+		{"a bare store directly above one with a clock is named",
+			"a := auth.NewNonceStore(time.Minute)\nb := auth.NewNonceStore(time.Minute, auth.WithClock(c))", []string{"4"}},
+		{"a call that runs on to the next line with its clock there is not named",
+			"a := auth.NewNonceStore(time.Minute,\n\tauth.WithClock(c))", nil},
+		{"a clock option held in a variable named clock is not named",
+			"a := auth.NewNonceStore(time.Minute, auth.WithKey(k), clock)", nil},
+		{"a bare store with a clock on a later statement is named",
+			"a := auth.NewNonceStore(time.Minute)\n_ = auth.WithClock(c)", []string{"4"}},
+		{"a call named in a string or a comment is not a call",
+			"// auth.NewNonceStore(time.Minute)\n_ = \"auth.NewNonceStore(time.Minute)\"", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := "package p\n\nfunc f() {\n" + c.body + "\n}\n"
+			got, err := bareNonceStores("x.go", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			for _, l := range c.want {
+				want = append(want, "x.go:"+l)
+			}
+			if strings.Join(got, " ") != strings.Join(want, " ") {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+		})
 	}
 }
 

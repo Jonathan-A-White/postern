@@ -72,6 +72,11 @@ at all three sizes, with an `index.html` gallery and a `manifest.json` (`version
   force and skipped when nothing changed: `https://raw.githubusercontent.com/Jonathan-A-White/postern/shots/latest/manifest.json`.
   The `url` of each file in the manifest is its raw.githubusercontent.com address, since some networks block allmymind.org.
 
+`npm run shots:latest` is what runs after a landing: it does `npm run shots` and then `npm run shots:publish -- latest`,
+but skips both, with one line and exit 0, when every file changed since the published set's commit (the `commit` in
+`latest/manifest.json` on the `shots` branch) is under `server/`, `docs/` or `tests/unit/`, is a `*.md`, or is `package.json` or
+`package-lock.json` with only the version changed; anything else, or anything it cannot tell, takes the pictures.
+
 ## Credits
 
 > If I have seen further it is by standing on the shoulders of Giants.

@@ -15,7 +15,7 @@ import (
 )
 
 func TestNonceStoreIssueThenConsumeSucceedsOnce(t *testing.T) {
-	store := NewNonceStore(time.Minute)
+	store := steadyNonces(time.Minute)
 
 	nonce, err := store.Issue()
 	if err != nil {
@@ -34,7 +34,7 @@ func TestNonceStoreIssueThenConsumeSucceedsOnce(t *testing.T) {
 }
 
 func TestNonceStoreIssueReturnsDistinctNonces(t *testing.T) {
-	store := NewNonceStore(time.Minute)
+	store := steadyNonces(time.Minute)
 
 	first, err := store.Issue()
 	if err != nil {
@@ -50,7 +50,7 @@ func TestNonceStoreIssueReturnsDistinctNonces(t *testing.T) {
 }
 
 func TestNonceStoreConsumeRejectsUnknownNonce(t *testing.T) {
-	store := NewNonceStore(time.Minute)
+	store := steadyNonces(time.Minute)
 
 	if store.Consume("never-issued") {
 		t.Fatal("Consume returned true for a nonce that was never issued")
@@ -73,7 +73,7 @@ func TestNonceStoreConsumeRejectsExpiredNonce(t *testing.T) {
 }
 
 func TestNonceIsPlainLowercaseHexTheAppWillSign(t *testing.T) {
-	store := NewNonceStore(time.Minute)
+	store := steadyNonces(time.Minute)
 	nonce, err := store.Issue()
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -91,8 +91,8 @@ func TestNonceIsPlainLowercaseHexTheAppWillSign(t *testing.T) {
 
 func TestNonceSharingAKeyIsVerifiedByEitherStore(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, 32)
-	a := NewNonceStore(time.Minute, WithKey(key))
-	b := NewNonceStore(time.Minute, WithKey(key))
+	a := steadyNonces(time.Minute, WithKey(key))
+	b := steadyNonces(time.Minute, WithKey(key))
 
 	nonce, err := a.Issue()
 	if err != nil {
@@ -107,8 +107,8 @@ func TestNonceSharingAKeyIsVerifiedByEitherStore(t *testing.T) {
 }
 
 func TestNonceUnderAnotherKeyIsRefused(t *testing.T) {
-	a := NewNonceStore(time.Minute, WithKey(bytes.Repeat([]byte{1}, 32)))
-	b := NewNonceStore(time.Minute, WithKey(bytes.Repeat([]byte{2}, 32)))
+	a := steadyNonces(time.Minute, WithKey(bytes.Repeat([]byte{1}, 32)))
+	b := steadyNonces(time.Minute, WithKey(bytes.Repeat([]byte{2}, 32)))
 
 	nonce, _ := a.Issue()
 	if b.Consume(nonce) {
@@ -118,8 +118,8 @@ func TestNonceUnderAnotherKeyIsRefused(t *testing.T) {
 
 func TestTamperedNonceIsRefused(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, 32)
-	a := NewNonceStore(time.Minute, WithKey(key))
-	b := NewNonceStore(time.Minute, WithKey(key))
+	a := steadyNonces(time.Minute, WithKey(key))
+	b := steadyNonces(time.Minute, WithKey(key))
 
 	nonce, _ := a.Issue()
 	// Flip the last hex digit (inside the MAC), and one in the expiry.
@@ -215,7 +215,7 @@ func TestConsumedNonceSetForgetsExpiredEntries(t *testing.T) {
 // A nonce is expiry(8) || salt(16) || hostid(8) || MAC(32): exactly 128 hex,
 // the top of what the app agrees to sign (mw-xhtcup.6).
 func TestNonceIsExactly128LowercaseHex(t *testing.T) {
-	store := NewNonceStore(time.Minute)
+	store := steadyNonces(time.Minute)
 	for i := 0; i < 20; i++ {
 		nonce, err := store.Issue()
 		if err != nil {
@@ -231,7 +231,7 @@ func TestNonceIsExactly128LowercaseHex(t *testing.T) {
 }
 
 func TestNonceCarriesTheFirst8BytesOfSha256OfTheHostname(t *testing.T) {
-	store := NewNonceStore(time.Minute, WithHostname("laptop"))
+	store := steadyNonces(time.Minute, WithHostname("laptop"))
 	nonce, _ := store.Issue()
 	sum := sha256.Sum256([]byte("laptop"))
 	// expiry(8) || salt(16) puts the host id at hex offset 48..64.
@@ -242,8 +242,8 @@ func TestNonceCarriesTheFirst8BytesOfSha256OfTheHostname(t *testing.T) {
 
 func TestNonceIssuedByAnotherHostIsRefusedAndTheIssuerAcceptsIt(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, 32)
-	a := NewNonceStore(time.Minute, WithKey(key), WithHostname("laptop"))
-	b := NewNonceStore(time.Minute, WithKey(key), WithHostname("desktop"))
+	a := steadyNonces(time.Minute, WithKey(key), WithHostname("laptop"))
+	b := steadyNonces(time.Minute, WithKey(key), WithHostname("desktop"))
 
 	nonce, _ := a.Issue()
 	if err := b.Spend(nonce); !errors.Is(err, ErrNonceHost) {
@@ -282,7 +282,7 @@ func TestNonceIssuedBeforeThisProcessStartedIsRefused(t *testing.T) {
 }
 
 func TestReplayOnTheSameStoreIsStillRefused(t *testing.T) {
-	store := NewNonceStore(time.Minute, WithHostname("laptop"))
+	store := steadyNonces(time.Minute, WithHostname("laptop"))
 	nonce, _ := store.Issue()
 	if err := store.Spend(nonce); err != nil {
 		t.Fatalf("first Spend: %v", err)
@@ -295,7 +295,7 @@ func TestReplayOnTheSameStoreIsStillRefused(t *testing.T) {
 func TestNonceOfTheOldSeventeenByteShapeIsRefused(t *testing.T) {
 	// A 112-hex v1 nonce (no host id) made under the same key must not verify.
 	key := bytes.Repeat([]byte{7}, 32)
-	store := NewNonceStore(time.Minute, WithKey(key))
+	store := steadyNonces(time.Minute, WithKey(key))
 	raw := make([]byte, 24)
 	binary.BigEndian.PutUint64(raw, uint64(time.Now().Add(time.Minute).UnixNano()))
 	m := hmac.New(sha256.New, key)
@@ -340,7 +340,7 @@ func TestNonceStoreRefusesOnceFullAndStaysBoundedUnderAFlood(t *testing.T) {
 }
 
 func TestNonceStoreHasADefaultCap(t *testing.T) {
-	if store := NewNonceStore(time.Minute); store.maxSpent != DefaultMaxSpent || DefaultMaxSpent < 10_000 {
+	if store := steadyNonces(time.Minute); store.maxSpent != DefaultMaxSpent || DefaultMaxSpent < 10_000 {
 		t.Fatalf("cap = %d (default %d), want a default of at least 10,000", store.maxSpent, DefaultMaxSpent)
 	}
 }

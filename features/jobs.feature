@@ -46,10 +46,10 @@ Feature: The Jobs page shows each by-hand job's progress from a feed the factory
     When the job "Bulletins" is opened
     Then the page says "Done"
 
-  Scenario: mw-6ww.166.1 AC4: a job of 354 items draws every row within the test's budget
+  Scenario: mw-6ww.166.1 AC4: a job of 354 items draws every row, and does not draw the rows over and over
     Given the backend has the job "pantry-count" titled "Pantry count" with 354 shelves, 120 done on every check, updated 5 minutes ago
     When the page of the job "pantry-count" opens
-    Then all 354 items are drawn within 3000 ms of the feed arriving
+    Then all 354 items are drawn, no row more than 2 times
 
   Scenario: mw-6ww.166.1 AC2: the Jobs page says so when the backend cannot be read, and Try again asks again
     Given the backend is down

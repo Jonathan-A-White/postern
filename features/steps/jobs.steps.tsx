@@ -45,7 +45,32 @@ const summaryOf = (job: Job) => ({
 let feeds: Job[] = [];
 let down = false;
 let asked: string[] = [];
-let feedArrivedAt = 0;
+
+// How often each row of a job's page is drawn (mw-06ggew.51), which a busy host cannot change as it changes a time.
+// A row's drawing reads its item's `link` once (JobsScreen's ItemRow) and nothing else reads it, so each read of the
+// getter below is one row drawn. The feed is copied by the service (toItem), so the getter goes on what it returns.
+const drawn = vi.hoisted(() => new Map<string, number>());
+
+vi.mock('../../src/services/jobs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/jobs')>();
+  return {
+    ...actual,
+    fetchJob: async (...args: Parameters<typeof actual.fetchJob>) => {
+      const job = await actual.fetchJob(...args);
+      if (!job || job === 'missing') return job;
+      const items = job.items.map((item) => ({
+        ...item,
+        get link() {
+          drawn.set(item.label, (drawn.get(item.label) ?? 0) + 1);
+          return item.link;
+        },
+      }));
+      return { ...job, items };
+    },
+  };
+});
+
+const mostDraws = () => Math.max(0, ...drawn.values());
 
 function stubBackend(): void {
   vi.stubGlobal(
@@ -59,7 +84,6 @@ function stubBackend(): void {
       if (one) {
         asked.push(`jobs/${one[1]}`);
         const found = feeds.find((job) => job.id === one[1]);
-        if (found) feedArrivedAt = performance.now();
         return found ? json(found) : json({ error: 'no such job' }, 404);
       }
       if (target.endsWith('/jobs')) {
@@ -77,6 +101,7 @@ async function fresh(): Promise<void> {
   feeds = [];
   down = false;
   asked = [];
+  drawn.clear();
   await Promise.all([db.settings.clear(), db.messages.clear(), db.view.clear(), db.outbox.clear()]);
   setKey(HIM_KEY);
   window.history.replaceState(null, '', '/?v=needs');
@@ -244,15 +269,26 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
   });
 
-  Scenario("mw-6ww.166.1 AC4: a job of 354 items draws every row within the test's budget", ({ Given, When, Then }) => {
+  Scenario('mw-6ww.166.1 AC4: a job of 354 items draws every row, and does not draw the rows over and over', ({ Given, When, Then }) => {
     Given('the backend has the job {string} titled {string} with {int} shelves, {int} done on every check, updated {int} minutes ago', hasJob);
     When('the page of the job {string} opens', (_c, id: string) => {
       window.history.replaceState(null, '', `/?v=jobs&j=${id}`);
       render(<Harness />);
     });
-    Then('all {int} items are drawn within {int} ms of the feed arriving', async (_c, count: number, budget: number) => {
-      await waitFor(() => expect(screen.getAllByTestId(/^job-item-/)).toHaveLength(count), { timeout: budget * 3 });
-      expect(performance.now() - feedArrivedAt).toBeLessThan(budget);
+    Then('all {int} items are drawn, no row more than {int} times', async (_c, count: number, limit: number) => {
+      await waitFor(() => expect(screen.getAllByTestId(/^job-item-/)).toHaveLength(count));
+      // The page is at rest once 20 turns of the event loop draw no row. React queues its own work on that same queue
+      // (setImmediate), ahead of each turn asked for here, so a busy host stretches a turn and cannot hide a redraw.
+      // A row already past the limit ends the wait at once.
+      const allDraws = () => [...drawn.values()].reduce((sum, n) => sum + n, 0);
+      let quiet = 0;
+      while (quiet < 20 && mostDraws() <= limit) {
+        const before = allDraws();
+        await new Promise((resolve) => setImmediate(resolve));
+        quiet = allDraws() === before ? quiet + 1 : 0;
+      }
+      expect(drawn.size, 'every row was counted').toBe(count);
+      expect(mostDraws(), 'the most times one row was drawn').toBeLessThanOrEqual(limit);
     });
   });
 

@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.164
+_2026-12-23_
+- Fixed: if a Call me or a spoken turn fails after you have left the Talk line, a message now tells you and shows your words.
+
 ## 0.8.162
 _2026-12-23_
 - Fixed: Words you share into Postern now go under your unsent message instead of replacing it, and a message that fails to send after you leave the screen is kept for you.

@@ -11,10 +11,12 @@ export const DRAFT_SAVE_MS = 500;
 /**
  * Keeps `text` as the draft under `key`. `restore` is called once, with the saved words, when the
  * composer opens empty. A `prefill` (Run on a prompt) is his choice of the moment and is not kept.
- * `discard` removes the draft at once: call it when the words have been sent.
+ * `discard` removes the draft at once: call it when the words have been sent. `resave` writes what the box
+ * holds again if the stored draft differs from it: call it when a send failed after a `discard`.
  */
-export function useDraft(key: string, text: string, restore: (saved: string) => void, prefill?: string): { discard: () => void } {
+export function useDraft(key: string, text: string, restore: (saved: string) => void, prefill?: string): { discard: () => void; resave: () => void } {
   const [loaded, setLoaded] = useState(false);
+  const [resaves, setResaves] = useState(0);
   // what is stored now, so an unchanged text writes nothing
   const stored = useRef('');
   const latest = useRef(text);
@@ -44,7 +46,7 @@ export function useDraft(key: string, text: string, restore: (saved: string) => 
       void draftsRepo.save(key, text);
     }, DRAFT_SAVE_MS);
     return () => clearTimeout(timer.current);
-  }, [key, text, loaded, prefill]);
+  }, [key, text, loaded, prefill, resaves]);
 
   // leaving inside the window (the lock screen comes up) keeps the words too
   useEffect(
@@ -63,5 +65,9 @@ export function useDraft(key: string, text: string, restore: (saved: string) => 
     void draftsRepo.clear(key);
   }
 
-  return { discard };
+  function resave() {
+    setResaves((count) => count + 1);
+  }
+
+  return { discard, resave };
 }

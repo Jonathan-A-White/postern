@@ -103,7 +103,14 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
     const body = `${quote ? quoteBlock(quote) : ''}${words}`;
     void run(() => sendToThread(thread, body, files, re)).then((queued) => {
       if (queued || !alive()) return;
-      setText((current) => (current.trim() ? current : body));
+      // words put in the box since (a later hold's, or typed) stay, under the ones that failed; the failed ones are not doubled
+      setText((current) => {
+        const held = current.trim();
+        if (!held || held === words.trim()) return body;
+        return body.trim() ? `${body.trimEnd()}\n\n${current}` : current;
+      });
+      // their draft may have been dropped at the tap, with the box unchanged since
+      draft.resave();
       if (files.length > 0) setShared(files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })));
     });
     // A spoken send leaves the box as it is (voice-kit composer 0.9.2, mw-06ggew.28): words there that are not the ones

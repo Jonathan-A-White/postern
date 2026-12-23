@@ -3,6 +3,8 @@
 // Beneath it, once the waiting build's changelog is read, its version and what is in it, with a
 // What's new button that opens the lines (mw-s061bg.3); no changelog, no line. A build with no line for him is never
 // offered at all: main.tsx hands pwa-kit's app-update the judge in services/whatsNew.ts (mw-6ww.175.34).
+// When the reload after the tap finds the old version still holding the new one back ('stuck'), there is
+// nothing to tap: plain words say to close the app and open it again (mw-mr4xgrw.108).
 import { useState } from 'react';
 import { UpdateSummary, WhatsNewSheet, useChangelog } from 'pwa-kit/whats-new';
 import { Icon } from '../ui';
@@ -24,6 +26,13 @@ function WaitingSummary() {
 export function UpdateBanner() {
   const state = useUpdateState();
   if (state === 'none') return null;
+  if (state === 'stuck') {
+    return (
+      <p role="status" className="w-full shrink-0 border-b border-line bg-accent px-3 py-2 text-center text-[13.5px] font-medium text-accent-fg">
+        Close the app and open it again to finish the update.
+      </p>
+    );
+  }
   const updating = state === 'updating';
   return (
     <div className="flex w-full shrink-0 flex-col items-center border-b border-line bg-accent text-accent-fg">

@@ -29,3 +29,10 @@ Feature: A new build waits for his tap and then loads once (mw-yxwtth.1)
     When he taps the update banner
     And the new worker does not take over for 10 seconds
     Then the page has reloaded exactly once
+
+  Scenario: mw-mr4xgrw.108 AC-1: a tap the old version will not let go of says to close the app and open it again
+    Given he tapped Update ready and the page reloaded while the old version would not let go
+    Then the update banner reads "Close the app and open it again to finish the update."
+    And the update banner has no button
+    When the new worker takes control at last
+    Then the page reloads once more and there is no update banner

@@ -1,15 +1,19 @@
 // tests/unit/whats-new.test.tsx — mw-s061bg.3: What's new comes from pwa-kit's packages/whats-new, pinned at a commit
 // that holds it; the version Postern passes it is the package version; the link follows the repo's visibility.
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+// mw-mr4xgrw.108: a tap the old version will not let go of is not offered again after the reload.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { summarise } from 'pwa-kit/whats-new';
 import { MeScreen } from '../../src/cockpit/MeScreen';
-import { APP_VERSION, CHANGELOG_URL, REPO } from '../../src/services/whatsNew';
+import { APP_VERSION, CHANGELOG_URL, REPO, updateOptions } from '../../src/services/whatsNew';
 import { changelogFixture, stubChangelog, WAITING_VERSION } from '../support/changelog-fixture';
+import { fakeSetup, fakeWorker } from '../support/fake-registration';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  sessionStorage.clear();
 });
 
 describe('the version What\'s new is given', () => {
@@ -51,5 +55,41 @@ describe('Me', () => {
     render(<MeScreen />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Reset to defaults' })).toBeInTheDocument());
     expect(screen.queryByText(/check for updates/i)).toBeNull();
+  });
+});
+
+// A page as main.tsx starts it, on a fresh copy of the kit and the banner; the session storage is what a reload keeps.
+async function loadPage(waiting: ReturnType<typeof fakeWorker>) {
+  vi.resetModules();
+  const { startAppUpdates, TAKE_OVER_PATIENCE_MS } = await import('pwa-kit/app-update');
+  const { UpdateBanner } = await import('../../src/cockpit/UpdateBanner');
+  const setup = fakeSetup({ waiting });
+  const { stop } = startAppUpdates({ container: setup.container, registration: setup.registration, reload: setup.reload }, updateOptions());
+  const view = render(<UpdateBanner />);
+  return { setup, view, stop, patience: TAKE_OVER_PATIENCE_MS };
+}
+
+describe('the banner after a tap the old version will not let go of (mw-mr4xgrw.108)', () => {
+  it('says to close the app and open it again, with no button and no summary', async () => {
+    stubChangelog(changelogFixture());
+    const worker = fakeWorker();
+    const first = await loadPage(worker);
+    const tap = await screen.findByRole('button', { name: 'Update ready, tap to reload' });
+    vi.useFakeTimers();
+    fireEvent.click(tap);
+    act(() => void vi.advanceTimersByTime(first.patience));
+    expect(first.setup.reload).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+    first.stop();
+    first.view.unmount();
+
+    // The reload: the same worker is still waiting behind the old one.
+    const second = await loadPage(worker);
+    // Long enough for the changelog to be read, so an offer or a summary would be on screen by now.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100))); // a real-time wait: a window in which no offer may appear
+    expect(screen.getByText('Close the app and open it again to finish the update.')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText(WAITING_VERSION, { exact: false })).toBeNull();
+    second.stop();
   });
 });

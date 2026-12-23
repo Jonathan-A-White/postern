@@ -29,6 +29,8 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario, AfterEachScenario }) =
     stop?.();
     cleanup();
     vi.useRealTimers();
+    // A tap an earlier scenario left is not the next one's.
+    sessionStorage.clear();
   });
   afterAll(() => cleanup());
 
@@ -97,6 +99,42 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario, AfterEachScenario }) =
     When('30 minutes pass', () => void vi.advanceTimersByTime(UPDATE_CHECK_EVERY_MS));
     Then('it has looked for an update 3 times', () => {
       expect(setup.registration.update).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  Scenario('mw-mr4xgrw.108 AC-1: a tap the old version will not let go of says to close the app and open it again', ({ Given, When, Then, And }) => {
+    Given('he tapped Update ready and the page reloaded while the old version would not let go', async () => {
+      // Each page is a fresh copy of the kit and the banner; the session storage is what the reload keeps.
+      async function loadPage(held: FakeWorker) {
+        vi.resetModules();
+        const kit = await import('pwa-kit/app-update');
+        const banner = await import('../../src/cockpit/UpdateBanner');
+        setup = fakeSetup({ waiting: held });
+        stop = kit.startAppUpdates({ container: setup.container, registration: setup.registration, reload: setup.reload }).stop;
+        render(<banner.UpdateBanner />);
+      }
+      cleanup();
+      const held = fakeWorker();
+      await loadPage(held);
+      fireEvent.click(screen.getByRole('button', { name: 'Update ready, tap to reload' }));
+      act(() => void vi.advanceTimersByTime(TAKE_OVER_PATIENCE_MS));
+      expect(setup.reload).toHaveBeenCalledTimes(1);
+      stop?.();
+      cleanup();
+      await loadPage(held);
+    });
+    Then('the update banner reads "Close the app and open it again to finish the update."', () => {
+      expect(screen.getByText('Close the app and open it again to finish the update.')).toBeInTheDocument();
+    });
+    And('the update banner has no button', () => {
+      expect(screen.queryByRole('button')).toBeNull();
+    });
+    When('the new worker takes control at last', () => {
+      act(() => setup.controllerChanges());
+    });
+    Then('the page reloads once more and there is no update banner', () => {
+      expect(setup.reload).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Close the app and open it again to finish the update.')).toBeNull();
     });
   });
 });

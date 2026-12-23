@@ -78,3 +78,21 @@ Feature: Postern keeps what he is typing, on the phone only (mw-gq6.250)
     Given a draft "half a thought" saved for "general"
     When the composer opens with "/name " already in the box
     Then the composer holds "/name "
+
+  Scenario: mw-06ggew.56 AC-1: an untouched prefill leaves the saved draft as it was
+    Given a draft "half a thought" saved for "general"
+    When the composer opens with "/name " already in the box
+    And he touches nothing and leaves
+    Then the draft stored for "general" is still "half a thought"
+
+  Scenario: mw-06ggew.56 AC-2: a changed prefill is kept when he leaves inside the half second
+    Given a draft "half a thought" saved for "general"
+    When the composer opens with "/name " already in the box
+    And he changes it to "/name the back door" and leaves at once
+    Then the draft stored for "general" is still "/name the back door"
+
+  Scenario: mw-06ggew.56 AC-3: words typed just before an account switch stay in the account they were typed in
+    Given the composer of account 1 is open and a second account is on the phone
+    When he types "for the first account" and switches account inside the half second
+    Then the draft stored for "general" in account 1 is "for the first account"
+    And the second account has no draft for "general"

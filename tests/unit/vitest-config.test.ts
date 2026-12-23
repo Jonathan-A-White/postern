@@ -21,13 +21,22 @@ describe('real-build tests get a 120s timeout', () => {
   const buildTestFiles = [
     'tests/unit/vite-contract-decorators.test.ts',
     'tests/unit/vite-events-alias.test.ts',
-    'tests/unit/pwa-precache.test.ts',
   ];
 
   it.each(buildTestFiles)('%s times out at 120_000ms, not its old shorter budget', (file) => {
     const source = readFileSync(path.join(process.cwd(), file), 'utf-8');
     expect(source).toMatch(/,\s*120_000\s*\);/);
     expect(source).not.toMatch(/,\s*(30_000|20_000|60_000)\s*\);/);
+  });
+});
+
+// mw-06ggew.51: pwa-precache builds the whole app, not one library chunk, and a loaded host outran 120 s.
+describe('the whole-app build test gets a longer timeout, by name', () => {
+  it('tests/unit/pwa-precache.test.ts names its limit, at least 600_000 ms', () => {
+    const source = readFileSync(path.join(process.cwd(), 'tests/unit/pwa-precache.test.ts'), 'utf-8');
+    const declared = /const PRECACHE_BUILD_TIMEOUT_MS = ([\d_]+);/.exec(source)?.[1];
+    expect(Number(declared?.replace(/_/g, ''))).toBeGreaterThanOrEqual(600_000);
+    expect(source).toMatch(/\}, PRECACHE_BUILD_TIMEOUT_MS\);/);
   });
 });
 

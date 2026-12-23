@@ -16,6 +16,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:f
 import path from 'node:path';
 import { injectManifestOptions } from '../../pwa-precache';
 
+// The limit is only there to end a build that hangs, so it is sized for the busiest host the gate runs on, not a
+// quiet one: the whole app's build took 103 s on the 20-core Laptop at load 32 to 37 (mw-06ggew.51), outran 120 s
+// at load 16.6 (mw-06ggew.52), and the gate has run it at load 50 to 60. Ten minutes is about six times the measure.
+const PRECACHE_BUILD_TIMEOUT_MS = 600_000;
+
 describe('the built mermaid chunks precache past workbox\'s default size cap', () => {
   const outDir = mkdtempSync(path.join(process.cwd(), 'node_modules', '.postern-precache-build-'));
 
@@ -49,5 +54,5 @@ describe('the built mermaid chunks precache past workbox\'s default size cap', (
     for (const file of jsFiles) {
       expect(sw).toContain(`assets/${file}`);
     }
-  }, 120_000);
+  }, PRECACHE_BUILD_TIMEOUT_MS);
 });

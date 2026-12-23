@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.160",
+    "date": "2026-12-23",
+    "story": "mw-06ggew.31",
+    "kind": "fixed",
+    "text": "The microphone no longer stays open after you let go of a very quick press, and two presses close together keep both sets of words."
+  },
+  {
     "version": "0.8.151",
     "date": "2026-12-18",
     "story": "mw-6ww.191",

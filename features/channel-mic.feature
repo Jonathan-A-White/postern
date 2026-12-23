@@ -9,3 +9,4 @@ Feature: A channel's Hold to talk hears him as the Talk line's does, on voice-ki
     And the page holds no microphone capture and has made no voice recorder
     When he lets go of the bar
     Then one message is delivered with the words "Please read me the first chapter"
+    And the microphone is idle: the recogniser has ended, none was started after it, and the bar waits for the next hold

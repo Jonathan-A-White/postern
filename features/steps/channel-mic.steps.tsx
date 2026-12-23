@@ -45,6 +45,9 @@ vi.mock('../../src/services/deliver', async (importOriginal) => ({
 }));
 
 let mic: MicFake | null = null;
+// whether the hold's recogniser has ended, and how many had been made when he let go
+let recogniserEnded = false;
+let recognitionsHeld = 0;
 
 afterAll(() => {
   cleanup();
@@ -61,6 +64,7 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     dismissAllToasts();
     mic?.uninstall();
     mic = null;
+    recogniserEnded = false;
     // jsdom has no object URLs; the previews only need a string
     URL.createObjectURL = () => 'blob:preview';
     URL.revokeObjectURL = () => {};
@@ -105,6 +109,10 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       await screen.findByRole('button', { name: 'Release to send' });
       // the clip plays in real time: the recogniser shows each word as it ends, the last one at the clip's end
       await waitFor(() => expect(screen.getByTestId('live-transcript')).toHaveTextContent(mic!.clip.transcript));
+      recognitionsHeld = mic!.recognitions.length;
+      mic!.recognitions[recognitionsHeld - 1].addEventListener('end', () => {
+        recogniserEnded = true;
+      });
     });
     Then('the live transcript reads {string}', (_c, words: string) => {
       expect(screen.getByTestId('live-transcript')).toHaveTextContent(words);
@@ -122,6 +130,13 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     Then('one message is delivered with the words {string}', async (_c, words: string) => {
       await waitFor(() => expect(doubles.delivered).toHaveLength(1));
       expect(doubles.delivered[0].text).toBe(words);
+    });
+    And('the microphone is idle: the recogniser has ended, none was started after it, and the bar waits for the next hold', async () => {
+      await waitFor(() => expect(recogniserEnded).toBe(true));
+      expect(mic!.recognitions).toHaveLength(recognitionsHeld);
+      expect(mic!.streams.filter((stream) => stream.active)).toEqual([]);
+      expect(await screen.findByRole('button', { name: 'Hold to talk' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Release to send' })).not.toBeInTheDocument();
     });
   });
 });

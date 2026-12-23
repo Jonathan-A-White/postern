@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.167",
+    "date": "2026-12-23",
+    "story": "mw-mr4xgrw.108",
+    "kind": "fixed",
+    "text": "if an update cannot finish after you tap Update ready, the app now tells you to close it and open it again instead of offering the same update over and over."
+  },
+  {
     "version": "0.8.166",
     "date": "2026-12-23",
     "story": "mw-06ggew.56",

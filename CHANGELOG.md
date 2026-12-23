@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.166
+_2026-12-23_
+- Fixed: running a prompt and leaving without typing no longer replaces your saved draft, and words typed just before switching account stay in the account you typed them in.
+
 ## 0.8.164
 _2026-12-23_
 - Fixed: if a Call me or a spoken turn fails after you have left the Talk line, a message now tells you and shows your words.

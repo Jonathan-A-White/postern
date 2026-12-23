@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.166",
+    "date": "2026-12-23",
+    "story": "mw-06ggew.56",
+    "kind": "fixed",
+    "text": "running a prompt and leaving without typing no longer replaces your saved draft, and words typed just before switching account stay in the account you typed them in."
+  },
+  {
     "version": "0.8.164",
     "date": "2026-12-23",
     "story": "mw-06ggew.57",

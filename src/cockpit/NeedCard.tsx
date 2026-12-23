@@ -14,7 +14,9 @@ import type { TalkAbout } from '../model/talkLine';
 import { navigate } from '../router';
 import { threadKey } from '../services/threads';
 import { namesCard } from '../services/questions';
-import { messagesRepo } from '../data/repositories';
+import { draftsRepo, messagesRepo } from '../data/repositories';
+import { activeAccountDbId } from '../data/db';
+import { keepFailedWords } from './useDraft';
 import { sendAction, sendAnswer, sendToThread, useSend } from './send';
 import { isSupported as canSpeak, speak, stop as stopSpeaking } from '../services/speech';
 import type { Need } from '../model/view';
@@ -171,11 +173,13 @@ export function NeedCard({ need, epicTitle, compact, index, status }: NeedCardPr
     const text = reply.trim();
     if (!text) return;
     setNotSent(false);
+    const accountId = activeAccountDbId();
     const sent =
       need.kind === 'question'
         ? await (asks ? answerTap.tap(async () => sendAnswer(need.bead, text, await cardTxidNow()), { text: `Answered ${need.bead}`, open: openThread }, text) : run(async () => sendAnswer(need.bead, text, await cardTxidNow()), { text: `Answered ${need.bead}`, open: openThread }))
         : await run(() => sendToThread(thread, text), { text: `Sent to the Mayor in ${threadName}`, open: openThread });
-    if (!alive()) return;
+    // he has left the card: its box keeps no draft, so the words go into the thread's
+    if (!alive()) return sent === undefined ? keepFailedWords(draftsRepo.keyFor(thread), { body: text, words: text }, accountId) : undefined;
     if (asks && sent === undefined) setNotSent(true);
     if (sent) {
       setReply('');

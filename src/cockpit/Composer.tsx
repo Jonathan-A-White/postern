@@ -20,12 +20,13 @@ import { quoteBlock } from './quote';
 import { usePromptCall } from './usePromptCall';
 import { APP_NAME } from './holdBar';
 import { useComposerSettings } from './talkSettings';
-import { useDraft } from './useDraft';
+import { keepFailedWords, putAbove, stackWords, useDraft } from './useDraft';
 import { useLiveRoom } from './useLiveRoom';
 import { usePictureViewer } from 'pwa-kit/picture-viewer';
 import { PosternPictureViewer } from './PosternPictureViewer';
 import { openFile } from './openFile';
 import { draftsRepo } from '../data/repositories';
+import { activeAccountDbId } from '../data/db';
 import { markSend } from '../services/sendTiming';
 
 /** How long a file's object URL lives after a tap opened or downloaded it: the new tab or the save has read it by then. */
@@ -53,7 +54,8 @@ export interface ComposerProps {
 export function Composer({ thread, placeholder = 'Message the Mayor…', quote, onClearQuote, autoFocus, re, prefill }: ComposerProps) {
   const [text, setText] = useState(prefill ?? '');
   // What he has typed and not sent waits on the phone, per channel (and per post for a reply), through a lock-out or a reload.
-  const draft = useDraft(draftsRepo.keyFor(thread, re), text, (saved) => setText((current) => current || saved), prefill);
+  const draftKey = draftsRepo.keyFor(thread, re);
+  const draft = useDraft(draftKey, text, setText, prefill);
   const prompt = usePromptCall(text, setText);
   const settings = useComposerSettings();
   const { run } = useSend();
@@ -76,7 +78,8 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
     void Promise.resolve().then(() => {
       if (!alive()) return;
       setShared(share.files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })));
-      if (share.text) setText((current) => current || share.text || '');
+      // under the saved draft, whichever of the two arrives first
+      if (share.text) setText((current) => stackWords(current, share.text ?? ''));
       // a file shared in with no words: the bar is ready, one hold sends the file with what he says
       else if (isListenSupported()) setOpen('bar');
     });
@@ -101,14 +104,13 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
   function send({ text: words, files }: ComposerMessage): boolean {
     markSend('tap');
     const body = `${quote ? quoteBlock(quote) : ''}${words}`;
+    const accountId = activeAccountDbId();
     void run(() => sendToThread(thread, body, files, re)).then((queued) => {
-      if (queued || !alive()) return;
-      // words put in the box since (a later hold's, or typed) stay, under the ones that failed; the failed ones are not doubled
-      setText((current) => {
-        const held = current.trim();
-        if (!held || held === words.trim()) return body;
-        return body.trim() ? `${body.trimEnd()}\n\n${current}` : current;
-      });
+      if (queued) return;
+      // he has left the screen: the words wait in this channel's draft
+      if (!alive()) return keepFailedWords(draftKey, { body, words }, accountId);
+      // words put in the box since (a later hold's, or typed) stay, under the ones that failed
+      setText((current) => putAbove({ body, words }, current));
       // their draft may have been dropped at the tap, with the box unchanged since
       draft.resave();
       if (files.length > 0) setShared(files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })));

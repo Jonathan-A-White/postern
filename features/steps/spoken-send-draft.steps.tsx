@@ -4,18 +4,22 @@
 // hold's send lands after a newer hold's words is the kit's own timing, proven by the kit's tests.
 // A send the phone fails to keep puts its words back above the box's (mw-06ggew.39).
 import '@testing-library/react/dont-cleanup-after-each';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import type { ComposerMessage } from 'voice-kit/composer';
 import { Composer } from '../../src/cockpit/Composer';
-import { db } from '../../src/data/db';
+import { NeedCard } from '../../src/cockpit/NeedCard';
+import { accountDb, activateAccountDb, db, FIRST_ACCOUNT_ID } from '../../src/data/db';
 import { draftsRepo } from '../../src/data/repositories';
 
 const doubles = vi.hoisted(() => ({
   kit: undefined as undefined | { text: string; onTextChange: (text: string) => void; onSend: (message: ComposerMessage) => unknown },
   sent: [] as string[],
   fail: false,
+  // a send that is still out: the test fails it when it likes
+  later: false,
+  failNow: undefined as undefined | (() => void),
 }));
 
 vi.mock('voice-kit/composer', async (importOriginal) => ({
@@ -28,6 +32,9 @@ vi.mock('voice-kit/composer', async (importOriginal) => ({
 vi.mock('../../src/cockpit/send', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/cockpit/send')>()),
   sendToThread: async (_thread: unknown, body: string) => {
+    if (doubles.later) {
+      await new Promise((_resolve, reject) => (doubles.failNow = () => reject(new Error('The phone could not keep the message.'))));
+    }
     if (doubles.fail) throw new Error('The phone could not keep the message.');
     doubles.sent.push(body);
     return true;
@@ -48,13 +55,32 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     doubles.kit = undefined;
     doubles.sent = [];
     doubles.fail = false;
+    doubles.later = false;
+    doubles.failNow = undefined;
+    activateAccountDb(FIRST_ACCOUNT_ID);
     await db.settings.clear();
+    await accountDb('other').settings.clear();
   });
 
   async function composerHolding(words: string): Promise<void> {
     render(<Composer thread={undefined} />);
     act(() => doubles.kit!.onTextChange(words));
     await waitFor(async () => expect(await draftsRepo.get(KEY)).toBe(words));
+  }
+
+  async function sendAndLeave(words: string, emptiesBox: boolean): Promise<void> {
+    doubles.later = true;
+    await send(words);
+    // the kit empties its box after a typed send; a spoken one leaves what is there (voice-kit composer 0.9.2)
+    if (emptiesBox) act(() => doubles.kit!.onTextChange(''));
+    cleanup();
+  }
+
+  async function failTheSend(): Promise<void> {
+    await act(async () => {
+      doubles.failNow!();
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    });
   }
 
   async function send(words: string): Promise<void> {
@@ -111,5 +137,106 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     And('the draft reads the same as the box', async () => {
       await waitFor(async () => expect(await draftsRepo.get(KEY)).toBe(doubles.kit!.text));
     });
+  });
+
+  const leaveAndFail = async (_c: unknown, words: string) => {
+    await sendAndLeave(words, doubles.kit!.text === words);
+    await failTheSend();
+  };
+  const draftHolds = async (key: string, words: string) => {
+    await waitFor(async () => expect(await draftsRepo.get(key)).toBe(words));
+  };
+
+  Scenario('mw-06ggew.50 AC-2: a send that fails after he has left the screen keeps its words in the draft', ({ Given, When, Then }) => {
+    Given("a channel's composer with {string} in the box, saved as its draft", async (_c, words: string) => composerHolding(words));
+    When('he sends {string} and leaves the screen before it fails', leaveAndFail);
+    Then('the draft holds {string}', async (_c, words: string) => draftHolds(KEY, words));
+  });
+
+  Scenario('mw-06ggew.50 AC-2: its words go above the ones kept in the draft since', ({ Given, When, Then }) => {
+    Given("a channel's composer with {string} in the box, saved as its draft", async (_c, words: string) => composerHolding(words));
+    When('he sends {string} and leaves the screen before it fails', leaveAndFail);
+    Then('the draft holds {string}, a blank line, then {string}', async (_c, failed: string, other: string) => draftHolds(KEY, `${failed}\n\n${other}`));
+  });
+
+  Scenario('mw-06ggew.50: a composer open on the channel again shows the words above its own', ({ Given, When, Then, And }) => {
+    Given("a channel's composer with {string} in the box, saved as its draft", async (_c, words: string) => composerHolding(words));
+    When('he sends {string}, leaves, opens the channel again, types {string} and then it fails', async (_c, words: string, typed: string) => {
+      await sendAndLeave(words, true);
+      render(<Composer thread={undefined} />);
+      await act(async () => {
+        await draftsRepo.get(KEY);
+      });
+      act(() => doubles.kit!.onTextChange(typed));
+      await failTheSend();
+    });
+    Then('the box reads {string}, a blank line, then {string}', async (_c, failed: string, other: string) => {
+      await waitFor(() => expect(doubles.kit!.text).toBe(`${failed}\n\n${other}`));
+    });
+    And('the draft reads the same as the box', async () => draftHolds(KEY, doubles.kit!.text));
+  });
+
+  Scenario('mw-06ggew.50: a composer opened again that has not read its draft yet keeps both', ({ Given, When, Then, And }) => {
+    Given("a channel's composer with {string} in the box, saved as its draft", async (_c, words: string) => composerHolding(words));
+    When('he sends {string}, leaves, and it fails while the channel is opening again', async (_c, words: string) => {
+      await sendAndLeave(words, false);
+      const saved = await draftsRepo.get(KEY);
+      let release = () => {};
+      const get = vi.spyOn(draftsRepo, 'get').mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve(saved))));
+      render(<Composer thread={undefined} />);
+      await failTheSend();
+      await act(async () => release());
+      get.mockRestore();
+    });
+    Then('the box reads {string}, a blank line, then {string}', async (_c, failed: string, other: string) => {
+      await waitFor(() => expect(doubles.kit!.text).toBe(`${failed}\n\n${other}`));
+    });
+    And('the draft reads the same as the box', async () => draftHolds(KEY, doubles.kit!.text));
+  });
+
+  Scenario("mw-06ggew.50: a reply's words go into the reply's own draft", ({ Given, When, Then, And }) => {
+    Given('a reply composer under {string} with {string} in the box, saved as its draft', async (_c, re: string, words: string) => {
+      render(<Composer thread={undefined} re={re} />);
+      act(() => doubles.kit!.onTextChange(words));
+      await draftHolds(draftsRepo.keyFor(undefined, re), words);
+    });
+    When('he sends {string} and leaves the screen before it fails', leaveAndFail);
+    Then('the draft of the reply under {string} holds {string}', async (_c, re: string, words: string) => draftHolds(draftsRepo.keyFor(undefined, re), words));
+    And('the channel has no draft', async () => {
+      expect(await draftsRepo.get(KEY)).toBeUndefined();
+    });
+  });
+
+  Scenario('mw-06ggew.50: after he has switched account the words stay in the account he sent from', ({ Given, When, Then, And }) => {
+    Given("a channel's composer with {string} in the box, saved as its draft", async (_c, words: string) => composerHolding(words));
+    When('he sends {string}, leaves for another account, and then it fails', async (_c, words: string) => {
+      await sendAndLeave(words, true);
+      activateAccountDb('other');
+      await failTheSend();
+    });
+    Then('the other account has no draft', async () => {
+      expect(await draftsRepo.get(KEY)).toBeUndefined();
+    });
+    And("the first account's draft holds {string}", async (_c, words: string) => {
+      activateAccountDb(FIRST_ACCOUNT_ID);
+      await draftHolds(KEY, words);
+    });
+  });
+
+  Scenario("mw-06ggew.49: a reply from a Needs card that fails after he has left goes into the thread's draft", ({ Given, When, Then }) => {
+    Given('a Needs card for bead {string} with {string} typed as his reply', async (_c, bead: string, words: string) => {
+      render(<NeedCard need={{ kind: 'alarm', bead, epic: '', title: 'Something', since: new Date().toISOString(), text: 'It broke.', recommended: '', options: [], blocks: 0, steps: [] }} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Your reply' }), { target: { value: words } });
+    });
+    When('he sends it and leaves the screen before it fails', async () => {
+      doubles.later = true;
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      });
+      cleanup();
+      await failTheSend();
+    });
+    Then('the draft of the bead {string} holds {string}', async (_c, bead: string, words: string) => draftHolds(draftsRepo.keyFor({ bead }, undefined), words));
   });
 });

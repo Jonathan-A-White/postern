@@ -1,4 +1,4 @@
-import { db } from '../db';
+import { accountDb, activeAccountDbId, db } from '../db';
 import { threadKey, type ThreadRef } from '../../services/threads';
 
 const PREFIX = 'draft:';
@@ -20,6 +20,18 @@ export const draftsRepo = {
   async save(key: string, text: string): Promise<void> {
     if (text) await db.settings.put({ key, value: text });
     else await db.settings.delete(key);
+  },
+
+  /** Rewrites one draft from what it holds ('' when none), read and written in one step, in the store of `accountId`
+   * (the account he wrote in, though another may be on screen by now). */
+  async change(key: string, next: (kept: string) => string, accountId = activeAccountDbId()): Promise<void> {
+    const store = accountDb(accountId);
+    await store.transaction('rw', store.settings, async () => {
+      const row = await store.settings.get(key);
+      const text = next(typeof row?.value === 'string' ? row.value : '');
+      if (text) await store.settings.put({ key, value: text });
+      else await store.settings.delete(key);
+    });
   },
 
   async clear(key: string): Promise<void> {

@@ -11,6 +11,7 @@ import { setKey, lock } from '../../src/services/keySession';
 import { db } from '../../src/data/db';
 import { draftsRepo } from '../../src/data/repositories';
 import { parseThreadKey } from '../../src/services/threads';
+import { setPendingShare } from '../../src/cockpit/shareInbox';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 
 vi.mock('../../src/cockpit/send', async (importOriginal) => ({
@@ -210,6 +211,84 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
     Then('the composer then holds {string}', async (_c, text: string) => {
       await waitFor(() => expect(box()).toHaveValue(text));
+    });
+  });
+
+  // the fake clock holds setTimeout, so waitFor cannot poll here: the store and the renders are flushed by hand
+  const settle = () =>
+    act(async () => {
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    });
+  const givenDraftAndShare = async (_c: unknown, saved: string, name: string, shared: string) => {
+    await draftsRepo.save(draftsRepo.keyFor(channel(name), undefined), saved);
+    setPendingShare({ text: shared, files: [] });
+    open = { name };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  };
+  const holdsBoth = async (_c: unknown, above: string, below: string) => {
+    await settle();
+    expect(box()).toHaveValue(`${above}\n\n${below}`);
+  };
+  const storedHoldsBoth = async (_c: unknown, _name: string, above: string, below: string) => {
+    await pause();
+    expect(await stored()).toBe(`${above}\n\n${below}`);
+  };
+  // the read of the draft is held back until the share is in the box, or answered before the share's own turn
+  const shareBeforeDraft = async () => {
+    const saved = await stored();
+    let release = () => {};
+    const get = vi.spyOn(draftsRepo, 'get').mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve(saved))));
+    render(<Composer thread={channel(open.name)} />);
+    await act(async () => {});
+    expect(box()).not.toHaveValue('');
+    await act(async () => release());
+    await settle();
+    get.mockRestore();
+  };
+  const draftBeforeShare = async () => {
+    const saved = await stored();
+    const get = vi.spyOn(draftsRepo, 'get').mockReturnValueOnce(Promise.resolve(saved));
+    render(<Composer thread={channel(open.name)} />);
+    await act(async () => {});
+    get.mockRestore();
+  };
+
+  Scenario('mw-06ggew.49 AC-1: shared text that arrives before the saved draft is read goes under it', ({ Given, When, Then, And }) => {
+    Given('a draft {string} saved for {string} and {string} shared in', givenDraftAndShare);
+    When('the composer opens and the share arrives before the draft is read', shareBeforeDraft);
+    Then('the composer holds {string}, a blank line, then {string}', holdsBoth);
+    And('the draft stored for {string} holds {string}, a blank line, then {string}', storedHoldsBoth);
+  });
+
+  Scenario('mw-06ggew.49 AC-1: shared text that arrives after the saved draft goes under it', ({ Given, When, Then, And }) => {
+    Given('a draft {string} saved for {string} and {string} shared in', givenDraftAndShare);
+    When('the composer opens and the draft is read before the share arrives', draftBeforeShare);
+    Then('the composer holds {string}, a blank line, then {string}', holdsBoth);
+    And('the draft stored for {string} holds {string}, a blank line, then {string}', storedHoldsBoth);
+  });
+
+  Scenario('mw-06ggew.49 AC-1: shared text that is the saved draft already is there once', ({ Given, When, Then }) => {
+    Given('a draft {string} saved for {string} and {string} shared in', givenDraftAndShare);
+    When('the composer opens and the share arrives before the draft is read', shareBeforeDraft);
+    Then('the composer holds {string}', async (_c, text: string) => {
+      await settle();
+      expect(box()).toHaveValue(text);
+    });
+  });
+
+  Scenario('mw-06ggew.49 AC-3: a prefill still wins over the saved draft', ({ Given, When, Then }) => {
+    Given('a draft {string} saved for {string}', async (_c, saved: string, name: string) => {
+      await draftsRepo.save(draftsRepo.keyFor(channel(name), undefined), saved);
+    });
+    When('the composer opens with {string} already in the box', async (_c, prefill: string) => {
+      render(<Composer thread={undefined} prefill={prefill} />);
+      await act(async () => {
+        await draftsRepo.get(draftsRepo.keyFor(undefined, undefined));
+      });
+    });
+    Then('the composer holds {string}', async (_c, text: string) => {
+      await settle();
+      expect(box()).toHaveValue(text);
     });
   });
 });

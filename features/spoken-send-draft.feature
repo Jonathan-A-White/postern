@@ -25,3 +25,42 @@ Feature: A spoken send leaves the box's words and their draft alone (mw-06ggew.3
     When the send of the box's words "typed and sent" goes
     Then the box still reads "typed and sent"
     And the draft reads the same as the box
+
+  Scenario: mw-06ggew.50 AC-2: a send that fails after he has left the screen keeps its words in the draft
+    Given a channel's composer with "typed and sent" in the box, saved as its draft
+    When he sends "typed and sent" and leaves the screen before it fails
+    Then the draft holds "typed and sent"
+
+  Scenario: mw-06ggew.50 AC-2: its words go above the ones kept in the draft since
+    Given a channel's composer with "kept from the second hold" in the box, saved as its draft
+    When he sends "words of the first hold" and leaves the screen before it fails
+    Then the draft holds "words of the first hold", a blank line, then "kept from the second hold"
+
+  Scenario: mw-06ggew.50: a composer open on the channel again shows the words above its own
+    Given a channel's composer with "typed and sent" in the box, saved as its draft
+    When he sends "typed and sent", leaves, opens the channel again, types "new words" and then it fails
+    Then the box reads "typed and sent", a blank line, then "new words"
+    And the draft reads the same as the box
+
+  Scenario: mw-06ggew.50: a composer opened again that has not read its draft yet keeps both
+    Given a channel's composer with "kept from the second hold" in the box, saved as its draft
+    When he sends "words of the first hold", leaves, and it fails while the channel is opening again
+    Then the box reads "words of the first hold", a blank line, then "kept from the second hold"
+    And the draft reads the same as the box
+
+  Scenario: mw-06ggew.50: a reply's words go into the reply's own draft
+    Given a reply composer under "abc123" with "my reply" in the box, saved as its draft
+    When he sends "my reply" and leaves the screen before it fails
+    Then the draft of the reply under "abc123" holds "my reply"
+    And the channel has no draft
+
+  Scenario: mw-06ggew.50: after he has switched account the words stay in the account he sent from
+    Given a channel's composer with "typed and sent" in the box, saved as its draft
+    When he sends "typed and sent", leaves for another account, and then it fails
+    Then the other account has no draft
+    And the first account's draft holds "typed and sent"
+
+  Scenario: mw-06ggew.49: a reply from a Needs card that fails after he has left goes into the thread's draft
+    Given a Needs card for bead "mw-x" with "tell me more" typed as his reply
+    When he sends it and leaves the screen before it fails
+    Then the draft of the bead "mw-x" holds "tell me more"

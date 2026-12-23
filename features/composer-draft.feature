@@ -56,3 +56,25 @@ Feature: Postern keeps what he is typing, on the phone only (mw-gq6.250)
     Then the composer holds "first words"
     When the composer is closed and the "topic:two" channel is opened again
     Then the composer then holds "second words"
+
+  Scenario: mw-06ggew.49 AC-1: shared text that arrives before the saved draft is read goes under it
+    Given a draft "half a thought" saved for "general" and "from another app" shared in
+    When the composer opens and the share arrives before the draft is read
+    Then the composer holds "half a thought", a blank line, then "from another app"
+    And the draft stored for "general" holds "half a thought", a blank line, then "from another app"
+
+  Scenario: mw-06ggew.49 AC-1: shared text that arrives after the saved draft goes under it
+    Given a draft "half a thought" saved for "general" and "from another app" shared in
+    When the composer opens and the draft is read before the share arrives
+    Then the composer holds "half a thought", a blank line, then "from another app"
+    And the draft stored for "general" holds "half a thought", a blank line, then "from another app"
+
+  Scenario: mw-06ggew.49 AC-1: shared text that is the saved draft already is there once
+    Given a draft "half a thought" saved for "general" and "half a thought" shared in
+    When the composer opens and the share arrives before the draft is read
+    Then the composer holds "half a thought"
+
+  Scenario: mw-06ggew.49 AC-3: a prefill still wins over the saved draft
+    Given a draft "half a thought" saved for "general"
+    When the composer opens with "/name " already in the box
+    Then the composer holds "/name "

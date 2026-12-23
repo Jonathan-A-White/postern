@@ -91,8 +91,9 @@ func TestNonceIsPlainLowercaseHexTheAppWillSign(t *testing.T) {
 
 func TestNonceSharingAKeyIsVerifiedByEitherStore(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, 32)
-	a := steadyNonces(time.Minute, WithKey(key))
-	b := steadyNonces(time.Minute, WithKey(key))
+	clock := WithClock(steadyClock()) // one clock for both: see TestTwoStoresOnTheirOwnClocksCanCallAGoodNonceStale
+	a := NewNonceStore(time.Minute, WithKey(key), clock)
+	b := NewNonceStore(time.Minute, WithKey(key), clock)
 
 	nonce, err := a.Issue()
 	if err != nil {
@@ -103,6 +104,26 @@ func TestNonceSharingAKeyIsVerifiedByEitherStore(t *testing.T) {
 	}
 	if b.Consume(nonce) {
 		t.Fatal("B accepted the nonce a second time")
+	}
+}
+
+// mw-06ggew.51: a store refuses a nonce issued before it started, so two stores
+// that share a key but each read a clock of their own call a good nonce stale
+// once the issuer's clock reads behind the spender's (the wall stepped forward
+// between their two steadyClock calls, or a stall inside one of them). A test
+// that passes a nonce from one store to another gives both one clock.
+func TestTwoStoresOnTheirOwnClocksCanCallAGoodNonceStale(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	a := NewNonceStore(time.Minute, WithKey(key), WithClock(func() time.Time { return at }))
+	b := NewNonceStore(time.Minute, WithKey(key), WithClock(func() time.Time { return at.Add(time.Millisecond) }))
+
+	nonce, err := a.Issue()
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if err := b.Spend(nonce); !errors.Is(err, ErrNonceStale) {
+		t.Fatalf("a store whose clock is ahead of the issuer's: err = %v, want ErrNonceStale", err)
 	}
 }
 
@@ -118,8 +139,9 @@ func TestNonceUnderAnotherKeyIsRefused(t *testing.T) {
 
 func TestTamperedNonceIsRefused(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, 32)
-	a := steadyNonces(time.Minute, WithKey(key))
-	b := steadyNonces(time.Minute, WithKey(key))
+	clock := WithClock(steadyClock()) // one clock for both: see TestTwoStoresOnTheirOwnClocksCanCallAGoodNonceStale
+	a := NewNonceStore(time.Minute, WithKey(key), clock)
+	b := NewNonceStore(time.Minute, WithKey(key), clock)
 
 	nonce, _ := a.Issue()
 	// Flip the last hex digit (inside the MAC), and one in the expiry.

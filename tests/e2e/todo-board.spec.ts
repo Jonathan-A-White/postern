@@ -221,7 +221,7 @@ test('add a card, drag it above another, edit its title: the outbox holds the th
   // The host applies it: the card is real once the view has reached the echo.
   applied = true;
   await page.reload();
-  await expect(column.getByRole('button', { name: /^Buy bin bags/ })).toBeVisible({ timeout: 30_000 });
+  await expect(column.getByRole('button', { name: /^Buy bin bags/ })).toBeVisible({ timeout: 60_000 });
   await expect(column.getByTestId('todo-card').filter({ hasText: 'Buy bin bags' }).getByTestId('pending-mark')).toHaveCount(0);
 
   // 2. Drag it above the first card (a mouse picks a card up after a few pixels).

@@ -61,7 +61,7 @@ test('the banner names the waiting version and what is in it, and What\'s new op
 
     origin.setBuild(2);
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await expect(page.getByRole('button', { name: 'Update ready, tap to reload' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: 'Update ready, tap to reload' })).toBeVisible();
     await expect(page.getByText(`${WAITING} · 2 new, 1 fixed ·`)).toBeVisible();
     expect(await noSideways(page)).toBe(true);
     await shot(page, 'whats-new-banner');
@@ -96,7 +96,7 @@ test('a build whose changelog has no line for him raises no banner and the page 
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     // The newer build is found and waits behind the running one ...
     await expect
-      .poll(() => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting)), { timeout: 20_000 })
+      .poll(() => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting)))
       .toBe(true);
     // ... and he is told nothing, while he is looking at Postern: no banner, no reload, no take-over.
     await page.waitForTimeout(1000);

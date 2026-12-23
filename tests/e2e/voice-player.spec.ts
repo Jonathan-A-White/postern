@@ -13,7 +13,7 @@ test.use({ serviceWorkers: 'block' });
 // the page has booted first: on a loaded laptop (load 50 on 20 cores) that is
 // well over Playwright's 5 s default, so each stage that needs real work waits
 // for what it needs, with room (mw-gq6.205).
-const SLOW_STAGE = 30_000;
+const SLOW_STAGE = 60_000;
 
 /** A 30 s, 8 kHz, 8-bit mono WAV of a quiet tone. */
 function toneWav(seconds: number): Uint8Array {

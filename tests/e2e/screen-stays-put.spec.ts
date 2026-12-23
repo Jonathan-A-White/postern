@@ -121,12 +121,12 @@ test('focusing, switching tabs, blurring, resizing and banners never leave the p
   down = true;
   await push(page);
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(page.getByRole('region', { name: 'Home is down' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('region', { name: 'Home is down' })).toBeVisible({ timeout: 60_000 });
   await settled(page, 'Channels');
   down = false;
   await push(page);
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(page.getByRole('region', { name: 'Home is down' })).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByRole('region', { name: 'Home is down' })).toHaveCount(0, { timeout: 60_000 });
   await settled(page, 'Channels');
   await shot(page, 'screen-stays-put');
 });

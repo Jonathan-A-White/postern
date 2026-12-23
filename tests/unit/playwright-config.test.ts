@@ -3,8 +3,8 @@
 // that width. Chromium isn't installed on every Builder host, so this proves
 // the project exists by reading playwright.config.ts's own source rather than
 // launching a browser.
-import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { describe, it, expect, vi } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { shotSize } from '../support/shot-size';
 import { SHOT_SIZES } from '../../scripts/shots-gallery.mjs';
@@ -29,6 +29,50 @@ describe('playwright.config.ts shots project', () => {
   it('gives the shots project twice the preset\'s test budget', () => {
     const shotsProject = source.slice(source.indexOf("name: 'shots'"));
     expect(shotsProject).toMatch(/timeout:\s*2 \* playwrightTimeouts\.timeout/);
+  });
+});
+
+// mw-06ggew.47: a loaded host stalled every page at once for about 40 s, and a good story's gate was refused because
+// one expect() of a shots test waited only 20 s. The shots project (the gate, the after-landing run) waits 60 s.
+const STALL_PROOF_MS = 60_000;
+
+type Project = { name: string; expect?: { timeout?: number } };
+
+async function loadConfig() {
+  // Loading the config must not stop a preview or probe ports: reuse mode and a fixed port skip both.
+  vi.stubEnv('PW_REUSE', '1');
+  vi.stubEnv('PREVIEW_PORT', '4999');
+  try {
+    vi.resetModules();
+    return (await import('../../playwright.config')).default as { expect?: { timeout?: number }; projects: Project[] };
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
+
+describe('playwright.config.ts waits out a stalled host', () => {
+  it("gives the shots project's expect() 60 s, and leaves the chromium project on the preset's 20 s", async () => {
+    const config = await loadConfig();
+    const project = (name: string) => config.projects.find((p) => p.name === name)!;
+    expect(project('shots').expect?.timeout).toBe(STALL_PROOF_MS);
+    expect(project('chromium').expect).toBeUndefined();
+    expect(config.expect?.timeout).toBe(20_000);
+  });
+
+  // A spec's own timeout wins over the project's, so a shorter one puts the stall back.
+  it('has no e2e spec giving a wait of its own less than that', () => {
+    // needs-badge.ts reads the page's text for the message of a wait that has already failed: it waits for nothing.
+    const allowed = ['needs-badge.ts: timeout: 20_000'];
+    const dir = path.join(process.cwd(), 'tests', 'e2e');
+    const short = readdirSync(dir)
+      .filter((file) => file.endsWith('.ts'))
+      .flatMap((file) =>
+        [...readFileSync(path.join(dir, file), 'utf-8').matchAll(/\b(?:timeout:|SLOW_STAGE =)\s*([\d_]+)/g)]
+          .filter((match) => Number(match[1].replaceAll('_', '')) < STALL_PROOF_MS)
+          .map((match) => `${file}: ${match[0]}`),
+      )
+      .filter((found) => !allowed.includes(found));
+    expect(short).toEqual([]);
   });
 });
 

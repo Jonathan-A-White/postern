@@ -75,6 +75,10 @@ export default defineConfig({
       // The run after every landing, which publishes the shots, meets the host at its busiest: a worker starved while it
       // set a page up outran the preset's 60 s ("setting up page", key-vault, mw-gq6.684). Twice the preset's test budget.
       timeout: 2 * playwrightTimeouts.timeout,
+      // A loaded host (swapping, likely) stalled every page at once for about 40 s, so tests of 1 to 9 s took 40 to 49 s
+      // and a good story's gate was refused on the preset's 20 s (mw-06ggew.47). A met wait ends at once, so a passing
+      // run is no slower. A spec's own shorter timeout wins over this: give one only where it means it.
+      expect: { ...playwrightTimeouts.expect, timeout: 60_000 },
     },
   ],
   webServer: {

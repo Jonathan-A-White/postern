@@ -39,7 +39,7 @@ test('with the connection cut, the channel list, a channel and Needs you keep wh
   // the connection is cut; the app is opened again with nothing answering
   await page.route('**/api/**', (route) => route.abort('connectionfailed'));
   await page.goto('/?v=talk');
-  await expect(page.getByTestId('live-badge')).toHaveText(DOWN, { timeout: 20_000 });
+  await expect(page.getByTestId('live-badge')).toHaveText(DOWN);
   await expect(page.getByTestId('thread-list').getByRole('listitem')).toHaveCount(CHANNELS);
   await expect(page.getByTestId('thread-list').getByText('desktop move')).toBeVisible();
   await shot(page, 'reconnecting-keeps-lists');

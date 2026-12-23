@@ -42,13 +42,13 @@ test('a newer build waits, the banner shows, one tap loads it and the page reloa
     origin.setBuild(2);
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     const banner = page.getByRole('button', { name: bannerName });
-    await expect(banner).toBeVisible({ timeout: 20_000 });
+    await expect(banner).toBeVisible();
     expect((await registration()).waiting).toBe(true);
     await shot(page, 'update-banner');
 
     const before = navigations.length;
     await banner.click();
-    await expect.poll(() => navigations.length, { timeout: 20_000 }).toBeGreaterThan(before);
+    await expect.poll(() => navigations.length).toBeGreaterThan(before);
     await expect(page.getByRole('button', { name: bannerName })).toHaveCount(0);
     // The page reloaded once, and the worker in control now is the new one.
     await page.waitForTimeout(1500);

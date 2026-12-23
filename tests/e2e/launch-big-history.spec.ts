@@ -91,7 +91,7 @@ test(`${MESSAGES} stored messages: the app paints within 1 s of load and the doo
   // slows the launch and has passed by the reading after it is seen by the one before (page is on the seeded origin).
   const slowdownBefore = await hostSlowdown(page);
   await page.goto('/');
-  await expect(page.getByLabel('Recovery phrase')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByLabel('Recovery phrase')).toBeVisible();
   const marks = await page.evaluate(() => (window as unknown as { __marks: Record<string, number> }).__marks);
   console.log(`launch with ${MESSAGES} messages: first paint ${Math.round(marks.paint)} ms, door ${Math.round(marks.door)} ms`);
   const slowdown = Math.max(slowdownBefore, await hostSlowdown(page));
@@ -99,6 +99,6 @@ test(`${MESSAGES} stored messages: the app paints within 1 s of load and the doo
   expect(marks.door, 'the door is reached').toBeLessThan(3000 * slowdown);
   // The clean-ups ran after the door was shown: the events rows and the twins are gone, the real messages stay.
   // 1 in 50 is an events row and 1 in 5 a chain twin (seedHistory).
-  await expect.poll(() => storedCount(page), { timeout: 30_000 }).toBe(MESSAGES - MESSAGES / 50 - MESSAGES / 5);
+  await expect.poll(() => storedCount(page), { timeout: 60_000 }).toBe(MESSAGES - MESSAGES / 50 - MESSAGES / 5);
   await shot(page, 'launch-big-history');
 });

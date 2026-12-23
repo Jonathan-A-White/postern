@@ -8,7 +8,7 @@ import { seedVault, stubBackend } from './cockpit-stub';
 
 test.use({ serviceWorkers: 'block' });
 
-const SLOW_STAGE = 30_000;
+const SLOW_STAGE = 60_000;
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
 
 test('an attached PDF has a Save that downloads it under its name, and a tap still opens a tab', async ({ page, context }) => {

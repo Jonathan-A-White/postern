@@ -36,11 +36,11 @@ async function inFactoryChannelWithBanner(page: Page): Promise<void> {
 
   await page.getByRole('link', { name: 'Channels' }).click();
   await page.getByRole('link', { name: /long thread/i }).first().click();
-  await expect(page.getByText(/^Post 40:/)).toBeInViewport({ timeout: 30_000 });
+  await expect(page.getByText(/^Post 40:/)).toBeInViewport({ timeout: 60_000 });
 
   down = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(page.getByRole('region', { name: 'Home is down' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('region', { name: 'Home is down' })).toBeVisible({ timeout: 60_000 });
 }
 
 /** Waits until the conversation's own box has been scrolled to its newest message (the effect under test has run). */

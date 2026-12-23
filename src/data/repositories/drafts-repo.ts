@@ -16,10 +16,11 @@ export const draftsRepo = {
     return typeof row?.value === 'string' && row.value ? row.value : undefined;
   },
 
-  /** An empty text removes the draft. */
-  async save(key: string, text: string): Promise<void> {
-    if (text) await db.settings.put({ key, value: text });
-    else await db.settings.delete(key);
+  /** An empty text removes the draft. `accountId` names the account he wrote in, though another may be on screen by now. */
+  async save(key: string, text: string, accountId = activeAccountDbId()): Promise<void> {
+    const { settings } = accountDb(accountId);
+    if (text) await settings.put({ key, value: text });
+    else await settings.delete(key);
   },
 
   /** Rewrites one draft from what it holds ('' when none), read and written in one step, in the store of `accountId`

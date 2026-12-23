@@ -3,12 +3,15 @@
 // straight from the settings row the Composer's repository writes.
 import '@testing-library/react/dont-cleanup-after-each';
 import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react';
+import { Fragment } from 'react';
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { Utils } from '@bsv/sdk';
 import { Composer } from '../../src/cockpit/Composer';
 import { setKey, lock } from '../../src/services/keySession';
-import { db } from '../../src/data/db';
+import { accountDb, db, FIRST_ACCOUNT_ID } from '../../src/data/db';
+import { addAccount, loadAccounts, resetAccounts, switchAccount } from '../../src/services/accounts';
+import { useActiveAccountId } from '../../src/cockpit/useAccounts';
 import { draftsRepo } from '../../src/data/repositories';
 import { parseThreadKey } from '../../src/services/threads';
 import { setPendingShare } from '../../src/cockpit/shareInbox';
@@ -276,10 +279,76 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
   });
 
-  Scenario('mw-06ggew.49 AC-3: a prefill still wins over the saved draft', ({ Given, When, Then }) => {
-    Given('a draft {string} saved for {string}', async (_c, saved: string, name: string) => {
-      await draftsRepo.save(draftsRepo.keyFor(channel(name), undefined), saved);
+  const givenSavedDraft = async (_c: unknown, saved: string, name: string) => {
+    open = { name };
+    await draftsRepo.save(draftsRepo.keyFor(channel(name), undefined), saved);
+  };
+  // settled before he does anything: a composer whose draft is not read yet writes nothing when it goes
+  const opensWithPrefill = async (_c: unknown, prefill: string) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    render(<Composer thread={undefined} prefill={prefill} />);
+    await settle();
+  };
+  const storedIsStill = async (_c: unknown, _name: string, text: string) => {
+    expect(await stored()).toBe(text);
+  };
+
+  Scenario('mw-06ggew.56 AC-1: an untouched prefill leaves the saved draft as it was', ({ Given, When, And, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('the composer opens with {string} already in the box', opensWithPrefill);
+    And('he touches nothing and leaves', closed);
+    Then('the draft stored for {string} is still {string}', storedIsStill);
+  });
+
+  Scenario('mw-06ggew.56 AC-2: a changed prefill is kept when he leaves inside the half second', ({ Given, When, And, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('the composer opens with {string} already in the box', opensWithPrefill);
+    And('he changes it to {string} and leaves at once', async (_c, text: string) => {
+      await typeInto(text);
+      await closed();
     });
+    Then('the draft stored for {string} is still {string}', storedIsStill);
+  });
+
+  // as App does it: every screen starts again under another account
+  function ByAccount() {
+    return (
+      <Fragment key={useActiveAccountId()}>
+        <Composer thread={undefined} />
+      </Fragment>
+    );
+  }
+  const draftIn = async (accountId: string, name: string) =>
+    (await accountDb(accountId).settings.get(draftsRepo.keyFor(channel(name), undefined)))?.value;
+
+  Scenario('mw-06ggew.56 AC-3: words typed just before an account switch stay in the account they were typed in', ({ Given, When, Then, And }) => {
+    let second = '';
+    Given('the composer of account 1 is open and a second account is on the phone', async () => {
+      await loadAccounts();
+      second = (await addAccount({ name: 'The second', backendUrl: 'https://second.example/api' })).id;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      render(<ByAccount />);
+      await settle();
+    });
+    When('he types {string} and switches account inside the half second', async (_c, text: string) => {
+      await typeInto(text);
+      await act(async () => {
+        await switchAccount(second);
+      });
+      await settle();
+    });
+    Then('the draft stored for {string} in account 1 is {string}', async (_c, name: string, text: string) => {
+      expect(await draftIn(FIRST_ACCOUNT_ID, name)).toBe(text);
+    });
+    And('the second account has no draft for {string}', async (_c, name: string) => {
+      expect(await draftIn(second, name)).toBeUndefined();
+      cleanup();
+      await resetAccounts();
+    });
+  });
+
+  Scenario('mw-06ggew.49 AC-3: a prefill still wins over the saved draft', ({ Given, When, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
     When('the composer opens with {string} already in the box', async (_c, prefill: string) => {
       render(<Composer thread={undefined} prefill={prefill} />);
       await act(async () => {

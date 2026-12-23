@@ -4,7 +4,7 @@
 // written once he stops typing, and put back when a composer opens on the same channel.
 // Words that come from elsewhere (the saved draft, a share, a send that failed) are stacked with
 // what the box holds, never dropped for it (mw-06ggew.49).
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { draftsRepo } from '../data/repositories';
 import { activeAccountDbId } from '../data/db';
 
@@ -45,12 +45,15 @@ export function keepFailedWords(key: string, failed: FailedWords, accountId: str
 /**
  * Keeps `text` as the draft under `key`. The saved words are put into the box (`setText`) when the
  * composer opens, above whatever is in it by then. A `prefill` (Run on a prompt) is his choice of the moment and is not kept.
+ * Every write goes to the account that was active when the composer opened.
  * `discard` removes the draft at once: call it when the words have been sent. `resave` writes what the box
  * holds again if the stored draft differs from it: call it when a send failed after a `discard`.
  */
 export function useDraft(key: string, text: string, setText: Dispatch<SetStateAction<string>>, prefill?: string): { discard: () => void; resave: () => void } {
   const [loaded, setLoaded] = useState(false);
   const [resaves, setResaves] = useState(0);
+  // the account he types in, noted when the composer opens: a switch changes the active one before this composer goes
+  const [accountId] = useState(activeAccountDbId);
   // what is stored now, so an unchanged text writes nothing
   const stored = useRef('');
   const latest = useRef(text);
@@ -61,7 +64,6 @@ export function useDraft(key: string, text: string, setText: Dispatch<SetStateAc
     let read = false;
     // failed words that arrive before the draft is read wait, so that they still land above it
     const waiting: FailedWords[] = [];
-    const accountId = activeAccountDbId();
     const at = boxKey(accountId, key);
     const show = (failed: FailedWords) => setText((held) => putAbove(failed, held));
     const box = (failed: FailedWords) => (read ? show(failed) : void waiting.push(failed));
@@ -84,25 +86,33 @@ export function useDraft(key: string, text: string, setText: Dispatch<SetStateAc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  // The one rule for what is written and where, for the timed save and the save on leaving: words already stored and an
+  // untouched prefill are left alone.
+  const save = useCallback(
+    (words: string) => {
+      if (words === stored.current || (prefill && words === prefill)) return;
+      stored.current = words;
+      void draftsRepo.save(key, words, accountId);
+    },
+    [key, prefill, accountId],
+  );
+
   useEffect(() => {
     latest.current = text;
-    if (!loaded || text === stored.current || (prefill && text === prefill)) return;
+    if (!loaded) return;
     timer.current = setTimeout(() => {
       timer.current = undefined;
-      stored.current = text;
-      void draftsRepo.save(key, text);
+      save(text);
     }, DRAFT_SAVE_MS);
     return () => clearTimeout(timer.current);
-  }, [key, text, loaded, prefill, resaves]);
+  }, [text, loaded, save, resaves]);
 
   // leaving inside the window (the lock screen comes up) keeps the words too
   useEffect(
     () => () => {
-      if (!loaded || latest.current === stored.current) return;
-      stored.current = latest.current;
-      void draftsRepo.save(key, latest.current);
+      if (loaded) save(latest.current);
     },
-    [key, loaded],
+    [loaded, save],
   );
 
   function discard() {

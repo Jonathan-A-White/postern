@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.162",
+    "date": "2026-12-23",
+    "story": "mw-06ggew.49",
+    "kind": "fixed",
+    "text": "Words you share into Postern now go under your unsent message instead of replacing it, and a message that fails to send after you leave the screen is kept for you."
+  },
+  {
     "version": "0.8.161",
     "date": "2026-12-23",
     "story": "mw-06ggew.39",

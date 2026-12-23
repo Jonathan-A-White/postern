@@ -124,6 +124,16 @@ export function describeSendError(err: unknown): string {
   return err instanceof Error ? plainMessage(err) : String(err);
 }
 
+const LOST_WORDS_SHOWN = 80;
+
+/** A send that failed after its screen was left (mw-06ggew.57): nothing there can say so, so a toast does, with his first words. */
+export function toastWordsNotSent(words: string): void {
+  const letters = Array.from(words.trim());
+  const shown = letters.length > LOST_WORDS_SHOWN ? `${letters.slice(0, LOST_WORDS_SHOWN).join('')}…` : letters.join('');
+  // A turn of files alone has no words to show.
+  toast(shown ? `Your words were not sent: “${shown}”` : 'Your files were not sent', 'error', 10_000);
+}
+
 /** A success toast that also offers to open somewhere (a Needs card's message: its thread). */
 export interface SuccessToast {
   text: string;

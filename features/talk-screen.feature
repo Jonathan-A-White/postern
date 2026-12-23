@@ -1050,3 +1050,39 @@ Feature: The Talk line screen: hold to talk, a buzz, a spoken answer, tap to cut
     And he taps Share under the Mayor's answer
     Then the clipboard holds "Three things landed."
     And the Share button under the Mayor's answer says Copied
+
+  Scenario: mw-06ggew.57 AC-1: a Call me that fails after he has left the screen is said in a toast with his words
+    Given the Talk line is open with a believable speech recogniser
+    And a send is held on its way
+    When he taps the "Call me" button
+    And he types "Ring me about the roof" into the call field
+    And he then taps the "Send" button
+    And he leaves the Talk line
+    And the held send fails
+    Then one toast says it was not sent and shows "Ring me about the roof"
+
+  Scenario: mw-06ggew.57 AC-2: a spoken turn that fails after he has closed the line is said in a toast with his words
+    Given the Talk line is open with a believable speech recogniser
+    And a send is held on its way
+    When he holds the talk button and says "What landed today" and lets go
+    And he leaves the Talk line
+    And the held send fails
+    Then one toast says it was not sent and shows "What landed today"
+
+  Scenario: mw-06ggew.57 AC-3: a Call me that goes through after he has left the screen shows no toast
+    Given the Talk line is open with a believable speech recogniser
+    And a send is held on its way
+    When he taps the "Call me" button
+    And he types "Ring me about the roof" into the call field
+    And he then taps the "Send" button
+    And he leaves the Talk line
+    And the held send goes through
+    Then no toast is shown
+
+  Scenario: mw-06ggew.57 AC-3: a spoken turn that goes through after he has closed the line shows no toast
+    Given the Talk line is open with a believable speech recogniser
+    And a send is held on its way
+    When he holds the talk button and says "What landed today" and lets go
+    And he leaves the Talk line
+    And the held send goes through
+    Then no toast is shown

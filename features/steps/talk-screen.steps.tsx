@@ -3048,4 +3048,56 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       await waitFor(() => expect(within(screen.getByTestId('talk-answer')).getByRole('button', { name: 'Copied' })).toBeInTheDocument());
     });
   });
+
+  // mw-06ggew.57: a send that ends after he has left the line.
+  const held = { succeed: () => {}, fail: () => {} };
+  const holdsTheSend = () => {
+    const sent = new Promise((resolve, reject) => {
+      held.succeed = () => resolve({ txid: 'direct:x', channel: 'direct' });
+      held.fail = () => reject(new Error('boom'));
+    });
+    sendTurn.mockReturnValue(sent);
+    sendCallRequest.mockReturnValue(sent);
+  };
+  const typesIntoCallField = async (_c: unknown, words: string) => {
+    fireEvent.change(await screen.findByRole('textbox', { name: 'What to tell the Mayor' }), { target: { value: words } });
+  };
+  // The send ends and whatever waits on it has run before the next step reads the toasts.
+  const ends = (how: 'succeed' | 'fail') => async () => {
+    await act(async () => {
+      held[how]();
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+  };
+  const toastShows = (_c: unknown, words: string) => {
+    expect(currentToasts()).toEqual([expect.objectContaining({ tone: 'error', text: expect.stringMatching(new RegExp(`not sent.*${words}`, 'i')) })]);
+  };
+  const noToast = () => {
+    expect(currentToasts()).toEqual([]);
+  };
+
+  for (const [name, words, how] of [
+    ['mw-06ggew.57 AC-1: a Call me that fails after he has left the screen is said in a toast with his words', 'call', 'fail'],
+    ['mw-06ggew.57 AC-2: a spoken turn that fails after he has closed the line is said in a toast with his words', 'turn', 'fail'],
+    ['mw-06ggew.57 AC-3: a Call me that goes through after he has left the screen shows no toast', 'call', 'succeed'],
+    ['mw-06ggew.57 AC-3: a spoken turn that goes through after he has closed the line shows no toast', 'turn', 'succeed'],
+  ] as const) {
+    Scenario(name, ({ Given, And, When, Then }) => {
+      Given('the Talk line is open with a believable speech recogniser', lineOpen);
+      And('a send is held on its way', holdsTheSend);
+      if (words === 'call') {
+        When('he taps the {string} button', tapButton);
+        And('he types {string} into the call field', typesIntoCallField);
+        And('he then taps the {string} button', tapButton);
+      } else When('he holds the talk button and says {string} and lets go', holdsAndSays);
+      And('he leaves the Talk line', leavesTheLine);
+      if (how === 'fail') {
+        And('the held send fails', ends('fail'));
+        Then('one toast says it was not sent and shows {string}', toastShows);
+      } else {
+        And('the held send goes through', ends('succeed'));
+        Then('no toast is shown', noToast);
+      }
+    });
+  }
 });

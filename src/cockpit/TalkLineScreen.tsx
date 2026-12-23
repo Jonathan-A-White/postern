@@ -17,7 +17,7 @@ import { useLiveRoom } from './useLiveRoom';
 import { useSpeech } from './useSpeaking';
 import { useAnsweredRing, useBeadTitles, useCallLine, useOutbox } from './hooks';
 import { useRecordedWords } from './useIdeasOnly';
-import { sendCallRequest } from './send';
+import { sendCallRequest, toastWordsNotSent } from './send';
 import { useRoute } from '../router';
 import { settingsRepo } from '../data/repositories';
 import { now } from '../services/clock';
@@ -245,7 +245,7 @@ function CallMe({ open, onClose, onRecorded }: { open: boolean; onClose: () => v
         onClose();
       },
       () => {
-        if (!alive()) return;
+        if (!alive()) return toastWordsNotSent(words);
         setSending(false);
         setFailed(true);
       },

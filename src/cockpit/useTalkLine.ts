@@ -17,7 +17,7 @@ import { holdAwake } from '../services/wakeLock';
 import { holdVoiceAlive } from '../services/silentLoop';
 import { holdWhileActive, type IdleHold } from '../services/idleHold';
 import { announceAnswer, clearAnnouncement } from '../services/talkAnswerNotice';
-import { refuseFile, sendTurn } from './send';
+import { refuseFile, sendTurn, toastWordsNotSent } from './send';
 import { toPicked } from './pickedFile';
 import { toast } from '../ui/toastStore';
 import { useAlive } from 'pwa-kit/alive';
@@ -145,9 +145,13 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
         feed({ type: 'sent', at: now(), here: hereNow.current, ...(recorded !== undefined ? { recorded } : {}) });
         if (recorded !== undefined && canSpeak()) speak(recorded, { key: RECORDED_KEY });
       },
-      () => feed({ type: 'sendFailed' }),
+      () => {
+        // A closed line takes no feed, so a failure after he has left is said where he is now (mw-06ggew.57).
+        if (alive()) feed({ type: 'sendFailed' });
+        else toastWordsNotSent(outgoing.text);
+      },
     );
-  }, [outgoing, outgoingPictures, feed]);
+  }, [outgoing, outgoingPictures, feed, alive]);
 
   // The Mayor's answers arrive as stored records. An answer that comes before the
   // line knows his turn went out waits until it does.

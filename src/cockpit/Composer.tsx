@@ -106,7 +106,10 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
       setText((current) => (current.trim() ? current : body));
       if (files.length > 0) setShared(files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })));
     });
-    draft.discard();
+    // A spoken send leaves the box as it is (voice-kit composer 0.9.2, mw-06ggew.28): words there that are not the ones
+    // going are a later hold's, and their draft stays with them.
+    const boxed = text.trim();
+    if (!boxed || boxed === words) draft.discard();
     others.current.clear();
     setOpen(root.current?.querySelector<HTMLElement>('[data-testid="composer"]')?.dataset.layout === 'bar' ? 'bar' : 'box');
     onClearQuote?.();

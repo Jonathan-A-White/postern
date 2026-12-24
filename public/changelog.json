@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.172",
+    "date": "2026-12-24",
+    "story": "mw-06ggew.68",
+    "kind": "fixed",
+    "text": "running a prompt and then emptying the box, or sending it as it is, no longer deletes something you had typed there and not sent."
+  },
+  {
     "version": "0.8.171",
     "date": "2026-12-24",
     "story": "mw-ev7oyy.99",

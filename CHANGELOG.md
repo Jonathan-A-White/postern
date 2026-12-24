@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.172
+_2026-12-24_
+- Fixed: running a prompt and then emptying the box, or sending it as it is, no longer deletes something you had typed there and not sent.
+
 ## 0.8.171
 _2026-12-24_
 - Fixed: a restart of Postern's server no longer sometimes refuses a licensed key while it checks every licence again.

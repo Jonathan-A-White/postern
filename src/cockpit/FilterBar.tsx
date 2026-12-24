@@ -8,6 +8,7 @@ import { BUCKETS, type Bucket } from '../model/tree';
 import { isEmptyFilter, type BeadFilter } from '../model/filter';
 import { saveFilter, useSavedFilters } from './savedFilters';
 import { toast } from '../ui/toastStore';
+import { sayWriteFailed } from '../ui/writeFailed';
 
 function Toggle({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -44,13 +45,20 @@ export function FilterBar({
 }) {
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
+  const [failed, setFailed] = useState<string>();
   const saved = useSavedFilters();
   const alive = useAlive();
 
   async function save() {
     const trimmed = name.trim();
     if (!trimmed) return;
-    await saveFilter({ name: trimmed, filter });
+    setFailed(undefined);
+    try {
+      await saveFilter({ name: trimmed, filter });
+    } catch (err) {
+      sayWriteFailed(alive(), `Could not save the filter: ${err instanceof Error ? err.message : String(err)}`, setFailed, `“${trimmed}”`);
+      return;
+    }
     toast(`Saved “${trimmed}”`);
     if (!alive()) return;
     setNaming(false);
@@ -107,7 +115,14 @@ export function FilterBar({
               <Button size="sm" variant="primary" onClick={() => void save()} disabled={!name.trim()}>
                 Save
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setNaming(false)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setFailed(undefined);
+                  setNaming(false);
+                }}
+              >
                 Cancel
               </Button>
             </>
@@ -122,6 +137,11 @@ export function FilterBar({
             </>
           )}
         </div>
+      )}
+      {failed && (
+        <p role="alert" className="text-sm text-danger [overflow-wrap:anywhere]">
+          {failed}
+        </p>
       )}
     </div>
   );

@@ -8,6 +8,7 @@ import { focusOnMount } from '../ui/focus';
 import { Screen } from './Shell';
 import { useMessages, useUnlockedKey, useViewIndex } from './hooks';
 import { deleteFilter, useSavedFilters } from './savedFilters';
+import { toast } from '../ui/toastStore';
 import { beadIdQuery, search, threadRoots, type SearchHit, type SearchHitKind } from '../model/search';
 import { describeFilter } from '../model/filter';
 import { allStoredBeadDetails, fetchBeadDetail } from '../services/beads';
@@ -15,6 +16,11 @@ import { getLiveState } from '../services/live';
 import type { BeadDetail } from '../model/view';
 import { beadHref, formatRoute, parseRoute, threadHrefFor } from '../nav/route';
 import { navigate } from '../router';
+
+/** Deletes a saved filter; a refused write leaves it listed, and a toast says so wherever he is. */
+function removeFilter(name: string): void {
+  deleteFilter(name).catch((err: unknown) => toast(`“${name}” was not deleted: ${err instanceof Error ? err.message : String(err)}`, 'error', 10_000));
+}
 
 const GROUPS: { kind: SearchHitKind; label: string }[] = [
   { kind: 'bead', label: 'Beads' },
@@ -145,7 +151,7 @@ export function SearchScreen({ q }: { q?: string }) {
                         <span className="block truncate text-[12px] text-faint">{describeFilter(entry.filter)}</span>
                       </span>
                     </a>
-                    <IconButton icon="x" label={`Delete ${entry.name}`} size="sm" onClick={() => void deleteFilter(entry.name)} />
+                    <IconButton icon="x" label={`Delete ${entry.name}`} size="sm" onClick={() => removeFilter(entry.name)} />
                   </li>
                 ))}
               </ul>

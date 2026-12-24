@@ -12,6 +12,7 @@ import { issuedTimes, rememberIssuedAt } from './issuedDates';
 import { hasBarcodeDetector } from './barcode';
 import { Scanner } from './Scanner';
 import { useAlive } from 'pwa-kit/alive';
+import { sayWriteFailed } from '../ui/writeFailed';
 
 const WHATSONCHAIN_TESTNET_TX_URL = 'https://test.whatsonchain.com/tx/';
 
@@ -56,6 +57,11 @@ type IssueOutcome = { name: 'idle' } | { name: 'issuing'; busy?: boolean } | { n
 const shorten = (text: string, head: number, tail: number) => (text.length > head + tail + 1 ? `${text.slice(0, head)}…${text.slice(-tail)}` : text);
 
 const collectionLabel = (collection: MeCollection) => (collection.app ? `${collection.name} (${collection.app})` : collection.name);
+
+/** A failure's name in the toast, with the holder as the screen shortens it. Words typed into the holder field that are
+ * not a public key may be a phrase or a private key, so no part of them is named. */
+const namedFor = (what: string, holder: string | undefined) => (holder ? `${what} ${holder} failed` : `${what.replace(/ (to|for)$/, '')} failed`);
+const issueName = (typed: string) => namedFor('Issue to', /^0[23][0-9a-f]{64}$/i.test(typed.trim()) ? shorten(typed.trim(), 8, 6) : undefined);
 
 const sats = (amount: number) => `${amount.toLocaleString('en-US')} sats`;
 
@@ -365,6 +371,8 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
     if (issueInFlight.current) return;
     issueInFlight.current = true;
     setOutcome({ name: 'issuing' });
+    // What can still fail once the chain has issued it is only the note of its date.
+    let onChain = false;
     try {
       const issued = await chain.issueLicence({
         issuerKey,
@@ -374,6 +382,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
           if (alive()) setOutcome({ name: 'issuing', busy: true });
         },
       });
+      onChain = true;
       await rememberIssuedAt(issued.txid);
       issuedHere.current += 1;
       if (!alive()) return;
@@ -383,14 +392,15 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
       setRefreshToken((token) => token + 1);
       setBalanceToken((token) => token + 1);
     } catch (error) {
-      if (alive()) setOutcome({ name: 'error', message: plainMessage(error) });
+      // Once he has left, a licence that was issued is not called a failed issue: he would pay to issue it again.
+      if (alive() || !onChain) sayWriteFailed(alive(), plainMessage(error), (message) => setOutcome({ name: 'error', message }), issueName(holder));
     } finally {
       issueInFlight.current = false;
       if (alive()) setConfirmingIssue(false);
     }
   }
 
-  async function handleRevoke(origin: string) {
+  async function handleRevoke({ origin, holder }: Row) {
     setRevoking(origin);
     setRevokeBusy(false);
     setRevokeError(null);
@@ -407,7 +417,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
       setConfirming(null);
       setRefreshToken((token) => token + 1);
     } catch (error) {
-      if (alive()) setRevokeError({ origin, message: plainMessage(error) });
+      sayWriteFailed(alive(), plainMessage(error), (message) => setRevokeError({ origin, message }), namedFor('Revoke for', shorten(holder, 6, 6)));
     } finally {
       if (alive()) setRevoking(null);
     }
@@ -428,7 +438,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
         return { name: 'loaded', apiOnly: next };
       });
     } catch (error) {
-      if (alive()) setBillingError({ holder, message: plainMessage(error) });
+      sayWriteFailed(alive(), plainMessage(error), (message) => setBillingError({ holder, message }), namedFor('Billing mark for', shorten(holder, 6, 6)));
     } finally {
       if (alive()) setSavingBilling(null);
     }
@@ -638,7 +648,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
                     setConfirming(row.origin);
                   }}
                   onCancel={() => setConfirming(null)}
-                  onConfirm={() => void handleRevoke(row.origin)}
+                  onConfirm={() => void handleRevoke(row)}
                 />
               ))}
             </ul>

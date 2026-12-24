@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"sync"
 	"time"
 
@@ -52,12 +53,20 @@ type Poller struct {
 
 	// retry holds the transactions that failed in an earlier poll: the
 	// next poll's walk stops at a page it knows, which may lie past them.
-	retry map[string]int // txid -> height
+	retry    map[string]failedTx // by txid
+	failedSo int                 // how many have entered retry, ever
 
 	mu       sync.Mutex
 	status   Status
 	loggedAt time.Time // when the error now failing was last said in the log
 	alarmed  bool
+}
+
+// failedTx is a transaction awaiting a retry: the latest height the walk read
+// for it (0 while unconfirmed), and its place in the order of first failures.
+type failedTx struct {
+	height int
+	place  int
 }
 
 // WithLogf overrides log.Printf for the poller's failure and alarm lines.
@@ -83,7 +92,7 @@ func WithNotifier(n notify.Notifier) Option {
 // New builds a Poller for anchor, using DefaultInterval between passes.
 func New(client chain.Reader, store *index.Store, anchor string, opts ...Option) *Poller {
 	p := &Poller{client: client, store: store, anchor: anchor, interval: DefaultInterval,
-		logf: log.Printf, now: time.Now, retry: map[string]int{}, status: Status{OK: true}}
+		logf: log.Printf, now: time.Now, retry: map[string]failedTx{}, status: Status{OK: true}}
 	for _, opt := range opts {
 		opt(p)
 	}
@@ -174,13 +183,7 @@ func (p *Poller) PollOnce() error {
 	for _, entry := range history {
 		inWalk[entry.TxHash] = true
 	}
-	var todo []chain.HistoryEntry
-	for txid, height := range p.retry {
-		if !inWalk[txid] {
-			todo = append(todo, chain.HistoryEntry{TxHash: txid, Height: height})
-		}
-	}
-	todo = append(todo, history...)
+	todo := append(p.retriesOutside(inWalk), history...)
 
 	var failures []error
 	for _, entry := range todo {
@@ -190,7 +193,7 @@ func (p *Poller) PollOnce() error {
 		}
 
 		if err := p.processTx(entry.TxHash, entry.Height); err != nil {
-			p.retry[entry.TxHash] = entry.Height
+			p.keepForRetry(entry)
 			failures = append(failures, fmt.Errorf("processing tx %s: %w", entry.TxHash, err))
 			continue
 		}
@@ -201,6 +204,44 @@ func (p *Poller) PollOnce() error {
 		return fmt.Errorf("%d transactions failed, the first: %w", len(failures), failures[0])
 	}
 	return errors.Join(failures...)
+}
+
+// keepForRetry remembers a transaction that failed. One that had failed before
+// keeps its place.
+func (p *Poller) keepForRetry(entry chain.HistoryEntry) {
+	failed, ok := p.retry[entry.TxHash]
+	if !ok {
+		p.failedSo++
+		failed.place = p.failedSo
+	}
+	failed.height = entry.Height
+	p.retry[entry.TxHash] = failed
+}
+
+// retriesOutside is the retries the walk did not meet, in the order they are
+// tried and so indexed: by height, lowest first, then the unconfirmed, equal
+// heights in the order they first failed.
+func (p *Poller) retriesOutside(inWalk map[string]bool) []chain.HistoryEntry {
+	var txids []string
+	for txid := range p.retry {
+		if !inWalk[txid] {
+			txids = append(txids, txid)
+		}
+	}
+	sort.Slice(txids, func(i, j int) bool {
+		a, b := p.retry[txids[i]], p.retry[txids[j]]
+		if a.height != b.height {
+			// Height 0 is unconfirmed (chain.HistoryEntry): newer than any block.
+			return b.height == 0 || (a.height != 0 && a.height < b.height)
+		}
+		return a.place < b.place
+	})
+
+	entries := make([]chain.HistoryEntry, 0, len(txids))
+	for _, txid := range txids {
+		entries = append(entries, chain.HistoryEntry{TxHash: txid, Height: p.retry[txid].height})
+	}
+	return entries
 }
 
 func (p *Poller) processTx(txid string, height int) error {

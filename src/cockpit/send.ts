@@ -134,14 +134,6 @@ export function toastWordsNotSent(words: string): void {
   toast(shown ? `Your words were not sent: “${shown}”` : 'Your files were not sent', 'error', 10_000);
 }
 
-/** A write that failed, where the screen that asked keeps the failure in its own state (mw-06ggew.67): while it is open
- * (`onScreen`) `show` puts `said` on it; once he has left, nothing there can, so a toast says it. `name` is the thing
- * he changed, for the toast alone: never a phrase or a key. */
-export function sayWriteFailed(onScreen: boolean, said: string, show: (said: string) => void, name?: string): void {
-  if (onScreen) show(said);
-  else toast(name ? `${name}: ${said}` : said, 'error', 10_000);
-}
-
 /** A success toast that also offers to open somewhere (a Needs card's message: its thread). */
 export interface SuccessToast {
   text: string;

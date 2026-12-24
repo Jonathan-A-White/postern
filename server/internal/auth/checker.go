@@ -7,6 +7,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -399,13 +402,77 @@ type persistedAnswer struct {
 }
 
 // ruleStamp names the licence rule an answer was computed under, so a
-// restart with other collections or another issuer starts cold.
+// restart with other collections or another issuer starts cold. The order of
+// either is no part of the rule, so both are stamped sorted.
 func (c *CachedChecker) ruleStamp() string {
-	stamp := fmt.Sprintf("%q|%s", c.rule.Collections, strings.ToLower(c.rule.IssuerKey))
-	if extras := c.rule.IssuerKeys(); len(c.rule.ExtraIssuerKeys) > 0 {
-		stamp += fmt.Sprintf("|%q", extras)
+	return stampOf(c.rule.Collections, c.rule.IssuerKeys())
+}
+
+// stampOf writes a rule's stamp: the collections, one issuer and, when there
+// is more than one, all of them. It is the form the builds before wrote too,
+// but for the order.
+func stampOf(collections, issuers []string) string {
+	collections = append([]string{}, collections...)
+	sort.Strings(collections)
+	issuers = append([]string{}, issuers...)
+	sort.Strings(issuers)
+	first := ""
+	if len(issuers) > 0 {
+		first = issuers[0]
+	}
+	stamp := fmt.Sprintf("%q|%s", collections, first)
+	if len(issuers) > 1 {
+		stamp += fmt.Sprintf("|%q", issuers)
 	}
 	return stamp
+}
+
+// reorderStamp is kept, the stamp a file holds, as ruleStamp would write that
+// rule: an earlier build stamped the collections and issuers in whatever order
+// it was given them. A stamp it cannot read is answered as it is.
+func reorderStamp(kept string) string {
+	collections, rest, ok := cutList(kept)
+	if !ok {
+		return kept
+	}
+	rest, ok = strings.CutPrefix(rest, "|")
+	if !ok {
+		return kept
+	}
+	first, list, more := strings.Cut(rest, "|")
+	var issuers []string
+	if more {
+		var left string
+		if issuers, left, ok = cutList(list); !ok || left != "" {
+			return kept
+		}
+	}
+	if first != "" && !slices.Contains(issuers, first) {
+		issuers = append(issuers, first)
+	}
+	return stampOf(collections, issuers)
+}
+
+// cutList reads the %q of a []string off the front of s: its strings and what
+// follows it.
+func cutList(s string) (list []string, rest string, ok bool) {
+	s, ok = strings.CutPrefix(s, "[")
+	for ok {
+		if rest, done := strings.CutPrefix(s, "]"); done {
+			return list, rest, true
+		}
+		quoted, err := strconv.QuotedPrefix(strings.TrimPrefix(s, " "))
+		if err != nil {
+			break
+		}
+		value, err := strconv.Unquote(quoted)
+		if err != nil {
+			break
+		}
+		list = append(list, value)
+		s = strings.TrimPrefix(s, " ")[len(quoted):]
+	}
+	return nil, "", false
 }
 
 // restore loads the answers an earlier life of the backend kept. A missing
@@ -427,7 +494,7 @@ func (c *CachedChecker) restore() {
 		log.Printf("kept licence answers %s are unreadable, starting cold: %v", c.persistPath, err)
 		return
 	}
-	if file.Rule != c.ruleStamp() {
+	if reorderStamp(file.Rule) != c.ruleStamp() {
 		log.Printf("kept licence answers %s were made under another licence rule, starting cold", c.persistPath)
 		return
 	}

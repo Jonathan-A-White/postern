@@ -86,7 +86,7 @@ type CachedChecker struct {
 	ttl    time.Duration
 	grace  time.Duration
 	now    func() time.Time
-	find   func(address string, remembered []licence.Mint) (licence.Result, error)
+	find   func(reader licence.Reader, address string, remembered []licence.Mint) (licence.Result, error)
 
 	persistPath string // where answers are kept across restarts; empty keeps them in memory only
 	persistMu   sync.Mutex
@@ -96,6 +96,9 @@ type CachedChecker struct {
 	mints    map[string][]licence.Mint // each key's licence mints, remembered so a check need not find them again
 	backoffs map[string]backoff
 	inflight map[string]*walkCall
+	// leftovers is what a refused walk of a key with no answer had read, for
+	// that key's next walk to go on from.
+	leftovers map[string]*licence.Leftovers
 
 	background sync.WaitGroup // background refreshes started and not yet finished
 }
@@ -144,24 +147,29 @@ func withWalk(walk func(address string) ([]string, error)) CachedCheckerOption {
 
 // withFind is withWalk for a test that scripts the mints too.
 func withFind(find func(address string, remembered []licence.Mint) (licence.Result, error)) CachedCheckerOption {
-	return func(c *CachedChecker) { c.find = find }
+	return func(c *CachedChecker) {
+		c.find = func(_ licence.Reader, address string, remembered []licence.Mint) (licence.Result, error) {
+			return find(address, remembered)
+		}
+	}
 }
 
 // NewCachedChecker builds a CachedChecker backed by reader, caching each
 // key's answer for ttl.
 func NewCachedChecker(reader licence.Reader, ttl time.Duration, opts ...CachedCheckerOption) *CachedChecker {
 	c := &CachedChecker{
-		reader:   reader,
-		ttl:      ttl,
-		grace:    DefaultStaleGrace,
-		now:      time.Now,
-		cache:    make(map[string]checkerEntry),
-		mints:    make(map[string][]licence.Mint),
-		backoffs: make(map[string]backoff),
-		inflight: make(map[string]*walkCall),
+		reader:    reader,
+		ttl:       ttl,
+		grace:     DefaultStaleGrace,
+		now:       time.Now,
+		cache:     make(map[string]checkerEntry),
+		mints:     make(map[string][]licence.Mint),
+		backoffs:  make(map[string]backoff),
+		inflight:  make(map[string]*walkCall),
+		leftovers: make(map[string]*licence.Leftovers),
 	}
-	c.find = func(address string, remembered []licence.Mint) (licence.Result, error) {
-		return licence.Find(c.reader, address, c.rule, remembered)
+	c.find = func(reader licence.Reader, address string, remembered []licence.Mint) (licence.Result, error) {
+		return licence.Find(reader, address, c.rule, remembered)
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -283,13 +291,20 @@ func (c *CachedChecker) startWalkLocked(key, address string) (call *walkCall, st
 // last good answer is kept and nothing is asked of the chain until the
 // backoff is over (a 429 for a key with no answer backs off only
 // ColdRateLimitBackoff); a history too long to read keeps that answer
-// indefinitely, and says so in the log.
+// indefinitely, and says so in the log. A 429 also keeps what the walk of a key
+// with no answer read (licence.Leftovers), so the next one goes on from there;
+// a key with an answer is always read anew.
 func (c *CachedChecker) run(key, address string, call *walkCall) {
 	c.mu.Lock()
 	remembered := append([]licence.Mint(nil), c.mints[key]...)
+	left := c.takeLeftoversLocked(key)
 	c.mu.Unlock()
 
-	result, err := c.find(address, remembered)
+	reader := c.reader
+	if left != nil {
+		reader = left.Over(reader)
+	}
+	result, err := c.find(reader, address, remembered)
 	if err != nil {
 		err = explain(key, err)
 	}
@@ -297,7 +312,11 @@ func (c *CachedChecker) run(key, address string, call *walkCall) {
 	c.mu.Lock()
 	switch {
 	case err == nil:
-		c.cache[key] = checkerEntry{collections: result.Collections, checkedAt: c.now()}
+		checkedAt := c.now()
+		if left != nil && !left.Oldest().IsZero() {
+			checkedAt = left.Oldest() // no newer than the oldest lookup it rests on
+		}
+		c.cache[key] = checkerEntry{collections: result.Collections, checkedAt: checkedAt}
 		if len(result.Mints) > 0 {
 			c.mints[key] = result.Mints
 		} else {
@@ -313,6 +332,9 @@ func (c *CachedChecker) run(key, address string, call *walkCall) {
 			wait = ColdRateLimitBackoff
 		}
 		c.backoffs[key] = backoff{until: c.now().Add(wait), err: err}
+		if left != nil {
+			c.leftovers[key] = left
+		}
 	case isHistoryTooLong(err):
 		c.backoffs[key] = backoff{until: c.now().Add(c.grace), err: err}
 		if entry, ok := c.cache[key]; ok && !entry.kept {
@@ -328,6 +350,27 @@ func (c *CachedChecker) run(key, address string, call *walkCall) {
 	}
 	call.collections, call.err = result.Collections, err
 	close(call.done)
+}
+
+// takeLeftoversLocked hands a walk of key what to read into: what its refused
+// walk left, or an empty one; nil for a key with an answer. The walk owns it
+// until a 429 puts it back, so any other end drops it. Other keys' expired
+// ones are dropped here too. c.mu must be held.
+func (c *CachedChecker) takeLeftoversLocked(key string) *licence.Leftovers {
+	left := c.leftovers[key]
+	delete(c.leftovers, key)
+	for other, kept := range c.leftovers {
+		if kept.Expired() {
+			delete(c.leftovers, other)
+		}
+	}
+	if _, answered := c.cache[key]; answered {
+		return nil
+	}
+	if left == nil {
+		left = licence.NewLeftovers(c.ttl, c.now)
+	}
+	return left
 }
 
 func isRateLimited(err error) bool {

@@ -30,7 +30,7 @@ Feature: The phone's history does not grow without end, and tidying it never wal
     Then every answer held twice is held once, the direct copy, and every other message is still held
     And the twin step read the table once and took only a few steps of a cursor
 
-  Scenario: mw-gq6.719 AC-2: finding the twins among twenty thousand messages takes a fraction of a second
+  Scenario: mw-gq6.719 AC-2: finding the twins among twenty thousand messages looks at each message only a few times
     Given the phone holds twenty thousand messages, a few of them twins
     When the twins among them are asked for
-    Then they are named in under 200 milliseconds, and only the chain copies
+    Then only the chain copies are named, after a few looks at each message

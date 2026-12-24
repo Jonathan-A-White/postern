@@ -14,12 +14,25 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
 )
 
 const fileName = "postern-index.jsonl"
+
+// replayBatchBytes is about how much of the file one decoder is handed at a
+// time, and replayInFlightBytes is how much may be handed on and not yet
+// applied (a batch bigger than that, one very long line, goes through alone).
+const (
+	replayBatchBytes    = 256 << 10
+	replayInFlightBytes = 8 << 20
+)
+
+// reportLoad writes the one line saying what Open loaded. It has its own
+// logger: the standard one hears from replay only when the file is wrong.
+var reportLoad = log.New(os.Stderr, "", log.LstdFlags).Printf
 
 // Record is one output the poller found carrying an nftgate record, or one
 // record script delivered directly (docs/protocol.md §9). Payload is only
@@ -76,10 +89,12 @@ func Open(dir string) (*Store, error) {
 		firstOf: make(map[string]int),
 	}
 
+	started := time.Now()
 	if err := store.replay(file, path); err != nil {
 		file.Close()
 		return nil, err
 	}
+	reportLoad("index %s: loaded %d records, %d bytes in %.1f seconds", path, len(store.records), store.size, time.Since(started).Seconds())
 
 	return store, nil
 }
@@ -90,51 +105,186 @@ func Open(dir string) (*Store, error) {
 // last line with no newline that does parse is a whole record that lost only
 // its newline, so the newline is written back. A bad line anywhere else
 // refuses, since that is damage rather than a crash.
+//
+// Decoding is most of the work, so it is spread over the cores: one goroutine
+// reads the lines in batches, GOMAXPROCS of them decode the batches, and this
+// one applies them in the file's order, so the first bad line of the file is
+// the one reported. No goroutine outlives the call.
 func (s *Store) replay(file *os.File, path string) error {
-	reader := bufio.NewReader(file)
+	// Every batch but the last holds at least replayBatchBytes of the budget,
+	// so with this many places a send never blocks.
+	queued := replayInFlightBytes/replayBatchBytes + 2
+	ordered := make(chan *lineBatch, queued) // to apply, in the file's order
+	undecoded := make(chan *lineBatch, queued)
+	room := newByteBudget(replayInFlightBytes)
+
+	var running sync.WaitGroup
+	defer running.Wait()
+	defer room.stop() // runs first: it frees a reader waiting for room
+
+	running.Add(1)
+	go func() {
+		defer running.Done()
+		defer close(ordered)
+		defer close(undecoded)
+		readBatches(file, room, ordered, undecoded)
+	}()
+	for range runtime.GOMAXPROCS(0) {
+		running.Add(1)
+		go func() {
+			defer running.Done()
+			for batch := range undecoded {
+				batch.decode(path)
+			}
+		}()
+	}
+
 	var offset int64
-	for {
-		line, readErr := reader.ReadBytes('\n')
-		if readErr != nil && readErr != io.EOF {
-			return fmt.Errorf("replaying %s: %w", path, readErr)
-		}
-		if len(line) == 0 {
-			break
-		}
-		unterminated := line[len(line)-1] != '\n'
-		body := bytes.TrimSuffix(line, []byte("\n"))
-		if len(bytes.TrimSpace(body)) > 0 {
-			rec, err := parseLine(body, path)
-			if err != nil {
-				if !unterminated {
-					return err
+	for batch := range ordered {
+		<-batch.done
+		for i, line := range batch.lines {
+			unterminated := line[len(line)-1] != '\n'
+			if got := batch.decoded[i]; !got.blank {
+				if got.err != nil {
+					if !unterminated {
+						return got.err
+					}
+					log.Printf("index %s: torn last line at byte offset %d (%d bytes), truncating it", path, offset, len(line))
+					if err := file.Truncate(offset); err != nil {
+						return fmt.Errorf("truncating torn line in %s: %w", path, err)
+					}
+					break // the last line of the file
 				}
-				log.Printf("index %s: torn last line at byte offset %d (%d bytes), truncating it", path, offset, len(line))
-				if err := file.Truncate(offset); err != nil {
-					return fmt.Errorf("truncating torn line in %s: %w", path, err)
+				s.noteChain(got.rec)
+				s.remember(got.rec)
+				if got.rec.Seq > s.nextSeq {
+					s.nextSeq = got.rec.Seq
 				}
-				break
 			}
-			s.noteChain(rec)
-			s.remember(rec)
-			if rec.Seq > s.nextSeq {
-				s.nextSeq = rec.Seq
+			offset += int64(len(line))
+			if unterminated {
+				// The last line, so the reader has finished with the file.
+				if _, err := file.Write([]byte{'\n'}); err != nil {
+					return fmt.Errorf("ending the last line of %s: %w", path, err)
+				}
+				offset++
 			}
 		}
-		if unterminated {
-			if _, err := file.Write([]byte{'\n'}); err != nil {
-				return fmt.Errorf("ending the last line of %s: %w", path, err)
-			}
-			line = append(line, '\n')
+		if batch.readErr != nil {
+			return fmt.Errorf("replaying %s: %w", path, batch.readErr)
 		}
-		offset += int64(len(line))
-		if readErr == io.EOF {
-			break
-		}
+		room.release(batch.size)
 	}
 	s.size = offset
 	return nil
 }
+
+// lineBatch is a run of the file's lines, in order. decoded and done are the
+// decoder's: decoded[i] answers lines[i] once done is closed.
+type lineBatch struct {
+	lines   [][]byte
+	size    int   // bytes of lines
+	readErr error // what stopped the reading after lines
+
+	decoded []decodedLine
+	done    chan struct{}
+}
+
+type decodedLine struct {
+	rec   Record
+	err   error
+	blank bool
+}
+
+// decode decodes the batch's lines, stopping at the first bad one: nothing
+// after it is applied.
+func (b *lineBatch) decode(path string) {
+	defer close(b.done)
+	b.decoded = make([]decodedLine, len(b.lines))
+	for i, line := range b.lines {
+		got := &b.decoded[i]
+		body := bytes.TrimSuffix(line, []byte("\n"))
+		if len(bytes.TrimSpace(body)) == 0 {
+			got.blank = true
+			continue
+		}
+		if got.rec, got.err = decodeLine(body, path); got.err != nil {
+			return
+		}
+	}
+}
+
+// readBatches reads file to its end, handing each batch to both channels once
+// room has space for it. It returns early when room is stopped.
+func readBatches(file io.Reader, room *byteBudget, ordered, undecoded chan<- *lineBatch) {
+	reader := bufio.NewReader(file)
+	var readErr error
+	for readErr == nil {
+		batch := &lineBatch{done: make(chan struct{})}
+		for batch.size < replayBatchBytes && readErr == nil {
+			var line []byte
+			line, readErr = reader.ReadBytes('\n')
+			if readErr != nil && readErr != io.EOF {
+				batch.readErr = readErr
+			} else if len(line) > 0 {
+				batch.lines = append(batch.lines, line)
+				batch.size += len(line)
+			}
+		}
+		if !room.acquire(batch.size) {
+			return
+		}
+		ordered <- batch
+		undecoded <- batch
+	}
+}
+
+// byteBudget bounds the bytes read and not yet applied.
+type byteBudget struct {
+	mu      sync.Mutex
+	changed *sync.Cond
+	held    int
+	max     int
+	stopped bool
+}
+
+func newByteBudget(max int) *byteBudget {
+	b := &byteBudget{max: max}
+	b.changed = sync.NewCond(&b.mu)
+	return b
+}
+
+// acquire waits until n more bytes fit, or nothing is held, and takes them. It
+// reports false once the budget is stopped.
+func (b *byteBudget) acquire(n int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for !b.stopped && b.held > 0 && b.held+n > b.max {
+		b.changed.Wait()
+	}
+	if b.stopped {
+		return false
+	}
+	b.held += n
+	return true
+}
+
+func (b *byteBudget) release(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.held -= n
+	b.changed.Signal()
+}
+
+func (b *byteBudget) stop() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.stopped = true
+	b.changed.Signal()
+}
+
+// decodeLine is what replay decodes a line with. A test seam.
+var decodeLine = parseLine
 
 // parseLine decodes one JSONL line, checking its chain is well formed.
 func parseLine(line []byte, path string) (Record, error) {

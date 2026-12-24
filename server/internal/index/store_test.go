@@ -1,16 +1,26 @@
 package index
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -661,4 +671,425 @@ func TestByTxIDReturnsEveryRecordOfThatTransaction(t *testing.T) {
 	if got := store.ByTxID("nope"); got == nil || len(got) != 0 {
 		t.Fatalf("ByTxID(nope) = %#v, want an empty, non-nil slice", got)
 	}
+}
+
+// writeLines writes each record as one line of dir's index file.
+func writeLines(t testing.TB, dir string, records []Record) {
+	t.Helper()
+	var b strings.Builder
+	for _, rec := range records {
+		line, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	if err := os.WriteFile(filepath.Join(dir, fileName), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sizedRecord is a record whose line is a little over n bytes long.
+func sizedRecord(seq int, n int) Record {
+	rec := newRecord("tx"+strconv.Itoa(seq), 0)
+	rec.Seq = uint64(seq)
+	rec.ScriptHex = strings.Repeat("a", n)
+	return rec
+}
+
+// seam puts fn between replay and the real decoder for the length of the test.
+func seam(t *testing.T, fn func(line []byte)) {
+	t.Helper()
+	real := decodeLine
+	decodeLine = func(line []byte, path string) (Record, error) {
+		fn(line)
+		return real(line, path)
+	}
+	t.Cleanup(func() { decodeLine = real })
+}
+
+func setProcs(t *testing.T, n int) {
+	t.Helper()
+	old := runtime.GOMAXPROCS(n)
+	t.Cleanup(func() { runtime.GOMAXPROCS(old) })
+}
+
+// Postern was down for 100 s at a backend swap: the whole index was decoded on
+// one core before the port opened (mw-ev7oyy.106).
+func TestOpenDecodesLinesOnSeveralCoresAtOnce(t *testing.T) {
+	setProcs(t, 4)
+	dir := t.TempDir()
+	var records []Record
+	for i := 1; i <= 8; i++ {
+		records = append(records, sizedRecord(i, 512<<10))
+	}
+	writeLines(t, dir, records)
+
+	var mu sync.Mutex
+	var inside, most int
+	var once sync.Once
+	together := make(chan struct{})
+	seam(t, func([]byte) {
+		mu.Lock()
+		inside++
+		if inside > most {
+			most = inside
+		}
+		if inside >= 2 {
+			once.Do(func() { close(together) })
+		}
+		mu.Unlock()
+		select {
+		case <-together:
+		case <-time.After(2 * time.Second):
+			once.Do(func() { close(together) })
+		}
+		mu.Lock()
+		inside--
+		mu.Unlock()
+	})
+
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	if most < 2 {
+		t.Fatalf("at most %d line was being decoded at once, want at least 2: Open decodes on one core", most)
+	}
+}
+
+// chainedRecords is n records of very different sizes, some over 1 MB: direct
+// records with their chain, chain records between them, and txids that repeat.
+func chainedRecords(t testing.TB, n int) []Record {
+	t.Helper()
+	var chain [sha256.Size]byte
+	records := make([]Record, 0, n)
+	for i := 1; i <= n; i++ {
+		size := 20 + (i*7919)%3000
+		switch {
+		case i%1201 == 0:
+			size = 1<<20 + i
+		case i%97 == 0:
+			size = 100 << 10
+		}
+		rec := sizedRecord(i, size)
+		switch {
+		case i%3 == 0:
+			rec.TxID = "direct:" + strconv.Itoa(i)
+			chain = sha256.Sum256(append(append([]byte{}, chain[:]...), rec.TxID...))
+			rec.Chain = hex.EncodeToString(chain[:])
+		case i%11 == 0:
+			rec.TxID, rec.Vout = records[len(records)-1].TxID, 1
+		case i%501 == 0:
+			rec.TxID = "tx1" // another output of the first, far behind it
+		}
+		records = append(records, rec)
+	}
+	return records
+}
+
+// oneByOne is what reading the file a line at a time gives.
+func oneByOne(t *testing.T, path string) (records []Record, head uint64, chain string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var rec Record
+		if err := json.Unmarshal(line, &rec); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, rec)
+		head = max(head, rec.Seq)
+		if rec.Chain != "" {
+			chain = rec.Chain
+		}
+	}
+	return records, head, chain
+}
+
+func TestOpenReplaysInTheFilesOrderWhateverFinishesFirst(t *testing.T) {
+	setProcs(t, 8)
+	dir := t.TempDir()
+	writeLines(t, dir, chainedRecords(t, 5000))
+	path := filepath.Join(dir, fileName)
+	// Blank lines, which replay passes over.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	lines = append(lines[:2500], append([][]byte{[]byte("\n"), []byte("  \n")}, lines[2500:]...)...)
+	if err := os.WriteFile(path, bytes.Join(lines, nil), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want, wantHead, wantLastChain := oneByOne(t, path)
+
+	// Hold some decoders up, so later batches finish before earlier ones.
+	var calls atomic.Int64
+	seam(t, func([]byte) {
+		if calls.Add(1)%211 == 0 {
+			time.Sleep(3 * time.Millisecond)
+		}
+	})
+
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	got, head := store.Since(0)
+	if len(got) != len(want) {
+		t.Fatalf("%d records, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Fatalf("record %d is seq %d %s, want seq %d %s", i, got[i].Seq, got[i].TxID, want[i].Seq, want[i].TxID)
+		}
+	}
+	if head != wantHead || store.Head() != wantHead {
+		t.Fatalf("head = %d, want %d", head, wantHead)
+	}
+	byTx := map[string][]Record{}
+	for _, rec := range want {
+		byTx[rec.TxID] = append(byTx[rec.TxID], rec)
+	}
+	// ByTxID walks the whole index, so ask it of every repeated txid and a
+	// sample of the rest.
+	asked := 0
+	for txid, records := range byTx {
+		if asked++; len(records) == 1 && asked%10 != 0 {
+			continue
+		}
+		if !store.SeenTx(txid) {
+			t.Fatalf("SeenTx(%s) = false", txid)
+		}
+		if got := store.ByTxID(txid); !reflect.DeepEqual(got, records) {
+			t.Fatalf("ByTxID(%s): %d records, want %d", txid, len(got), len(records))
+		}
+		if first, created, err := store.AppendDirect(Record{TxID: txid}); err != nil || created || !reflect.DeepEqual(first, records[0]) {
+			t.Fatalf("AppendDirect(%s) = seq %d, created %v, %v; want its first record, seq %d", txid, first.Seq, created, err, records[0].Seq)
+		}
+	}
+	next, _, err := store.AppendDirect(directRecord("direct:after"))
+	if err != nil {
+		t.Fatalf("AppendDirect: %v", err)
+	}
+	if next.Seq != wantHead+1 || next.Chain != wantChain(t, wantLastChain, "direct:after") {
+		t.Fatalf("next = seq %d chain %s, want seq %d chained onto %s", next.Seq, next.Chain, wantHead+1, wantLastChain)
+	}
+}
+
+func TestOpenRefusesWithTheFirstBadLinesErrorAndLeavesNothingRunning(t *testing.T) {
+	setProcs(t, 4)
+	dir := t.TempDir()
+	// Well past what may be in flight after the bad lines, so the reader is
+	// still waiting for room when Open gives up.
+	var records []Record
+	for i := 1; i <= 60; i++ {
+		records = append(records, sizedRecord(i, 300<<10))
+	}
+	records[5].Chain = "nothex" // the first bad line: record 6
+	writeLines(t, dir, records)
+	path := filepath.Join(dir, fileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	lines[8] = []byte("{not json}\n") // the second, which is decoded sooner
+	broken := bytes.Join(lines, nil)
+	if err := os.WriteFile(path, broken, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seam(t, func(line []byte) {
+		if bytes.Contains(line, []byte("nothex")) {
+			time.Sleep(200 * time.Millisecond)
+		}
+	})
+
+	before := runtime.NumGoroutine()
+	store, err := Open(dir)
+	if err == nil {
+		store.Close()
+		t.Fatal("Open succeeded over two malformed lines, want an error")
+	}
+	if !strings.Contains(err.Error(), `record 6 has a malformed chain "nothex"`) {
+		t.Fatalf("Open: %v, want the error of the first bad line", err)
+	}
+	// Open has waited for its goroutines; give the last one time to be gone.
+	for deadline := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > before; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d goroutines after a refused Open, %d before", runtime.NumGoroutine(), before)
+		}
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, broken) {
+		t.Fatal("a refused Open must leave the file as it was")
+	}
+}
+
+// While the first line is still being decoded nothing is applied, so what the
+// other decoders are handed is all that is in flight.
+func TestOpenKeepsNoMoreThanABoundedNumberOfBytesInFlight(t *testing.T) {
+	setProcs(t, 4)
+	dir := t.TempDir()
+	var records []Record
+	for i := 1; i <= 48; i++ {
+		records = append(records, sizedRecord(i, 300<<10))
+	}
+	writeLines(t, dir, records)
+
+	var handed atomic.Int64
+	release := make(chan struct{})
+	seam(t, func(line []byte) {
+		handed.Add(int64(len(line)))
+		if bytes.HasPrefix(line, []byte(`{"seq":1,`)) {
+			<-release
+		}
+	})
+
+	opened := make(chan error, 1)
+	go func() {
+		store, err := Open(dir)
+		if err == nil {
+			store.Close()
+		}
+		opened <- err
+	}()
+	// Wait until the decoders are handed nothing more.
+	for last := int64(-1); handed.Load() != last; {
+		last = handed.Load()
+		time.Sleep(200 * time.Millisecond)
+	}
+	held := handed.Load()
+	close(release)
+	if err := <-opened; err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if held > replayInFlightBytes {
+		t.Fatalf("%d bytes handed to the decoders with none applied, want at most %d", held, replayInFlightBytes)
+	}
+}
+
+func TestOpenLogsOneLineNamingTheRecordsTheBytesAndTheSeconds(t *testing.T) {
+	dir := t.TempDir()
+	_, whole := writeIndex(t, dir)
+	var lines []string
+	report := reportLoad
+	reportLoad = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	t.Cleanup(func() { reportLoad = report })
+
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	want := regexp.MustCompile(fmt.Sprintf(`loaded 2 records, %d bytes in [0-9]+\.[0-9] seconds$`, len(whole)))
+	if len(lines) != 1 || !want.MatchString(lines[0]) {
+		t.Fatalf("Open logged %q, want one line matching %s", lines, want)
+	}
+}
+
+// writeBigIndex writes dir's index file, about size bytes of direct records
+// shaped like the live ones: most a few kilobytes, a few over 100 kB, the odd
+// one over 1 MB. It writes a line at a time, so making the file costs little
+// memory beside reading it.
+func writeBigIndex(t testing.TB, dir string, size int) {
+	t.Helper()
+	file, err := os.Create(filepath.Join(dir, fileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	out := bufio.NewWriter(file)
+	rng := rand.New(rand.NewSource(1))
+	text := strings.Repeat("0123456789abcdef", 1<<17) // 2 MB
+	written := 0
+	for seq := 1; written < size; seq++ {
+		n := 200 + rng.Intn(2500)
+		switch {
+		case seq%2000 == 0:
+			n = 400<<10 + rng.Intn(200<<10)
+		case seq%100 == 0:
+			n = 40<<10 + rng.Intn(60<<10)
+		}
+		rec := directRecord(fmt.Sprintf("direct:%064x", seq))
+		rec.Seq = uint64(seq)
+		rec.ScriptHex = text[:2*n]
+		rec.Payload = json.RawMessage(`{"class":"msg","data":"` + text[:n] + `"}`)
+		rec.Chain = fmt.Sprintf("%064x", seq)
+		line, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line = append(line, '\n')
+		if _, err := out.Write(line); err != nil {
+			t.Fatal(err)
+		}
+		written += len(line)
+	}
+	if err := out.Flush(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkOpen(b *testing.B) {
+	dir := b.TempDir()
+	writeBigIndex(b, dir, 200<<20)
+	info, err := os.Stat(filepath.Join(dir, fileName))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(info.Size())
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(os.Stderr)
+	report := reportLoad
+	reportLoad = func(string, ...any) {}
+	defer func() { reportLoad = report }()
+	measured := resetPeakMemory()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		store, err := Open(dir)
+		if err != nil {
+			b.Fatal(err)
+		}
+		store.Close()
+	}
+	if measured {
+		b.ReportMetric(peakMemoryMB(b), "peak-RSS-MB")
+	}
+}
+
+// resetPeakMemory hands back what making the file used and starts the kernel's
+// peak afresh, so the peak reported is Open's. Linux only.
+func resetPeakMemory() bool {
+	debug.FreeOSMemory()
+	return os.WriteFile("/proc/self/clear_refs", []byte("5"), 0) == nil
+}
+
+func peakMemoryMB(b *testing.B) float64 {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, line := range strings.Split(string(status), "\n") {
+		if fields := strings.Fields(line); len(fields) > 1 && fields[0] == "VmHWM:" {
+			kb, err := strconv.Atoi(fields[1])
+			if err != nil {
+				b.Fatal(err)
+			}
+			return float64(kb) / 1024
+		}
+	}
+	b.Fatal("no VmHWM in /proc/self/status")
+	return 0
 }

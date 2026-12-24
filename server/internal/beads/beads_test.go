@@ -161,7 +161,6 @@ func TestGetTimeoutReasonAndElapsed(t *testing.T) {
 	}
 }
 
-
 // A timed-out call's Elapsed must never be shorter than the timeout: the clock
 // starts before the deadline is set, so the gap between setting the deadline
 // and reading the clock cannot make the command look as if it gave up early.

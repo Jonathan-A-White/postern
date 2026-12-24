@@ -72,6 +72,34 @@ func TestNonceStoreConsumeRejectsExpiredNonce(t *testing.T) {
 	}
 }
 
+// mw-06ggew.64: the host's wall clock is stepped under a running backend (NTP,
+// WSL2 catching up with Windows). A store reads it once, at its start, so no
+// step makes a good nonce stale or expired.
+func TestAGoodNonceSurvivesAClockStep(t *testing.T) {
+	for _, step := range []time.Duration{-time.Hour, -900 * time.Millisecond, time.Hour} {
+		t.Run(step.String(), func(t *testing.T) {
+			wall := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			store := NewNonceStore(2*time.Minute, WithClockFrom(func() time.Time { return wall }))
+			held, err := store.Issue()
+			if err != nil {
+				t.Fatalf("Issue: %v", err)
+			}
+
+			wall = wall.Add(step)
+			if err := store.Spend(held); err != nil {
+				t.Fatalf("a nonce issued before the step: %v", err)
+			}
+			fresh, err := store.Issue()
+			if err != nil {
+				t.Fatalf("Issue: %v", err)
+			}
+			if err := store.Spend(fresh); err != nil {
+				t.Fatalf("a nonce issued after the step: %v", err)
+			}
+		})
+	}
+}
+
 func TestNonceIsPlainLowercaseHexTheAppWillSign(t *testing.T) {
 	store := steadyNonces(time.Minute)
 	nonce, err := store.Issue()
@@ -234,7 +262,7 @@ func TestConsumedNonceSetForgetsExpiredEntries(t *testing.T) {
 	}
 }
 
-// A nonce is expiry(8) || salt(16) || hostid(8) || MAC(32): exactly 128 hex,
+// A nonce is expiry(8) || process(8) || salt(8) || hostid(8) || MAC(32): exactly 128 hex,
 // the top of what the app agrees to sign (mw-xhtcup.6).
 func TestNonceIsExactly128LowercaseHex(t *testing.T) {
 	store := steadyNonces(time.Minute)
@@ -256,7 +284,7 @@ func TestNonceCarriesTheFirst8BytesOfSha256OfTheHostname(t *testing.T) {
 	store := steadyNonces(time.Minute, WithHostname("laptop"))
 	nonce, _ := store.Issue()
 	sum := sha256.Sum256([]byte("laptop"))
-	// expiry(8) || salt(16) puts the host id at hex offset 48..64.
+	// expiry(8) || process(8) || salt(8) puts the host id at hex offset 48..64.
 	if got, want := nonce[48:64], hex.EncodeToString(sum[:8]); got != want {
 		t.Fatalf("host id in nonce = %s, want %s", got, want)
 	}
@@ -300,6 +328,29 @@ func TestNonceIssuedBeforeThisProcessStartedIsRefused(t *testing.T) {
 	fresh, _ := restarted.Issue()
 	if err := restarted.Spend(fresh); err != nil {
 		t.Fatalf("a nonce issued after the start: %v", err)
+	}
+}
+
+// mw-06ggew.64: a backend that counts on by the monotonic clock is ahead of a
+// wall clock that stepped back under it, so the times in its nonces can read
+// later than the next process's start. A restart refuses them all the same:
+// what an earlier process could have spent is never spent again.
+func TestNonceOfAnEarlierProcessIsStaleWhateverTheWallClockSays(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	wall := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	clock := WithClockFrom(func() time.Time { return wall })
+
+	before := NewNonceStore(2*time.Minute, WithKey(key), WithHostname("laptop"), clock)
+	old, _ := before.Issue()
+	if err := before.Spend(old); err != nil {
+		t.Fatalf("first Spend: %v", err)
+	}
+
+	wall = wall.Add(-time.Hour)
+	restarted := NewNonceStore(2*time.Minute, WithKey(key), WithHostname("laptop"), clock)
+	restarted.process[0] ^= 1 // a restart is another process: one test is one
+	if err := restarted.Spend(old); !errors.Is(err, ErrNonceStale) {
+		t.Fatalf("restarted store on a spent pre-restart nonce: err = %v, want ErrNonceStale", err)
 	}
 }
 

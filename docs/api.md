@@ -128,10 +128,13 @@ issued it (see `GET /api/challenge` for its fields). A backend accepts a nonce
 only when all of these hold: its MAC verifies under the shared key; its host id
 is this host's own (so a challenge the standby relayed to the home is spent on
 the home and is no good on the standby, and the other way round); it was issued
-after this process started (so a nonce captured before a restart is dead after
-it); it has not expired; and this process has not consumed it. The single-use
-record is per process, and these two rules are what keep it from being enough to
-spend one header once on each backend, or once more after a restart.
+by this process, after it started (so a nonce captured before a restart is dead
+after it); it has not expired; and this process has not consumed it. The
+single-use record is per process, and these two rules are what keep it from
+being enough to spend one header once on each backend, or once more after a
+restart. A backend reads the wall clock once, at its start, and counts on by the
+monotonic clock: a step of the host's wall clock, back or forward, neither ages
+nor expires a nonce.
 
 Every one of those refusals is the same `401` with `reason: "nonce"`: the app
 retries it once with a fresh challenge and nothing has been acted on. The log
@@ -271,12 +274,14 @@ Issues a nonce for the caller to sign (see Authentication, above).
   ```
 
 The nonce is always plain lowercase hex: exactly 128 characters, the bytes
-`expiry(8, big-endian unix nanoseconds) || salt(16) || hostid(8) || HMAC-SHA256(key, expiry || salt || hostid)(32)`.
-`hostid` is the first 8 bytes of `sha256(hostname)` of the backend that issued it
+`expiry(8, big-endian unix nanoseconds) || process(8) || salt(8) || hostid(8) || HMAC-SHA256(key, expiry || process || salt || hostid)(32)`.
+`process` is random bytes the issuing process drew at its start. `hostid` is the
+first 8 bytes of `sha256(hostname)` of the backend that issued it
 (`os.Hostname`); the nonce's issue time is `expiry` minus the 2 minute TTL. A
-backend refuses a nonce whose `hostid` is not its own and one issued before it
-started; both answer `401 {"reason": "nonce"}` (see Authentication). The home
-and the standby must therefore have different hostnames.
+backend refuses a nonce whose `hostid` is not its own, one whose `process` is not
+its own and one issued before it started; all answer `401 {"reason": "nonce"}`
+(see Authentication). The home and the standby must therefore have different
+hostnames.
 
 The key is 32 random bytes kept as hex in `POSTERN_DATA/postern-nonce.key` (mode
 600), created on first start and reused after a restart. **The boost needs the same

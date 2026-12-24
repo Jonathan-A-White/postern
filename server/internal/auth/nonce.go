@@ -20,14 +20,16 @@ import (
 )
 
 const (
-	saltBytes   = 16
-	hostIDBytes = 8
-	// A nonce is hex(expiry(8, big-endian unix nanoseconds) || salt(16) ||
-	// hostid(8) || HMAC-SHA256(key, expiry || salt || hostid)(32)): exactly 128
-	// lowercase hex characters, the top of the 32..128 the app agrees to sign
-	// (src/services/apiAuth.ts). The host id is the first 8 bytes of
-	// sha256(hostname) of the backend that issued it.
-	nonceBodyBytes = 8 + saltBytes + hostIDBytes
+	processBytes = 8
+	saltBytes    = 8
+	hostIDBytes  = 8
+	// A nonce is hex(expiry(8, big-endian unix nanoseconds) || process(8) ||
+	// salt(8) || hostid(8) || HMAC-SHA256(key, all four before)(32)): exactly
+	// 128 lowercase hex characters, the top of the 32..128 the app agrees to
+	// sign (src/services/apiAuth.ts). process is random bytes drawn once by the
+	// backend process that issued it; the host id is the first 8 bytes of
+	// sha256(hostname) of that backend.
+	nonceBodyBytes = 8 + processBytes + saltBytes + hostIDBytes
 	nonceRawBytes  = nonceBodyBytes + sha256.Size
 
 	// NonceKeyFile is the key's name under POSTERN_DATA.
@@ -42,7 +44,8 @@ var (
 	ErrNonceInvalid = errors.New("nonce")
 	// ErrNonceHost: a genuine nonce, issued by another host.
 	ErrNonceHost = errors.New("nonce-host")
-	// ErrNonceStale: a genuine nonce of this host, issued before this process started.
+	// ErrNonceStale: a genuine nonce of this host, issued by an earlier process
+	// or before this store started.
 	ErrNonceStale = errors.New("nonce-stale")
 	// ErrNonceFull: a genuine nonce, refused because the store already
 	// remembers as many spent nonces as it may.
@@ -58,8 +61,8 @@ const DefaultMaxSpent = 100_000
 // NonceStore issues short-lived, single-use nonces and consumes them. A
 // nonce carries its own expiry, the id of the host that issued it and a MAC
 // under a key that both backends (the home and the boost) share. Only the
-// issuing host accepts it, and only if this process was already running when
-// it was issued: the single-use record is per process, so a nonce that
+// issuing host accepts it, and only the process that issued it, no sooner than
+// this store started: the single-use record is per process, so a nonce that
 // another host or an earlier life could have spent must not be spent here.
 // Safe for concurrent use.
 type NonceStore struct {
@@ -67,6 +70,7 @@ type NonceStore struct {
 	now     func() time.Time
 	key     []byte
 	hostID  [hostIDBytes]byte
+	process [processBytes]byte
 	started time.Time
 
 	maxSpent int
@@ -80,9 +84,24 @@ type NonceStore struct {
 type NonceStoreOption func(*NonceStore)
 
 // WithClock overrides the clock a NonceStore uses to stamp and check
-// expiry, so tests can control time without sleeping.
+// expiry, so tests can control time without sleeping. Every step of now is a
+// step of the store's time: for a wall clock that may step, see WithClockFrom.
 func WithClock(now func() time.Time) NonceStoreOption {
 	return func(s *NonceStore) { s.now = now }
+}
+
+// WithClockFrom sets the wall clock the store reads, once: from there on the
+// store counts by the monotonic clock, as it does by default from time.Now.
+func WithClockFrom(wall func() time.Time) NonceStoreOption {
+	return func(s *NonceStore) { s.now = unsteppedClock(wall) }
+}
+
+// unsteppedClock reads wall once and returns that time plus what the monotonic
+// clock has counted since, so no later step of the host's wall clock, back or
+// forward, moves the clock a nonce is stamped and checked by.
+func unsteppedClock(wall func() time.Time) func() time.Time {
+	start, began := wall(), time.Now()
+	return func() time.Time { return start.Add(time.Since(began)) }
 }
 
 // WithMaxSpent caps how many spent nonces the store remembers; a value under
@@ -113,11 +132,21 @@ func hostIDOf(name string) [hostIDBytes]byte {
 	return [hostIDBytes]byte(sum[:hostIDBytes])
 }
 
+// thisProcess marks the nonces this process issues. The times in a nonce cannot
+// tell one process from the next: each counts from the wall clock as it read at
+// its own start, and a step of that clock between two starts puts them apart.
+var thisProcess = func() (id [processBytes]byte) {
+	if _, err := rand.Read(id[:]); err != nil {
+		panic(fmt.Sprintf("generating process id: %v", err))
+	}
+	return id
+}()
+
 // NewNonceStore builds a NonceStore whose issued nonces expire after ttl.
 func NewNonceStore(ttl time.Duration, opts ...NonceStoreOption) *NonceStore {
 	s := &NonceStore{
 		ttl:      ttl,
-		now:      time.Now,
+		process:  thisProcess,
 		maxSpent: DefaultMaxSpent,
 		used:     make(map[string]time.Time),
 	}
@@ -125,6 +154,9 @@ func NewNonceStore(ttl time.Duration, opts ...NonceStoreOption) *NonceStore {
 	s.hostID = hostIDOf(name)
 	for _, opt := range opts {
 		opt(s)
+	}
+	if s.now == nil {
+		s.now = unsteppedClock(time.Now)
 	}
 	s.started = s.now()
 	if s.key == nil {
@@ -216,6 +248,7 @@ func (s *NonceStore) Issue() (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generating nonce: %w", err)
 	}
+	raw = append(raw, s.process[:]...)
 	raw = append(raw, salt...)
 	raw = append(raw, s.hostID[:]...)
 	raw = append(raw, s.mac(raw)...)
@@ -225,9 +258,9 @@ func (s *NonceStore) Issue() (string, error) {
 // Consume reports whether Spend accepted nonce.
 func (s *NonceStore) Consume(nonce string) bool { return s.Spend(nonce) == nil }
 
-// Spend accepts nonce if it was issued under this store's key by this host
-// after this process started, has not expired, and has not been spent here
-// before, recording it so it can never be presented to this store again.
+// Spend accepts nonce if it was issued under this store's key by this host and
+// this process, after this store started, has not expired, and has not been
+// spent here before, recording it so it can never be presented to this store again.
 // Otherwise it says why: ErrNonceHost, ErrNonceStale or ErrNonceInvalid, or
 // ErrNonceFull when the store already remembers its cap of spent nonces. A
 // nonce that fails is not recorded.
@@ -240,7 +273,7 @@ func (s *NonceStore) Spend(nonce string) error {
 	if !hmac.Equal(mac, s.mac(body)) {
 		return ErrNonceInvalid
 	}
-	if !hmac.Equal(body[8+saltBytes:], s.hostID[:]) {
+	if !hmac.Equal(body[8+processBytes+saltBytes:], s.hostID[:]) {
 		return ErrNonceHost
 	}
 	now := s.now()
@@ -248,7 +281,7 @@ func (s *NonceStore) Spend(nonce string) error {
 	if now.After(expiry) {
 		return ErrNonceInvalid
 	}
-	if expiry.Add(-s.ttl).Before(s.started) {
+	if !hmac.Equal(body[8:8+processBytes], s.process[:]) || expiry.Add(-s.ttl).Before(s.started) {
 		return ErrNonceStale
 	}
 

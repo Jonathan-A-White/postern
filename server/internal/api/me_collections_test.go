@@ -21,7 +21,7 @@ type gotCollection struct {
 
 type meCatalogue struct {
 	Collections *[]gotCollection `json:"collections"`
-	Issuer      *string         `json:"issuer"`
+	Issuer      *string          `json:"issuer"`
 }
 
 // meCatalogueOf decodes /api/me as the named vector key saw it.

@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.171",
+    "date": "2026-12-24",
+    "story": "mw-ev7oyy.99",
+    "kind": "fixed",
+    "text": "a restart of Postern's server no longer sometimes refuses a licensed key while it checks every licence again."
+  },
+  {
     "version": "0.8.170",
     "date": "2026-12-24",
     "story": "mw-06ggew.67",

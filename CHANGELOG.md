@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.171
+_2026-12-24_
+- Fixed: a restart of Postern's server no longer sometimes refuses a licensed key while it checks every licence again.
+
 ## 0.8.170
 _2026-12-24_
 - Fixed: if ending a talk, changing Ideas only or changing an account fails after you have left that screen, a message now tells you.

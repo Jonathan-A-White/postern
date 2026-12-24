@@ -264,3 +264,9 @@ Feature: Talk line turns are records of their own, and the line is a small state
     Then one record of class "call" is posted to the Mayor
     And the Mayor reads a request saying "Call me" at 1790000000
     And no summary rides in the clear
+
+  Scenario: mw-06ggew.69 AC-1: an account switch while an answer is spoken still marks it heard in the account it came to
+    Given an answer "Three things landed." he has not heard is being spoken on the first account's Talk line
+    When he switches to a second account
+    And he resumes the answer from the speaking bar and it is spoken to its end
+    Then the answer's row reads heard in the first account

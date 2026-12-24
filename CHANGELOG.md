@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.170
+_2026-12-24_
+- Fixed: if ending a talk, changing Ideas only or changing an account fails after you have left that screen, a message now tells you.
+
 ## 0.8.168
 _2026-12-24_
 - Fixed: The app no longer says the sign-in code was rejected just because the server's clock was corrected.

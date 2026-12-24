@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.170",
+    "date": "2026-12-24",
+    "story": "mw-06ggew.67",
+    "kind": "fixed",
+    "text": "if ending a talk, changing Ideas only or changing an account fails after you have left that screen, a message now tells you."
+  },
+  {
     "version": "0.8.168",
     "date": "2026-12-24",
     "story": "mw-06ggew.64",

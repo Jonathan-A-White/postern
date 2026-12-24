@@ -3100,4 +3100,36 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       }
     });
   }
+
+  // mw-06ggew.67: an End talk that fails is said on the line while it is open, and in a toast once he has left it.
+  const notTold = 'Could not tell the Mayor the talk is over.';
+  for (const [name, leaves, how] of [
+    ['mw-06ggew.67 AC-1: an End talk that fails after he has left the Talk line is said in a toast', true, 'fail'],
+    ['mw-06ggew.67 AC-4: an End talk that fails with the Talk line open is said on the line and in no toast', false, 'fail'],
+    ['mw-06ggew.67 AC-4: an End talk that goes through after he has left the Talk line shows no toast', true, 'succeed'],
+  ] as const) {
+    Scenario(name, ({ Given, And, When, Then }) => {
+      Given('the Talk line is open with a believable speech recogniser', lineOpen);
+      When('he holds the talk button and says {string} and lets go', holdsAndSays);
+      And('a send is held on its way', holdsTheSend);
+      And('he taps the {string} button', tapButton);
+      if (leaves) And('he leaves the Talk line', leavesTheLine);
+      if (how === 'succeed') {
+        And('the held send goes through', ends('succeed'));
+        Then('no toast is shown', noToast);
+        return;
+      }
+      And('the held send fails', ends('fail'));
+      if (leaves)
+        Then('one toast says the Mayor could not be told the talk is over', () => {
+          expect(currentToasts()).toEqual([expect.objectContaining({ tone: 'error', text: notTold })]);
+        });
+      else {
+        Then('the line says the Mayor could not be told the talk is over', async () => {
+          expect(await screen.findByText(notTold)).toBeTruthy();
+        });
+        And('no toast is shown', noToast);
+      }
+    });
+  }
 });

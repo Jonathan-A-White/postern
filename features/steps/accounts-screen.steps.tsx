@@ -1,7 +1,7 @@
 // features/steps/accounts-screen.steps.tsx — runs features/accounts-screen.feature (mw-9rp4hu.5): the real Accounts
 // section and the top bar's account name over the real accounts service, against a fake backend per address.
 import '@testing-library/react/dont-cleanup-after-each';
-import { render, screen, cleanup, waitFor, within } from '@testing-library/react';
+import { act, render, screen, cleanup, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PrivateKey, Utils } from '@bsv/sdk';
 import { afterAll, expect, vi } from 'vitest';
@@ -9,11 +9,12 @@ import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { AccountsSection } from '../../src/cockpit/AccountsSection';
 import { AccountChip } from '../../src/cockpit/AccountChip';
 import { accountDb, db } from '../../src/data/db';
-import { vaultRepo } from '../../src/data/repositories';
-import { getActiveAccount, loadAccounts, resetAccounts } from '../../src/services/accounts';
+import { accountsRepo, vaultRepo } from '../../src/data/repositories';
+import { getActiveAccount, listAccounts, loadAccounts, resetAccounts } from '../../src/services/accounts';
 import { getKey, lock, setKey } from '../../src/services/keySession';
 import { apiFetch } from '../../src/services/apiAuth';
 import { publicKeyHexFromMasterKey } from '../../src/services/vault';
+import { currentToasts, dismissAllToasts } from '../../src/ui/toastStore';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 
 vi.mock('../../src/services/session', () => ({
@@ -28,6 +29,18 @@ const PHONE_PUB = publicKeyHexFromMasterKey(phoneMaster);
 
 let meCalls: { url: string; pub: string }[] = [];
 let calls: string[] = [];
+let closeSection: () => void = () => {};
+
+// mw-06ggew.67: a write held on its way (the backend's answer to the key, or the phone keeping a change of an account).
+let held: Promise<'ok' | 'fail'> | undefined;
+let endHeld: (how: 'ok' | 'fail') => void = () => {};
+function newHeld(): Promise<'ok' | 'fail'> {
+  held = new Promise((resolve) => {
+    endHeld = resolve;
+  });
+  return held;
+}
+let asked = 0; // how many held answers have been asked for
 
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -41,6 +54,10 @@ function stubBackends(): void {
       if (target.endsWith('/me')) {
         const auth = new Headers(init?.headers).get('Authorization') ?? '';
         meCalls.push({ url: target, pub: auth.replace(/^Postern2 /, '').split(':')[0] });
+        if (target.startsWith('https://held.example')) {
+          asked += 1;
+          if ((await held) === 'fail') throw new TypeError('Failed to fetch');
+        }
         if (target.startsWith('https://nolicence.example')) return json({ reason: 'no_licence' }, 401);
         return json({ pubkey: PHONE_PUB, mayor: '', network: 'testnet', features: [] });
       }
@@ -55,6 +72,10 @@ async function open(): Promise<void> {
   vi.unstubAllGlobals();
   meCalls = [];
   calls = [];
+  asked = 0;
+  held = undefined;
+  vi.restoreAllMocks();
+  dismissAllToasts();
   lock();
   await resetAccounts();
   await Promise.all([db.settings.clear(), db.vault.clear()]);
@@ -62,12 +83,13 @@ async function open(): Promise<void> {
   await vaultRepo.save({ mode: 'phrase', ciphertext: new Uint8Array([1]).buffer, iv: new Uint8Array([2]), salt: new Uint8Array([3]), publicKeyHex: PHONE_PUB });
   setKey(phoneMaster);
   stubBackends();
-  render(
+  const { unmount } = render(
     <>
       <AccountChip />
       <AccountsSection />
     </>,
   );
+  closeSection = unmount;
   await screen.findByRole('region', { name: 'Accounts' });
 }
 
@@ -90,6 +112,55 @@ const activeMark = (name: string) => within(section().getByRole('listitem', { na
 async function switchTo(name: string): Promise<void> {
   await userEvent.click(await waitFor(() => section().getByRole('button', { name: `Switch to ${name}` })));
 }
+
+// A standard test phrase: valid words and checksum, nobody's key.
+const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+
+async function addWithPhrase(name: string, url: string): Promise<void> {
+  await userEvent.click(section().getByRole('button', { name: 'Add account' }));
+  await userEvent.type(section().getByLabelText('Backend address'), url);
+  await userEvent.type(section().getByLabelText('Name'), name);
+  await userEvent.click(section().getByLabelText('A key I paste'));
+  await userEvent.type(section().getByLabelText('Recovery phrase'), PHRASE);
+  await userEvent.click(section().getByRole('button', { name: 'Check and add' }));
+  await waitFor(() => expect(asked).toBe(1));
+}
+
+/** The phone's keeping of a change to an account waits, then fails or goes through as the scenario says. */
+function holdTheNextChange(): void {
+  const update = accountsRepo.update.bind(accountsRepo);
+  const waits = newHeld();
+  vi.spyOn(accountsRepo, 'update').mockImplementation(async (...args) => {
+    asked += 1;
+    if ((await waits) === 'fail') throw new Error('The phone could not keep it.');
+    await update(...args);
+  });
+}
+
+async function rename(from: string, to: string): Promise<void> {
+  await userEvent.click(await waitFor(() => section().getByRole('button', { name: `Rename ${from}` })));
+  const field = section().getByLabelText('New name');
+  await userEvent.clear(field);
+  await userEvent.type(field, to);
+  await userEvent.click(section().getByRole('button', { name: 'Save name' }));
+  await waitFor(() => expect(asked).toBe(1));
+}
+
+/** Ends what is held; whatever waits on it has run before the next step reads the toasts. */
+const ends = (how: 'ok' | 'fail') => async () => {
+  await act(async () => {
+    endHeld(how);
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+};
+
+const oneToast = async (text: string) => {
+  await waitFor(() => expect(currentToasts()).toEqual([expect.objectContaining({ tone: 'error', text })]));
+};
+
+const noToast = () => expect(currentToasts()).toEqual([]);
+
+const notChecked = 'Could not check the key with https://held.example/api: Failed to fetch';
 
 const feature = await loadFeature('features/accounts-screen.feature');
 
@@ -208,6 +279,78 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     And("the removed account's key is still in its store", async () => {
       expect((await accountDb(lukeId).vault.get('default'))?.publicKeyHex).toBe(PHONE_PUB);
     });
+  });
+
+  const holdsItsAnswer = () => void newHeld();
+  const addsWithPhrase = (_c: unknown, name: string, url: string) => addWithPhrase(name, url);
+  const renames = (_c: unknown, from: string, to: string) => rename(from, to);
+
+  Scenario("mw-06ggew.67 AC-3: an add that fails after the section has closed is said in a toast with the account's name and not its phrase", ({ Given, When, Then, And }) => {
+    Given('an unlocked phone with one account', () => undefined);
+    And('the backend at {string} holds its answer', holdsItsAnswer);
+    When('he adds the account {string} at {string} with a recovery phrase he pastes', addsWithPhrase);
+    And('the Accounts section closes', () => closeSection());
+    And('the held backend cannot be reached', ends('fail'));
+    Then('one toast says {string} could not be checked, and holds no word of the phrase', async (_c: unknown, name: string) => {
+      await oneToast(`“${name}”: ${notChecked}`);
+      for (const word of PHRASE.split(' ')) expect(currentToasts()[0].text).not.toMatch(new RegExp(`\\b${word}\\b`));
+    });
+  });
+
+  Scenario("mw-06ggew.67 AC-3: a rename that fails after the section has closed is said in a toast with the account's name", ({ Given, When, Then, And }) => {
+    Given('an unlocked phone with one account', () => undefined);
+    And('the phone holds the next change of an account', holdTheNextChange);
+    When('he renames {string} to {string}', renames);
+    And('the Accounts section closes', () => closeSection());
+    And('the held change of the account fails', ends('fail'));
+    Then('one toast says {string} was not changed', (_c: unknown, name: string) => oneToast(`“${name}”: The phone could not keep it.`));
+  });
+
+  Scenario('mw-06ggew.67 AC-4: an add that fails with the section open is said on the form and in no toast', ({ Given, When, Then, And }) => {
+    Given('an unlocked phone with one account', () => undefined);
+    And('the backend at {string} holds its answer', holdsItsAnswer);
+    When('he adds the account {string} at {string} with a recovery phrase he pastes', addsWithPhrase);
+    And('the held backend cannot be reached', ends('fail'));
+    Then('the form says the key could not be checked with {string}', async () => {
+      await waitFor(() => expect(section().getByRole('alert').textContent).toBe(notChecked));
+    });
+    And('no toast is shown', noToast);
+  });
+
+  Scenario('mw-06ggew.67 AC-4: a rename that fails with the section open is said in the section and in no toast', ({ Given, When, Then, And }) => {
+    Given('an unlocked phone with one account', () => undefined);
+    And('the phone holds the next change of an account', holdTheNextChange);
+    When('he renames {string} to {string}', renames);
+    And('the held change of the account fails', ends('fail'));
+    Then('the section says why the account was not changed', async () => {
+      await waitFor(() => expect(section().getByRole('alert').textContent).toBe('The phone could not keep it.'));
+    });
+    And('no toast is shown', noToast);
+  });
+
+  Scenario('mw-06ggew.67 AC-4: an add that goes through after the section has closed shows no toast', ({ Given, When, Then, And }) => {
+    Given('an unlocked phone with one account', () => undefined);
+    And('the backend at {string} holds its answer', holdsItsAnswer);
+    When('he adds the account {string} at {string} with a recovery phrase he pastes', addsWithPhrase);
+    And('the Accounts section closes', () => closeSection());
+    And('the held backend answers', ends('ok'));
+    Then('{string} is on the list of accounts kept', async (_c: unknown, name: string) => {
+      await waitFor(async () => expect((await listAccounts()).map((account) => account.name)).toContain(name));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    And('no toast is shown', noToast);
+  });
+
+  Scenario('mw-06ggew.67 AC-4: a rename that goes through after the section has closed shows no toast', ({ Given, When, Then, And }) => {
+    Given('an unlocked phone with one account', () => undefined);
+    And('the phone holds the next change of an account', holdTheNextChange);
+    When('he renames {string} to {string}', renames);
+    And('the Accounts section closes', () => closeSection());
+    And('the held change of the account goes through', async () => {
+      await ends('ok')();
+      await waitFor(async () => expect((await listAccounts()).map((account) => account.name)).toContain('Home'));
+    });
+    Then('no toast is shown', noToast);
   });
 });
 

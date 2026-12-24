@@ -10,6 +10,7 @@ import { getIdeasOnly, putIdeasOnly } from '../services/ideasOnly';
 import { publicKeyHexFromMasterKey } from '../services/vault';
 import { useLiveQuery, useUnlockedKey } from './hooks';
 import { recallRead, rememberRead } from './lastKnown';
+import { sayWriteFailed } from './send';
 
 /** Whether the backend has been heard on this open: checking, answered, too old to have it, or not reached. */
 export type IdeasOnlyAvailability = 'checking' | 'ok' | 'older' | 'offline';
@@ -94,6 +95,10 @@ export function useIdeasOnly(): IdeasOnlyView {
       setSaving(true);
       setSaveError(undefined);
       const answer = await putIdeasOnly(key, next);
+      if (!answer.ok) {
+        const why = answer.reason === 'unreachable' ? 'Could not be saved: the backend could not be reached. Nothing changed.' : answer.reason === 'older' ? answer.message : `Could not be saved: ${answer.message}`;
+        sayWriteFailed(alive(), why, setSaveError, 'Ideas only');
+      }
       // the screen that asked has closed: what the backend said is for the next one to read (mw-ev7oyy.21)
       if (!alive()) return answer.ok;
       setSaving(false);
@@ -102,9 +107,6 @@ export function useIdeasOnly(): IdeasOnlyView {
         return true;
       }
       if (answer.reason === 'older') setAvailability('older');
-      setSaveError(
-        answer.reason === 'unreachable' ? 'Could not be saved: the backend could not be reached. Nothing changed.' : answer.reason === 'older' ? answer.message : `Could not be saved: ${answer.message}`,
-      );
       return false;
     },
     [key, setAvailability, alive],

@@ -24,6 +24,8 @@ function message(n: number, cls: MessageRow['class']): MessageRow {
 }
 
 const THREAD = 'bead:mw-x.1';
+/** Field reads allowed for each message when finding twins: about three now, and a twin pair a few more. */
+const LOOKS_EACH = 10;
 
 /** Plain, Talk, call and card rows interleaved in time; every third plain one is in THREAD, and the received ones are unread. */
 function longConversation(): MessageRow[] {
@@ -203,10 +205,10 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
   });
 
-  Scenario('mw-gq6.719 AC-2: finding the twins among twenty thousand messages takes a fraction of a second', ({ Given, When, Then }) => {
+  Scenario('mw-gq6.719 AC-2: finding the twins among twenty thousand messages looks at each message only a few times', ({ Given, When, Then }) => {
     let rows: MessageRow[] = [];
-    let dropped: MessageRow[] = [];
-    let ms = Infinity;
+    let dropped: string[] = [];
+    let looks = 0;
     Given('the phone holds twenty thousand messages, a few of them twins', () => {
       rows = Array.from({ length: 20_000 }, (_, i) => ({ ...message(i + 1, 'message'), ts: 1000 + Math.floor(i / 50) }));
       for (let i = 0; i < 20; i += 1) {
@@ -216,13 +218,18 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       }
     });
     When('the twins among them are asked for', () => {
-      const started = performance.now();
-      dropped = twinsToDrop(rows);
-      ms = performance.now() - started;
+      // The work is counted, not timed (mw-06ggew.65): every field read off a row, so a busy host cannot change it.
+      let reads = 0;
+      const counted = rows.map((row) => new Proxy(row, { get: (target, key) => ((reads += 1), Reflect.get(target, key) as unknown) }));
+      const found = twinsToDrop(counted);
+      looks = reads;
+      dropped = found.map((row) => row.id);
     });
-    Then('they are named in under 200 milliseconds, and only the chain copies', () => {
-      expect(dropped.map((row) => row.id)).toEqual(Array.from({ length: 20 }, (_, i) => `chain-copy:${i}:0`));
-      expect(ms).toBeLessThan(200);
+    Then('only the chain copies are named, after a few looks at each message', () => {
+      expect(dropped).toEqual(Array.from({ length: 20 }, (_, i) => `chain-copy:${i}:0`));
+      // At least one look each, or nothing was counted; comparing each message with every one kept is thousands each.
+      expect(looks).toBeGreaterThanOrEqual(rows.length);
+      expect(looks).toBeLessThan(rows.length * LOOKS_EACH);
     });
   });
 });

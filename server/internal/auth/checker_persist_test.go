@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -221,5 +222,104 @@ func TestKeptAnswersAreDroppedWhenTheSiteIssuerJoinsOrLeavesTheRule(t *testing.T
 	checker = NewCachedChecker(&countingReader{}, time.Minute, WithPersistence(path), WithRule(one))
 	if _, ok := checker.cache[key]; ok {
 		t.Fatal("an answer kept under two issuers was served under his key alone")
+	}
+}
+
+// mw-ev7oyy.99: the order of the collections and of the issuer keys is no part
+// of the rule, so a restart that lists them otherwise keeps its answers.
+
+// servedWithoutTheChain starts a checker on path under rule, over a chain that
+// answers nothing, and reports the answer it has for key at once.
+func servedWithoutTheChain(t *testing.T, path, key string, rule licence.Rule) ([]string, bool) {
+	t.Helper()
+	chain := &blockingReader{release: make(chan struct{})}
+	checker := NewCachedChecker(chain, time.Minute, WithPersistence(path), WithRule(rule))
+	settle(t, checker)
+	t.Cleanup(func() { close(chain.release) }) // before settle's wait: cleanups run last-in first
+	if calls := chain.calls.Load(); calls != 0 {
+		t.Fatalf("starting the checker asked the chain %d times, want none", calls)
+	}
+	return checker.CachedCollections(key)
+}
+
+func TestAnswersKeptUnderTheSameRuleInAnotherOrderAreServedAtOnce(t *testing.T) {
+	key := testPubKeyHex(t)
+	his, site := testPubKeyHex(t), testPubKeyHex(t)
+	before := licence.Rule{Collections: []string{"postern", "lampas", "cairn"}, IssuerKey: his, ExtraIssuerKeys: []string{site}}
+	after := licence.Rule{Collections: []string{"cairn", "postern", "lampas"}, IssuerKey: site, ExtraIssuerKeys: []string{his}}
+
+	path := firstLife(t, key, []string{"postern"}, WithRule(before))
+	if got, ok := servedWithoutTheChain(t, path, key, after); !ok || !reflect.DeepEqual(got, []string{"postern"}) {
+		t.Fatalf("after the restart = %v, %v, want the earlier answer at once", got, ok)
+	}
+}
+
+// keptByTheBuildBefore writes an answers file whose rule string is rule, as
+// the build before this one wrote it, holding one fresh answer for key.
+func keptByTheBuildBefore(t *testing.T, key, rule string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "licence-answers.json")
+	raw, err := json.Marshal(map[string]any{
+		"rule":    rule,
+		"answers": map[string]any{key: map[string]any{"collections": []string{"postern"}, "checkedAt": time.Now()}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(path, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestAnAnswersFileFromTheBuildBeforeWithItsCollectionsUnsortedIsServed(t *testing.T) {
+	const his = "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const site = "03bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	collections := []string{"postern", "cairn", "lampas"}
+	tests := map[string]struct {
+		kept string
+		rule licence.Rule
+	}{
+		"one issuer": {
+			kept: `["postern" "lampas" "cairn"]|02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`,
+			rule: licence.Rule{Collections: collections, IssuerKey: his},
+		},
+		"the site issuer too": {
+			kept: `["postern" "lampas" "cairn"]|02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|["02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "03bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]`,
+			rule: licence.Rule{Collections: collections, IssuerKey: his, ExtraIssuerKeys: []string{site}},
+		},
+		"no issuer": {
+			kept: `["postern" "lampas" "cairn"]|`,
+			rule: licence.Rule{Collections: collections},
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			key := testPubKeyHex(t)
+			path := keptByTheBuildBefore(t, key, test.kept)
+			if got, ok := servedWithoutTheChain(t, path, key, test.rule); !ok || !reflect.DeepEqual(got, []string{"postern"}) {
+				t.Fatalf("the kept answer = %v, %v, want it served", got, ok)
+			}
+		})
+	}
+}
+
+func TestARuleWithAnotherCollectionOrIssuerStartsCold(t *testing.T) {
+	key := testPubKeyHex(t)
+	his, site, other := testPubKeyHex(t), testPubKeyHex(t), testPubKeyHex(t)
+	kept := licence.Rule{Collections: []string{"postern", "cairn"}, IssuerKey: his, ExtraIssuerKeys: []string{site}}
+	tests := map[string]licence.Rule{
+		"a collection added":   {Collections: []string{"postern", "cairn", "lampas"}, IssuerKey: his, ExtraIssuerKeys: []string{site}},
+		"a collection removed": {Collections: []string{"postern"}, IssuerKey: his, ExtraIssuerKeys: []string{site}},
+		"another issuer key":   {Collections: []string{"postern", "cairn"}, IssuerKey: other, ExtraIssuerKeys: []string{site}},
+		"another site key":     {Collections: []string{"postern", "cairn"}, IssuerKey: his, ExtraIssuerKeys: []string{other}},
+	}
+	path := firstLife(t, key, []string{"postern"}, WithRule(kept))
+	for name, rule := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got, ok := servedWithoutTheChain(t, path, key, rule); ok {
+				t.Fatalf("served %v under another rule, want a cold start", got)
+			}
+		})
 	}
 }

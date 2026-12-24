@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1110,4 +1111,27 @@ func TestAppRegistrationIsClosedWithoutTwilioAndOpenWithIt(t *testing.T) {
 func steadyClock() func() time.Time {
 	start, began := time.Now(), time.Now()
 	return func() time.Time { return start.Add(time.Since(began)) }
+}
+
+// mw-ev7oyy.99: the licence rule's collections are in one order at every
+// start, or the kept licence answers are dropped as another rule's.
+func TestTheRulesCollectionsAreInTheSameOrderAtEveryStart(t *testing.T) {
+	env := map[string]string{
+		"POSTERN_ANCHOR":   "mt6vaAWeFxu2qC6pPs7bsqTNvv87dCwMW5",
+		"POSTERN_DATA":     t.TempDir(),
+		"POSTERN_MILL_KEY": "034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+		"POSTERN_APPS":     "lampas=lampas,cairn=cairn,spell-forge=spell-forge,abacus=abacus,quill=quill",
+	}
+	var cockpit []string
+	for start := range 50 {
+		cfg, err := config.Load(func(key string) string { return env[key] })
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		cockpit = cfg.Collections
+		want := append(append([]string{}, cockpit...), "abacus", "cairn", "lampas", "quill", "spell-forge")
+		if got := ruleCollections(cfg); !reflect.DeepEqual(got, want) {
+			t.Fatalf("start %d: rule collections = %v, want %v: the cockpit's, then the apps' sorted", start, got, want)
+		}
+	}
 }

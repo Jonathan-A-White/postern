@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -179,10 +180,7 @@ func newApp(cfg config.Config) (*app, error) {
 	if cfg.IssuerKey == "" {
 		log.Printf("warning: POSTERN_ISSUER_KEY is not set, so any mint naming a key in %s licenses it, self-minted or not", strings.Join(cfg.Collections, ", "))
 	}
-	collections := append([]string{}, cfg.Collections...)
-	for collection := range cfg.Apps {
-		collections = append(collections, collection)
-	}
+	collections := ruleCollections(cfg)
 	siteIssuer, err := newSiteIssuer(cfg, client)
 	if err != nil {
 		store.Close()
@@ -244,6 +242,18 @@ func newApp(cfg config.Config) (*app, error) {
 	}
 
 	return &app{handler: standby.Middleware(home, handler, standby.WithPeers(cfg.Peers)), start: start, close: func() { store.Close() }}, nil
+}
+
+// ruleCollections is the collections the licence rule walks: the cockpit's as
+// configured, then the apps' sorted, so the rule is the same at every start
+// and the answers kept under it are still its own after a restart.
+func ruleCollections(cfg config.Config) []string {
+	apps := make([]string, 0, len(cfg.Apps))
+	for collection := range cfg.Apps {
+		apps = append(apps, collection)
+	}
+	sort.Strings(apps)
+	return append(append([]string{}, cfg.Collections...), apps...)
 }
 
 // licenceRule is what makes a mint count: the Governor's POSTERN_ISSUER_KEY

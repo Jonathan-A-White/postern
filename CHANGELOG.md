@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.175
+_2026-12-24_
+- Fixed: an answer that finishes being read after you switch account is now marked as heard in the account it came to.
+
 ## 0.8.174
 _2026-12-24_
 - Fixed: when the blockchain service is limiting requests, a licence check now carries on from where it stopped instead of starting over and staying refused.

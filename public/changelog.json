@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.175",
+    "date": "2026-12-24",
+    "story": "mw-06ggew.69",
+    "kind": "fixed",
+    "text": "an answer that finishes being read after you switch account is now marked as heard in the account it came to."
+  },
+  {
     "version": "0.8.174",
     "date": "2026-12-24",
     "story": "mw-ev7oyy.100",

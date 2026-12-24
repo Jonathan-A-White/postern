@@ -1086,3 +1086,30 @@ Feature: The Talk line screen: hold to talk, a buzz, a spoken answer, tap to cut
     And he leaves the Talk line
     And the held send goes through
     Then no toast is shown
+
+  Scenario: mw-06ggew.67 AC-1: an End talk that fails after he has left the Talk line is said in a toast
+    Given the Talk line is open with a believable speech recogniser
+    When he holds the talk button and says "What landed today" and lets go
+    And a send is held on its way
+    And he taps the "End talk" button
+    And he leaves the Talk line
+    And the held send fails
+    Then one toast says the Mayor could not be told the talk is over
+
+  Scenario: mw-06ggew.67 AC-4: an End talk that fails with the Talk line open is said on the line and in no toast
+    Given the Talk line is open with a believable speech recogniser
+    When he holds the talk button and says "What landed today" and lets go
+    And a send is held on its way
+    And he taps the "End talk" button
+    And the held send fails
+    Then the line says the Mayor could not be told the talk is over
+    And no toast is shown
+
+  Scenario: mw-06ggew.67 AC-4: an End talk that goes through after he has left the Talk line shows no toast
+    Given the Talk line is open with a believable speech recogniser
+    When he holds the talk button and says "What landed today" and lets go
+    And a send is held on its way
+    And he taps the "End talk" button
+    And he leaves the Talk line
+    And the held send goes through
+    Then no toast is shown

@@ -7,6 +7,7 @@ import { Button, Card, Chip, SectionTitle, useAlive } from '../ui';
 import { removeAccount, renameAccount, switchAccount, type Account } from '../services/accounts';
 import { addAccountByUrl, type AddedAccount, type KeyChoice } from '../services/accountSetup';
 import { useAccounts } from './useAccounts';
+import { sayWriteFailed } from './send';
 
 const inputClass = 'h-9 w-full rounded-lg border border-line bg-transparent px-2 text-[14px]';
 const words = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -47,7 +48,7 @@ function AddForm({ onDone }: { onDone: (line: string) => void }) {
         onDone(addedLine(added, choice));
       }
     } catch (err) {
-      if (alive()) setError(words(err));
+      sayWriteFailed(alive(), words(err), setError, `“${name.trim() || url.trim()}”`);
     } finally {
       if (alive()) setBusy(false);
     }
@@ -207,11 +208,11 @@ export function AccountsSection() {
   const [failed, setFailed] = useState<string>();
   const alive = useAlive();
 
-  function run(work: () => Promise<void>) {
+  function run(name: string, work: () => Promise<void>) {
     setBusy(true);
     setFailed(undefined);
     work()
-      .catch((err: unknown) => alive() && setFailed(words(err)))
+      .catch((err: unknown) => sayWriteFailed(alive(), words(err), setFailed, `“${name}”`))
       .finally(() => alive() && setBusy(false));
   }
 
@@ -221,7 +222,7 @@ export function AccountsSection() {
       <Card className="divide-y divide-line">
         <ul className="divide-y divide-line">
           {accounts.map((account) => (
-            <AccountRow key={account.id} account={account} active={account.id === activeId} busy={busy} run={run} />
+            <AccountRow key={account.id} account={account} active={account.id === activeId} busy={busy} run={(work) => run(account.name, work)} />
           ))}
         </ul>
         {said && (

@@ -52,3 +52,52 @@ Feature: Settings > Accounts adds, switches, renames and removes accounts (mw-9r
     When he asks to remove "Luke" and confirms
     Then the Accounts list shows only "Postern"
     And the removed account's key is still in its store
+
+  Scenario: mw-06ggew.67 AC-3: an add that fails after the section has closed is said in a toast with the account's name and not its phrase
+    Given an unlocked phone with one account
+    And the backend at "https://held.example" holds its answer
+    When he adds the account "Roof" at "https://held.example/api" with a recovery phrase he pastes
+    And the Accounts section closes
+    And the held backend cannot be reached
+    Then one toast says "Roof" could not be checked, and holds no word of the phrase
+
+  Scenario: mw-06ggew.67 AC-3: a rename that fails after the section has closed is said in a toast with the account's name
+    Given an unlocked phone with one account
+    And the phone holds the next change of an account
+    When he renames "Postern" to "Home"
+    And the Accounts section closes
+    And the held change of the account fails
+    Then one toast says "Postern" was not changed
+
+  Scenario: mw-06ggew.67 AC-4: an add that fails with the section open is said on the form and in no toast
+    Given an unlocked phone with one account
+    And the backend at "https://held.example" holds its answer
+    When he adds the account "Roof" at "https://held.example/api" with a recovery phrase he pastes
+    And the held backend cannot be reached
+    Then the form says the key could not be checked with "https://held.example/api"
+    And no toast is shown
+
+  Scenario: mw-06ggew.67 AC-4: a rename that fails with the section open is said in the section and in no toast
+    Given an unlocked phone with one account
+    And the phone holds the next change of an account
+    When he renames "Postern" to "Home"
+    And the held change of the account fails
+    Then the section says why the account was not changed
+    And no toast is shown
+
+  Scenario: mw-06ggew.67 AC-4: an add that goes through after the section has closed shows no toast
+    Given an unlocked phone with one account
+    And the backend at "https://held.example" holds its answer
+    When he adds the account "Roof" at "https://held.example/api" with a recovery phrase he pastes
+    And the Accounts section closes
+    And the held backend answers
+    Then "Roof" is on the list of accounts kept
+    And no toast is shown
+
+  Scenario: mw-06ggew.67 AC-4: a rename that goes through after the section has closed shows no toast
+    Given an unlocked phone with one account
+    And the phone holds the next change of an account
+    When he renames "Postern" to "Home"
+    And the Accounts section closes
+    And the held change of the account goes through
+    Then no toast is shown

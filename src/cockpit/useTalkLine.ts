@@ -17,7 +17,7 @@ import { holdAwake } from '../services/wakeLock';
 import { holdVoiceAlive } from '../services/silentLoop';
 import { holdWhileActive, type IdleHold } from '../services/idleHold';
 import { announceAnswer, clearAnnouncement } from '../services/talkAnswerNotice';
-import { refuseFile, sendTurn, toastWordsNotSent } from './send';
+import { refuseFile, sayWriteFailed, sendTurn, toastWordsNotSent } from './send';
 import { toPicked } from './pickedFile';
 import { toast } from '../ui/toastStore';
 import { useAlive } from 'pwa-kit/alive';
@@ -434,9 +434,7 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
     hold.drop();
     feed({ type: 'end' });
     if (turn && turn.talk.turn > 0)
-      sendTurn(turn).catch(() => {
-        if (alive()) hold.setNotice('Could not tell the Mayor the talk is over.');
-      });
+      sendTurn(turn).catch(() => sayWriteFailed(alive(), 'Could not tell the Mayor the talk is over.', hold.setNotice));
   }
 
   return {

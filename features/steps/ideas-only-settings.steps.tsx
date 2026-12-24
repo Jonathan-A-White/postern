@@ -11,6 +11,7 @@ import { MeScreen } from '../../src/cockpit/MeScreen';
 import { setKey } from '../../src/services/keySession';
 import { publicKeyHexFromMasterKey } from '../../src/services/vault';
 import { db } from '../../src/data/db';
+import { currentToasts, dismissAllToasts } from '../../src/ui/toastStore';
 import { settingsRepo } from '../../src/data/repositories';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 import { freezeClock, thawClock } from '../../tests/support/freeze-clock';
@@ -26,6 +27,8 @@ interface Backend {
   /** a schedule window that is on until this Unix second (0: none) */
   scheduleOnUntil: number;
   puts: IdeasOnlySetting[];
+  /** set: a PUT waits for it, and fails as an unreachable backend does when it says so (mw-06ggew.67) */
+  held?: Promise<'save' | 'fail'>;
 }
 
 let backend: Backend;
@@ -51,6 +54,7 @@ function stubBackend(): void {
       if (init?.method === 'PUT') {
         const sent = JSON.parse(String(init.body)) as IdeasOnlySetting;
         backend.puts.push(sent);
+        if (backend.held && (await backend.held) === 'fail') throw new TypeError('Failed to fetch');
         backend.setting = { ...sent, reaches: sent.reaches ?? {}, updatedBy: HIM };
       }
       return json({ setting: backend.setting, state: stateOf() });
@@ -63,6 +67,7 @@ async function open(clock: string, setup: Partial<Backend> = {}, kept?: IdeasOnl
   vi.unstubAllGlobals();
   thawClock();
   freezeClock(clock);
+  dismissAllToasts();
   nowMs = Date.now();
   backend = { mode: 'up', setting: { until: 0, reaches: {} }, scheduleOnUntil: 0, puts: [], ...setup };
   await Promise.all([db.settings.clear(), db.messages.clear(), db.view.clear(), db.outbox.clear()]);
@@ -102,6 +107,16 @@ const keptOnUntil21: IdeasOnlyKept = {
   state: { on: true, until: secs('2026-10-01T21:00:00Z'), by: 'until' },
   at: 0,
 };
+
+// mw-06ggew.67: a change held on its way while he leaves the screen.
+let endHeld: (how: 'save' | 'fail') => void = () => {};
+function holdTheNextChange(): void {
+  backend.held = new Promise((resolve) => {
+    endHeld = resolve;
+  });
+}
+
+const notSaved = 'Could not be saved: the backend could not be reached. Nothing changed.';
 
 afterAll(() => {
   cleanup();
@@ -243,4 +258,41 @@ describeFeature(feature, ({ Scenario }) => {
       expect((section().getByRole('button', { name: 'Until 9 pm' }) as HTMLButtonElement).disabled).toBe(true);
     });
   });
+
+  for (const [name, leaves, how] of [
+    ['mw-06ggew.67 AC-2: a change that fails after he has left the Me screen is said in a toast', true, 'fail'],
+    ['mw-06ggew.67 AC-4: a change that fails with the Me screen open is said on the screen and in no toast', false, 'fail'],
+    ['mw-06ggew.67 AC-4: a change that is saved after he has left the Me screen shows no toast', true, 'save'],
+  ] as const) {
+    Scenario(name, ({ Given, And, When, Then }) => {
+      Given('the Me screen is open at 14:00 with Ideas only off', () => open('2026-10-01T14:00:00'));
+      And('the backend holds the next change', holdTheNextChange);
+      When('"For an hour" is tapped', async () => {
+        await tap('For an hour');
+        await putCount(1);
+      });
+      if (leaves) And('he leaves the Me screen', () => cleanup());
+      if (how === 'save') {
+        And('the held change goes through', async () => {
+          endHeld('save');
+          await waitFor(async () => expect((await settingsRepo.getIdeasOnly())?.state.on).toBe(true));
+          // whatever waits on the answer has run before the toasts are read
+          await new Promise((resolve) => setImmediate(resolve));
+        });
+        Then('no toast is shown', () => expect(currentToasts()).toEqual([]));
+        return;
+      }
+      And('the held change fails', () => endHeld('fail'));
+      if (leaves)
+        Then('one toast says Ideas only could not be saved', async () => {
+          await waitFor(() => expect(currentToasts()).toEqual([expect.objectContaining({ tone: 'error', text: `Ideas only: ${notSaved}` })]));
+        });
+      else {
+        Then('the section says it could not be saved', async () => {
+          expect(await screen.findByText(notSaved)).toBeTruthy();
+        });
+        And('no toast is shown', () => expect(currentToasts()).toEqual([]));
+      }
+    });
+  }
 });

@@ -69,3 +69,27 @@ Feature: Settings > Ideas only (mw-8ifimx.3, docs/protocol.md §25)
     Given the Me screen is open at 14:00 on a backend that has no Ideas only
     Then the section says Ideas only needs a newer backend
     And "Until 9 pm" cannot be tapped
+
+  Scenario: mw-06ggew.67 AC-2: a change that fails after he has left the Me screen is said in a toast
+    Given the Me screen is open at 14:00 with Ideas only off
+    And the backend holds the next change
+    When "For an hour" is tapped
+    And he leaves the Me screen
+    And the held change fails
+    Then one toast says Ideas only could not be saved
+
+  Scenario: mw-06ggew.67 AC-4: a change that fails with the Me screen open is said on the screen and in no toast
+    Given the Me screen is open at 14:00 with Ideas only off
+    And the backend holds the next change
+    When "For an hour" is tapped
+    And the held change fails
+    Then the section says it could not be saved
+    And no toast is shown
+
+  Scenario: mw-06ggew.67 AC-4: a change that is saved after he has left the Me screen shows no toast
+    Given the Me screen is open at 14:00 with Ideas only off
+    And the backend holds the next change
+    When "For an hour" is tapped
+    And he leaves the Me screen
+    And the held change goes through
+    Then no toast is shown

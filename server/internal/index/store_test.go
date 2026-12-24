@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -976,6 +977,20 @@ func TestOpenKeepsNoMoreThanABoundedNumberOfBytesInFlight(t *testing.T) {
 	}
 	if held > replayInFlightBytes {
 		t.Fatalf("%d bytes handed to the decoders with none applied, want at most %d", held, replayInFlightBytes)
+	}
+}
+
+// A read that fails part way hands on the whole lines before it, then the error.
+func TestAFailedReadHandsOnTheWholeLinesBeforeIt(t *testing.T) {
+	broken := errors.New("broken disk")
+	file := io.MultiReader(strings.NewReader("one\ntwo\nthr"), iotest.ErrReader(broken))
+	ordered, undecoded := make(chan *lineBatch, 2), make(chan *lineBatch, 2)
+
+	readBatches(file, newByteBudget(replayInFlightBytes), nil, ordered, undecoded)
+
+	batch := <-ordered
+	if string(batch.data) != "one\ntwo\n" || !errors.Is(batch.readErr, broken) {
+		t.Fatalf("handed on %q with %v, want the two whole lines and the read's error", batch.data, batch.readErr)
 	}
 }
 

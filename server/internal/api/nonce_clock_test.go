@@ -8,9 +8,11 @@ import (
 	"testing"
 )
 
-// mw-qtu3zvz.324: a test server whose nonce store reads the host's wall clock
-// answers its first signed request 401 when the clock steps back after the
-// server started. Every nonce store a test builds names its clock.
+// mw-qtu3zvz.324: every nonce store a test builds names its clock. The rule
+// dates from when a bare store read the wall clock at every use, so a test
+// server's first signed request was answered 401 when the clock stepped back
+// after it started. Since mw-06ggew.64 a bare store reads it once. A clock
+// given with WithClock is not steadied: see auth.WithClock.
 func TestEveryTestNonceStoreNamesItsClock(t *testing.T) {
 	files, err := filepath.Glob("*_test.go")
 	if err != nil || len(files) == 0 {
@@ -39,6 +41,6 @@ func TestEveryTestNonceStoreNamesItsClock(t *testing.T) {
 		}
 	}
 	if len(bare) > 0 {
-		t.Fatalf("nonce stores on the host's wall clock (use steadyNonces): %s", strings.Join(bare, " "))
+		t.Fatalf("nonce stores that name no clock (use steadyNonces): %s", strings.Join(bare, " "))
 	}
 }

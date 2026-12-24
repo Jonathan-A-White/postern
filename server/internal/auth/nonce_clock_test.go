@@ -14,10 +14,13 @@ import (
 	"time"
 )
 
-// mw-qtu3zvz.326: a test whose nonce store reads the host's wall clock can
-// find, after the store started, that a step back of the clock makes the
-// nonce it issues next 'stale' (NonceStore.Spend refuses a nonce issued
-// before the store started). Every nonce store a test builds names its clock.
+// mw-qtu3zvz.326: every nonce store a test builds names its clock. The rule
+// dates from when a bare store read the wall clock at every use, so a step back
+// made its next nonce 'stale' (NonceStore.Spend refuses a nonce issued before
+// the store started). Since mw-06ggew.64 a bare store reads it once and counts
+// on monotonically. The rule stays, so that a test says which clock its store
+// is on: one given with WithClock is not steadied, and every step of it is a
+// step of the store's time.
 func TestEveryTestNonceStoreNamesItsClock(t *testing.T) {
 	// every test file under server/, not only this package's (mw-qtu3zvz.327)
 	var files []string
@@ -46,7 +49,25 @@ func TestEveryTestNonceStoreNamesItsClock(t *testing.T) {
 		bare = append(bare, found...)
 	}
 	if len(bare) > 0 {
-		t.Fatalf("nonce stores on the host's wall clock (name a clock that cannot step back, as steadyNonces does): %s", strings.Join(bare, " "))
+		t.Fatalf("nonce stores that name no clock (name one that cannot step back, as steadyNonces does): %s", strings.Join(bare, " "))
+	}
+}
+
+// mw-06ggew.75: since mw-06ggew.64 a bare store reads the wall clock once, at
+// its start, so neither guard may say it is on the host's wall.
+func TestTheNonceClockGuardsSayWhatABareStoreDoes(t *testing.T) {
+	for _, f := range []string{"nonce_clock_test.go", "../api/nonce_clock_test.go"} {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// a phrase that wraps from one comment line to the next is still found
+		words := strings.Join(strings.Fields(strings.ReplaceAll(string(raw), "//", " ")), " ")
+		for _, stale := range []string{"reads the host's wall " + "clock", "on the host's wall " + "clock"} {
+			if strings.Contains(words, stale) {
+				t.Errorf("%s still says a store %q", f, stale)
+			}
+		}
 	}
 }
 

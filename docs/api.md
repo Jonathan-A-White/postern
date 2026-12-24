@@ -132,9 +132,11 @@ by this process, after it started (so a nonce captured before a restart is dead
 after it); it has not expired; and this process has not consumed it. The
 single-use record is per process, and these two rules are what keep it from
 being enough to spend one header once on each backend, or once more after a
-restart. A backend reads the wall clock once, at its start, and counts on by the
-monotonic clock: a step of the host's wall clock, back or forward, neither ages
-nor expires a nonce.
+restart. A backend reads the wall clock once, at its start, and counts on by a
+clock that only moves forward: a step of the host's wall clock, back or forward,
+neither ages nor expires a nonce. On Linux that clock is `CLOCK_BOOTTIME`, so
+the time a host was suspended counts against a nonce's life; on other systems it
+is the monotonic clock.
 
 Every one of those refusals is the same `401` with `reason: "nonce"`: the app
 retries it once with a fresh challenge and nothing has been acted on. The log

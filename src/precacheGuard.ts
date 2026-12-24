@@ -5,6 +5,22 @@
 // and served only if its Content-Type fits its extension; one that does not is deleted and fetched
 // again from the network.
 
+/** How long the network may take to BEGIN an answer (its headers) before the request is given up: a fetch
+ * that never answers keeps this worker busy, and a new one waits for it (mw-mr4xgrw.118). */
+export const ANSWER_LIMIT_MS = 30_000;
+
+/** `fetch`, failing as a failed fetch does when no answer has begun within ANSWER_LIMIT_MS. The limit ends
+ * with the headers and never touches the body: a big script on a slow line must still finish. */
+async function fetchAnswer(input: Request | string, init?: RequestInit): Promise<Response> {
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), ANSWER_LIMIT_MS);
+  try {
+    return await fetch(input, { ...init, signal: giveUp.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** What a response must say it is for a URL path, or undefined when the path is not a script or stylesheet. */
 function expectedType(pathname: string): RegExp | undefined {
   if (pathname.endsWith('.css')) return /^text\/css\b/i;
@@ -30,7 +46,7 @@ async function precacheCaches(storage: CacheStorage): Promise<Cache[]> {
 
 /** Fetches `url` again and keeps the answer only when it fits. */
 async function refetch(cache: Cache, url: string): Promise<Response | undefined> {
-  const fresh = await fetch(url, { cache: 'reload' });
+  const fresh = await fetchAnswer(url, { cache: 'reload' });
   if (!fresh.ok || !typeFits(url, fresh)) return undefined;
   await cache.put(url, fresh.clone());
   return fresh;
@@ -47,7 +63,7 @@ export async function healPrecache(storage: CacheStorage): Promise<void> {
       try {
         await refetch(cache, key.url);
       } catch {
-        // offline: the next activate, or the network answer on the next request, puts it right
+        // offline, or no answer in time: the next activate, or the network answer on the next request, puts it right
       }
     }
   }
@@ -61,5 +77,5 @@ export async function serveAsset(request: Request, storage: CacheStorage): Promi
     if (typeFits(request.url, stored)) return stored;
     await cache.delete(request, { ignoreSearch: true });
   }
-  return fetch(request);
+  return fetchAnswer(request);
 }

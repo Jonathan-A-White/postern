@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.179",
+    "date": "2026-12-24",
+    "story": "mw-06ggew.82",
+    "kind": "fixed",
+    "text": "words you had typed but not sent are no longer lost when you run a saved prompt."
+  },
+  {
     "version": "0.8.176",
     "date": "2026-12-24",
     "story": "mw-ev7oyy.106",

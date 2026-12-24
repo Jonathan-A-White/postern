@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.179
+_2026-12-24_
+- Fixed: words you had typed but not sent are no longer lost when you run a saved prompt.
+
 ## 0.8.176
 _2026-12-24_
 - Fixed: Postern should be back sooner after its server is updated.

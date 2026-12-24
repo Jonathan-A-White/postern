@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.174
+_2026-12-24_
+- Fixed: when the blockchain service is limiting requests, a licence check now carries on from where it stopped instead of starting over and staying refused.
+
 ## 0.8.172
 _2026-12-24_
 - Fixed: running a prompt and then emptying the box, or sending it as it is, no longer deletes something you had typed there and not sent.

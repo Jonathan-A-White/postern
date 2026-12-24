@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.174",
+    "date": "2026-12-24",
+    "story": "mw-ev7oyy.100",
+    "kind": "fixed",
+    "text": "when the blockchain service is limiting requests, a licence check now carries on from where it stopped instead of starting over and staying refused."
+  },
+  {
     "version": "0.8.172",
     "date": "2026-12-24",
     "story": "mw-06ggew.68",

@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.168",
+    "date": "2026-12-24",
+    "story": "mw-06ggew.64",
+    "kind": "fixed",
+    "text": "The app no longer says the sign-in code was rejected just because the server's clock was corrected."
+  },
+  {
     "version": "0.8.167",
     "date": "2026-12-23",
     "story": "mw-mr4xgrw.108",

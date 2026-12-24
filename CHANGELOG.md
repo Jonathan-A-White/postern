@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.168
+_2026-12-24_
+- Fixed: The app no longer says the sign-in code was rejected just because the server's clock was corrected.
+
 ## 0.8.167
 _2026-12-23_
 - Fixed: if an update cannot finish after you tap Update ready, the app now tells you to close it and open it again instead of offering the same update over and over.

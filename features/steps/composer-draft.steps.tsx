@@ -347,6 +347,85 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
   });
 
+  const emptiesAndLeaves = async () => {
+    await typeInto('');
+    await closed();
+  };
+  // Send as he taps it, with the real clock so that waitFor can poll; a later read of the store comes after the write
+  const tapSend = async () => {
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(box()).toHaveValue(''));
+  };
+
+  Scenario('mw-06ggew.68 AC-1: emptying a prefilled box leaves the saved draft he was never shown', ({ Given, When, And, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('the composer opens with {string} already in the box', opensWithPrefill);
+    And('he empties the box and leaves', emptiesAndLeaves);
+    Then('the draft stored for {string} is still {string}', storedIsStill);
+    When('the composer is opened again with no prefill', async () => {
+      await mount(open.name);
+    });
+    Then('the composer holds {string}', async (_c, text: string) => {
+      await waitFor(() => expect(box()).toHaveValue(text));
+    });
+  });
+
+  Scenario('mw-06ggew.68 AC-2: his own words over a prefill are his draft, and emptying them removes it', ({ Given, When, And, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('the composer opens with {string} already in the box', opensWithPrefill);
+    And('he types {string} over it and pauses for 500 ms', typesAndPauses);
+    Then('the draft stored for {string} is still {string}', storedIsStill);
+    When('he empties the box and leaves', emptiesAndLeaves);
+    Then('no draft is stored for {string}', async () => {
+      expect(await stored()).toBeUndefined();
+    });
+  });
+
+  Scenario('mw-06ggew.68: sending an untouched prefill leaves the saved draft he was never shown', ({ Given, When, And, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('the composer opens with {string} already in the box', opensWithPrefill);
+    And('he sends it as it is and leaves', async () => {
+      await tapSend();
+      await closed();
+    });
+    Then('the draft stored for {string} is still {string}', storedIsStill);
+  });
+
+  Scenario('mw-06ggew.68 AC-3: a send after an account switch clears the draft of the account the composer was opened in', ({ Given, And, When, Then }) => {
+    let second = '';
+    const key = draftsRepo.keyFor(undefined, undefined);
+    Given('the composer of account 1 holds the draft {string}', async (_c, text: string) => {
+      await loadAccounts();
+      second = (await addAccount({ name: 'The second', backendUrl: 'https://second.example/api' })).id;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      // no key by account: the composer is still the one opened in account 1 when Send is tapped
+      render(<Composer thread={undefined} />);
+      await settle();
+      await typeInto(text);
+      await pause();
+      expect(await draftIn(FIRST_ACCOUNT_ID, 'general')).toBe(text);
+    });
+    And('the second account has a draft {string} for {string}', async (_c, text: string) => {
+      await draftsRepo.save(key, text, second);
+    });
+    When('he switches to the second account and taps Send in the same composer', async () => {
+      await act(async () => {
+        await switchAccount(second);
+      });
+      await settle();
+      await tapSend();
+    });
+    Then('account 1 has no draft for {string}', async (_c, name: string) => {
+      expect(await draftIn(FIRST_ACCOUNT_ID, name)).toBeUndefined();
+    });
+    And('the draft stored for {string} in the second account is {string}', async (_c, name: string, text: string) => {
+      expect(await draftIn(second, name)).toBe(text);
+      cleanup();
+      await resetAccounts();
+    });
+  });
+
   Scenario('mw-06ggew.49 AC-3: a prefill still wins over the saved draft', ({ Given, When, Then }) => {
     Given('a draft {string} saved for {string}', givenSavedDraft);
     When('the composer opens with {string} already in the box', async (_c, prefill: string) => {

@@ -125,3 +125,39 @@ Feature: Postern keeps what he is typing, on the phone only (mw-gq6.250)
     When he switches to the second account and taps Send in the same composer
     Then account 1 has no draft for "general"
     And the draft stored for "general" in the second account is "for the second account"
+
+  Scenario: mw-06ggew.82 AC-1: after an untouched prompt is sent the saved draft comes into the box
+    Given a draft "half a thought" saved for "general"
+    When the composer opens with "/name " already in the box
+    And he sends the prompt as it is
+    Then the composer holds "half a thought"
+    When he types " and more" after it, pauses for 500 ms and leaves
+    Then the draft stored for "general" is still "half a thought and more"
+
+  Scenario: mw-06ggew.82 AC-2: an untouched prompt that fails to send comes back above the saved draft
+    Given a draft "half a thought" saved for "general"
+    When the composer opens with "/name " already in the box
+    And he sends the prompt as it is and the send fails
+    Then the composer holds "/name", a blank line, then "half a thought"
+    And he leaves and the draft stored for "general" holds "/name", a blank line, then "half a thought"
+
+  Scenario: mw-06ggew.82 AC-3: an earlier send that fails goes into the saved draft, not onto the untouched prompt
+    Given a draft "half a thought" saved for "general"
+    When the composer opens with "/name " already in the box
+    And a send of "said before" from before fails
+    Then the composer holds "/name "
+    And he leaves and the draft stored for "general" holds "said before", a blank line, then "half a thought"
+
+  Scenario: mw-06ggew.82 AC-4: words shared into a prompt leave the saved draft stored
+    Given a draft "half a thought" saved for "general"
+    When "from another app" is shared into a composer opening with "/name " already in the box
+    Then the composer holds "/name", a blank line, then "from another app"
+    And he leaves and the draft stored for "general" holds "half a thought", a blank line, then "from another app"
+
+  Scenario: mw-06ggew.82: sending a prompt with shared words leaves the saved draft without them
+    Given a draft "half a thought" saved for "general"
+    When "from another app" is shared into a composer opening with "/name " already in the box
+    And he pauses and then sends the prompt as it is
+    Then the composer holds "half a thought"
+    When he leaves
+    Then the draft stored for "general" is still "half a thought"

@@ -20,7 +20,7 @@ import { quoteBlock } from './quote';
 import { usePromptCall } from './usePromptCall';
 import { APP_NAME } from './holdBar';
 import { useComposerSettings } from './talkSettings';
-import { keepFailedWords, putAbove, stackWords, useDraft } from './useDraft';
+import { keepFailedWords, useDraft } from './useDraft';
 import { useLiveRoom } from './useLiveRoom';
 import { usePictureViewer } from 'pwa-kit/picture-viewer';
 import { PosternPictureViewer } from './PosternPictureViewer';
@@ -56,6 +56,7 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
   // What he has typed and not sent waits on the phone, per channel (and per post for a reply), through a lock-out or a reload.
   const draftKey = draftsRepo.keyFor(thread, re);
   const draft = useDraft(draftKey, text, setText, prefill);
+  const { takeShared } = draft;
   const prompt = usePromptCall(text, setText);
   const settings = useComposerSettings();
   const { run } = useSend();
@@ -79,11 +80,11 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
       if (!alive()) return;
       setShared(share.files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })));
       // under the saved draft, whichever of the two arrives first
-      if (share.text) setText((current) => stackWords(current, share.text ?? ''));
+      if (share.text) takeShared(share.text);
       // a file shared in with no words: the bar is ready, one hold sends the file with what he says
       else if (isListenSupported()) setOpen('bar');
     });
-  }, [alive]);
+  }, [alive, takeShared]);
 
   function refuse(file: { name: string; type: string; size: number }): string | undefined {
     const refusal = refuseFile(file);
@@ -107,10 +108,10 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
     const accountId = activeAccountDbId();
     void run(() => sendToThread(thread, body, files, re)).then((queued) => {
       if (queued) return;
-      // he has left the screen: the words wait in this channel's draft
-      if (!alive()) return keepFailedWords(draftKey, { body, words }, accountId);
-      // words put in the box since (a later hold's, or typed) stay, under the ones that failed
-      setText((current) => putAbove({ body, words }, current));
+      // into the box now open on this channel's draft, or into the draft itself once he has left: words put there since (a
+      // later hold's, or typed) stay, under the ones that failed
+      keepFailedWords(draftKey, { body, words }, accountId);
+      if (!alive()) return;
       // their draft may have been dropped at the tap, with the box unchanged since
       draft.resave();
       if (files.length > 0) setShared(files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })));

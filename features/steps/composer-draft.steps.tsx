@@ -9,7 +9,8 @@ import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { Utils } from '@bsv/sdk';
 import { Composer } from '../../src/cockpit/Composer';
 import { setKey, lock } from '../../src/services/keySession';
-import { accountDb, db, FIRST_ACCOUNT_ID } from '../../src/data/db';
+import { accountDb, activeAccountDbId, db, FIRST_ACCOUNT_ID } from '../../src/data/db';
+import { keepFailedWords } from '../../src/cockpit/useDraft';
 import { addAccount, loadAccounts, resetAccounts, switchAccount } from '../../src/services/accounts';
 import { useActiveAccountId } from '../../src/cockpit/useAccounts';
 import { draftsRepo } from '../../src/data/repositories';
@@ -17,9 +18,13 @@ import { parseThreadKey } from '../../src/services/threads';
 import { setPendingShare } from '../../src/cockpit/shareInbox';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 
+// a scenario that has a send fail holds it here, to reject when the screen has settled; every other send goes
+const sending = vi.hoisted(() => ({ held: false, fail: () => {} }));
+
 vi.mock('../../src/cockpit/send', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/cockpit/send')>()),
-  sendToThread: async () => [{ id: 1 }],
+  sendToThread: () =>
+    sending.held ? new Promise((_resolve, reject) => (sending.fail = () => reject(new Error('the phone is full')))) : Promise.resolve([{ id: 1 }]),
 }));
 
 const HIM_KEY = new Uint8Array(Utils.toArray('45'.repeat(32), 'hex'));
@@ -32,6 +37,7 @@ async function fresh(): Promise<void> {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  sending.held = false;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string | URL | Request) => (isChallengeRequest(String(url)) ? challengeResponse() : new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }))),
@@ -424,6 +430,87 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       cleanup();
       await resetAccounts();
     });
+  });
+
+  // Send with the fake clock still on: the store and the renders are flushed by hand
+  const sendPrompt = async () => {
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Send' })));
+    await settle();
+  };
+  const holds = async (_c: unknown, text: string) => {
+    await settle();
+    expect(box()).toHaveValue(text);
+  };
+  const typesAfter = async (_c: unknown, more: string) => {
+    await typeInto(`${(box() as HTMLTextAreaElement).value}${more}`);
+    await pause();
+    await closed();
+  };
+  const leavesAndStored = async (_c: unknown, _name: string, above: string, below: string) => {
+    await closed();
+    expect(await stored()).toBe(`${above}\n\n${below}`);
+  };
+
+  Scenario('mw-06ggew.82 AC-1: after an untouched prompt is sent the saved draft comes into the box', ({ Given, When, And, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('the composer opens with {string} already in the box', opensWithPrefill);
+    And('he sends the prompt as it is', sendPrompt);
+    Then('the composer holds {string}', holds);
+    When('he types {string} after it, pauses for 500 ms and leaves', typesAfter);
+    Then('the draft stored for {string} is still {string}', storedIsStill);
+  });
+
+  Scenario('mw-06ggew.82 AC-2: an untouched prompt that fails to send comes back above the saved draft', ({ Given, When, And, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('the composer opens with {string} already in the box', opensWithPrefill);
+    And('he sends the prompt as it is and the send fails', async () => {
+      sending.held = true;
+      await sendPrompt();
+      await act(async () => sending.fail());
+      await settle();
+    });
+    Then('the composer holds {string}, a blank line, then {string}', holdsBoth);
+    And('he leaves and the draft stored for {string} holds {string}, a blank line, then {string}', leavesAndStored);
+  });
+
+  Scenario('mw-06ggew.82 AC-3: an earlier send that fails goes into the saved draft, not onto the untouched prompt', ({ Given, When, And, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('the composer opens with {string} already in the box', opensWithPrefill);
+    And('a send of {string} from before fails', async (_c, words: string) => {
+      await act(async () => keepFailedWords(draftsRepo.keyFor(undefined, undefined), { body: words, words }, activeAccountDbId()));
+      await pause();
+    });
+    Then('the composer holds {string}', holds);
+    And('he leaves and the draft stored for {string} holds {string}, a blank line, then {string}', leavesAndStored);
+  });
+
+  const sharesIntoPrompt = async (_c: unknown, shared: string, prefill: string) => {
+    setPendingShare({ text: shared, files: [] });
+    await opensWithPrefill(_c, prefill);
+  };
+
+  Scenario('mw-06ggew.82 AC-4: words shared into a prompt leave the saved draft stored', ({ Given, When, Then, And }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('{string} is shared into a composer opening with {string} already in the box', sharesIntoPrompt);
+    Then('the composer holds {string}, a blank line, then {string}', holdsBoth);
+    And('he leaves and the draft stored for {string} holds {string}, a blank line, then {string}', leavesAndStored);
+  });
+
+  Scenario('mw-06ggew.82: sending a prompt with shared words leaves the saved draft without them', ({ Given, When, And, Then }) => {
+    Given('a draft {string} saved for {string}', givenSavedDraft);
+    When('{string} is shared into a composer opening with {string} already in the box', sharesIntoPrompt);
+    // the words under the '/name' fail the prompt's check, so he holds the grey Send to send them anyway
+    And('he pauses and then sends the prompt as it is', async () => {
+      await pause();
+      await act(async () => void fireEvent.pointerDown(screen.getByTestId('send-force')));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      await settle();
+    });
+    Then('the composer holds {string}', holds);
+    When('he leaves', closed);
+    Then('the draft stored for {string} is still {string}', storedIsStill);
   });
 
   Scenario('mw-06ggew.49 AC-3: a prefill still wins over the saved draft', ({ Given, When, Then }) => {

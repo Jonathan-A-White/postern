@@ -42,16 +42,27 @@ export function keepFailedWords(key: string, failed: FailedWords, accountId: str
   else void draftsRepo.change(key, (kept) => putAbove(failed, kept), accountId);
 }
 
+/** What comes into an open box from elsewhere: a send that failed, or words shared in from another app. */
+type Arrival = { failed: FailedWords } | { shared: string };
+
 /**
  * Keeps `text` as the draft under `key`. The saved words are put into the box (`setText`) when the
  * composer opens, above whatever is in it by then. A `prefill` (Run on a prompt) is his choice of the moment and is not kept,
  * and it keeps the saved draft off the screen: an empty box or the untouched prefill never removes a draft he was not shown
- * (mw-06ggew.68). Words of his own typed over the prefill are the draft from then on.
+ * (mw-06ggew.68). Words of his own typed over the prefill are the draft from then on; words the app brings (a failed
+ * send, a share) are not his, and go into the hidden draft instead of over it. Once the prefill has been sent untouched,
+ * the hidden draft comes into the box, as when the channel opens (mw-06ggew.82).
  * Every write goes to the account that was active when the composer opened.
  * `discard` removes the draft at once: call it when the words have been sent. `resave` writes what the box
  * holds again if the stored draft differs from it: call it when a send failed after a `discard`.
+ * `takeShared` puts words shared in from another app under what the box holds.
  */
-export function useDraft(key: string, text: string, setText: Dispatch<SetStateAction<string>>, prefill?: string): { discard: () => void; resave: () => void } {
+export function useDraft(
+  key: string,
+  text: string,
+  setText: Dispatch<SetStateAction<string>>,
+  prefill?: string,
+): { discard: () => void; resave: () => void; takeShared: (words: string) => void } {
   const [loaded, setLoaded] = useState(false);
   const [resaves, setResaves] = useState(0);
   // the account he types in, noted when the composer opens: a switch changes the active one before this composer goes
@@ -62,36 +73,87 @@ export function useDraft(key: string, text: string, setText: Dispatch<SetStateAc
   // a prefill keeps the saved draft off the screen until words of his are written over it
   const unseen = useRef(!!prefill);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // the box as the app left it, with shared words under the prefill: no words of his
+  const composed = useRef<string>(undefined);
+  // shared words put under the hidden draft: they leave it again if that box is sent
+  const lent = useRef('');
+  // the prefill has been sent, and the hidden draft is due in the box as soon as that is empty
+  const due = useRef(false);
+  const [dues, setDues] = useState(0);
+  const arrive = useRef<(arrival: Arrival) => void>(() => {});
+
+  // nothing of his is in the box: it is empty, or holds what the app put there
+  const noneOfHis = useCallback((words: string) => !words || words === prefill || words === composed.current, [prefill]);
+
+  // changes the draft he has not been shown, without putting it in the box
+  const keepHidden = useCallback(
+    (next: (kept: string) => string) => {
+      stored.current = next(stored.current);
+      void draftsRepo.change(key, next, accountId);
+    },
+    [key, accountId],
+  );
+
+  // the hidden draft comes into the box, above what is there by then, and `onto` adds to the two
+  const reveal = useCallback(
+    (onto: (held: string) => string = (held) => held) => {
+      due.current = false;
+      unseen.current = false;
+      const kept = stored.current;
+      // what the box is about to hold: leaving before it is drawn must not save the empty box over the draft
+      latest.current = onto(kept);
+      setText((held) => onto(stackWords(kept, held)));
+    },
+    [setText],
+  );
 
   useEffect(() => {
     let current = true;
     let read = false;
-    // failed words that arrive before the draft is read wait, so that they still land above it
-    const waiting: FailedWords[] = [];
+    // what arrives before the draft is read waits, so that failed words still land above it
+    const waiting: Arrival[] = [];
     const at = boxKey(accountId, key);
-    const show = (failed: FailedWords) => setText((held) => putAbove(failed, held));
-    const box = (failed: FailedWords) => (read ? show(failed) : void waiting.push(failed));
+    const take = (arrival: Arrival) => {
+      const hidden = unseen.current && noneOfHis(latest.current);
+      if ('failed' in arrival) {
+        const above = (held: string) => putAbove(arrival.failed, held);
+        if (due.current) reveal(above);
+        else if (hidden) keepHidden(above);
+        else setText(above);
+      } else if (hidden) {
+        const { shared } = arrival;
+        if (stackWords(stored.current, shared) !== stored.current) lent.current = shared;
+        keepHidden((kept) => stackWords(kept, shared));
+        composed.current = latest.current = stackWords(latest.current, shared);
+        setText(composed.current);
+      } else setText((held) => stackWords(held, arrival.shared));
+    };
+    const receive = (arrival: Arrival) => (read ? take(arrival) : void waiting.push(arrival));
+    const box = (failed: FailedWords) => receive({ failed });
+    arrive.current = receive;
     boxes.set(at, box);
     void draftsRepo.get(key).then((saved) => {
       if (!current) return;
       stored.current = saved ?? '';
+      // with no draft there is nothing to hide
+      if (!saved) unseen.current = false;
       if (saved && !prefill) setText((held) => stackWords(saved, held));
-      waiting.splice(0).forEach(show);
       read = true;
+      waiting.splice(0).forEach(take);
       setLoaded(true);
     });
     return () => {
       current = false;
       if (boxes.get(at) === box) boxes.delete(at);
       // gone before the draft was read: what was waiting goes into it
-      for (const failed of waiting.splice(0)) keepFailedWords(key, failed, accountId);
+      for (const arrival of waiting.splice(0)) {
+        if ('failed' in arrival) keepFailedWords(key, arrival.failed, accountId);
+        else void draftsRepo.change(key, (kept) => stackWords(kept, arrival.shared), accountId);
+      }
     };
     // only when it opens: the caller keys the composer by its channel
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-
-  // nothing of his is in the box: it is empty, or holds the prefill as it came
-  const noneOfHis = useCallback((words: string) => !words || words === prefill, [prefill]);
 
   // The one rule for what is written and where, for the timed save and the save on leaving: words already stored and an
   // untouched prefill are left alone, and so is a draft he has not seen when the box holds nothing of his.
@@ -108,12 +170,14 @@ export function useDraft(key: string, text: string, setText: Dispatch<SetStateAc
   useEffect(() => {
     latest.current = text;
     if (!loaded) return;
+    // the send empties the box after `discard`: only then does the hidden draft come into it
+    if (due.current && !text) return reveal();
     timer.current = setTimeout(() => {
       timer.current = undefined;
       save(text);
     }, DRAFT_SAVE_MS);
     return () => clearTimeout(timer.current);
-  }, [text, loaded, save, resaves]);
+  }, [text, loaded, save, resaves, reveal, dues]);
 
   // leaving inside the window (the lock screen comes up) keeps the words too
   useEffect(
@@ -126,8 +190,17 @@ export function useDraft(key: string, text: string, setText: Dispatch<SetStateAc
   function discard() {
     clearTimeout(timer.current);
     timer.current = undefined;
-    // sent from a box that never held his draft: it stays
-    if (unseen.current && noneOfHis(latest.current)) return;
+    // sent from a box that never held his draft: it stays, and comes into the box now that the prefill has gone
+    if (unseen.current && noneOfHis(latest.current)) {
+      const sent = lent.current;
+      if (sent && latest.current === composed.current) {
+        lent.current = '';
+        keepHidden((kept) => (kept === sent ? '' : kept.endsWith(`\n\n${sent}`) ? kept.slice(0, -(sent.length + 2)) : kept));
+      }
+      due.current = true;
+      setDues((count) => count + 1);
+      return;
+    }
     unseen.current = false;
     stored.current = '';
     void draftsRepo.save(key, '', accountId);
@@ -137,5 +210,14 @@ export function useDraft(key: string, text: string, setText: Dispatch<SetStateAc
     setResaves((count) => count + 1);
   }
 
-  return { discard, resave };
+  // with no prefill there is no hidden draft, and the words go straight in, before the draft is read too
+  const takeShared = useCallback(
+    (words: string) => {
+      if (prefill) arrive.current({ shared: words });
+      else setText((held) => stackWords(held, words));
+    },
+    [prefill, setText],
+  );
+
+  return { discard, resave, takeShared };
 }

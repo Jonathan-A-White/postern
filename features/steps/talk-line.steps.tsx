@@ -3,15 +3,21 @@
 // `talk`, the pure Talk line state machine, and the real Talk screen, tab bar and
 // Needs screen against a Dexie holding a talk record.
 import '@testing-library/react/dont-cleanup-after-each';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { P2PKH, PrivateKey, Script, Transaction, Utils } from '@bsv/sdk';
 import { decodeRecordScript } from 'spell-forge-bsv';
+import { Fragment } from 'react';
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { NeedsScreen } from '../../src/cockpit/NeedsScreen';
 import { Shell } from '../../src/cockpit/Shell';
+import { SpeakingBar } from '../../src/cockpit/SpeakingBar';
+import { TalkLineScreen } from '../../src/cockpit/TalkLineScreen';
 import { TalkScreen } from '../../src/cockpit/TalkScreen';
-import { db, type MessageRow } from '../../src/data/db';
+import { useActiveAccountId } from '../../src/cockpit/useAccounts';
+import { accountDb, db, FIRST_ACCOUNT_ID, type MessageRow } from '../../src/data/db';
+import { addAccount, resetAccounts, switchAccount } from '../../src/services/accounts';
+import { getSpeech, stop as stopSpeaking, TALK_ANSWER_KEY } from '../../src/services/speech';
 import { ANCHOR_ADDRESS, decryptMessage, type MessagePayload } from '../../src/services/messages';
 import { decodeTurn, deliverTurn, encodeTurn } from '../../src/services/talk';
 import { decodeCall, deliverCallRequest } from '../../src/services/call';
@@ -23,6 +29,7 @@ import { notificationSpecForTalkAnswer } from '../../src/push/classOptions';
 import { initialTalkLine, isLateAnswer, talkLine, turnRecords, TURN_TEXT_MAX_BYTES, type TalkLineEvent, type TalkLineState, type TalkTurn } from '../../src/model/talkLine';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 import { backendDownWoc, type BackendDownWoc } from '../../tests/support/fake-woc';
+import { installHonestSpeech, type HonestSpeech } from '../../tests/support/honest-speech';
 
 const MAYOR = PrivateKey.fromHex('77'.repeat(32));
 const HIM_KEY = new Uint8Array(Utils.toArray('45'.repeat(32), 'hex'));
@@ -90,8 +97,37 @@ function row(txid: string, text: string, cls: MessageRow['class']): MessageRow {
   };
 }
 
-afterAll(() => {
+// the phone's voice, and the screens keyed by the active account as App keys them
+let speech: HonestSpeech | undefined;
+
+/** The Talk line under the first account; under another, the bar that steers what is still being read aloud. */
+// eslint-disable-next-line react-refresh/only-export-components
+function AccountScreens() {
+  const account = useActiveAccountId();
+  return <Fragment key={account}>{account === FIRST_ACCOUNT_ID ? <TalkLineScreen /> : <SpeakingBar />}</Fragment>;
+}
+
+class SilentAudio {
+  loop = false;
+  play() {
+    return Promise.resolve();
+  }
+  pause() {}
+}
+
+async function dropVoice(): Promise<void> {
+  if (!speech) return;
   cleanup();
+  stopSpeaking();
+  speech.uninstall();
+  speech = undefined;
+  vi.unstubAllGlobals();
+  await resetAccounts();
+}
+
+afterAll(async () => {
+  cleanup();
+  await dropVoice();
   window.history.pushState({}, '', '/');
 });
 
@@ -100,6 +136,7 @@ const feature = await loadFeature('features/talk-line.feature');
 describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
   BeforeEachScenario(async () => {
     cleanup();
+    await dropVoice();
     line = initialTalkLine;
     mayorHere = undefined;
     posts = [];
@@ -674,6 +711,38 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       const unread = await screen.findByRole('region', { name: 'Unread from the Mayor' });
       expect(within(unread).getByText('Real message')).toBeInTheDocument();
       expect(screen.queryByText('Spoken words')).toBeNull();
+    });
+  });
+
+  Scenario('mw-06ggew.69 AC-1: an account switch while an answer is spoken still marks it heard in the account it came to', ({ Given, When, Then, And }) => {
+    const ANSWER_ROW = `${'2'.repeat(64)}:0`;
+
+    Given("an answer {string} he has not heard is being spoken on the first account's Talk line", async (_c, text: string) => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response('not found', { status: 404 })));
+      vi.stubGlobal('Audio', SilentAudio);
+      speech = installHonestSpeech();
+      const talk = { id: 'switched', turn: 1 };
+      await db.messages.put({ ...row('1'.repeat(64), encodeTurn({ talk, text: 'What landed?', role: 'turn' }), 'talk'), direction: 'sent' });
+      await db.messages.put({ ...row('2'.repeat(64), encodeTurn({ talk, text, role: 'answer' }), 'talk'), heard: false });
+      window.history.replaceState(null, '', '/?v=line');
+      render(<AccountScreens />);
+      await waitFor(() => expect(getSpeech()).toMatchObject({ key: TALK_ANSWER_KEY, status: 'playing' }));
+      await act(async () => speech!.advance(0)); // the engine begins the sentence
+    });
+    When('he switches to a second account', async () => {
+      await act(async () => {
+        await addAccount({ id: 'other', name: 'Other' });
+        await switchAccount('other');
+      });
+    });
+    And('he resumes the answer from the speaking bar and it is spoken to its end', async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+      await act(async () => speech!.finishAll());
+      await waitFor(() => expect(getSpeech().status).toBe('idle'));
+      await settledWrites();
+    });
+    Then("the answer's row reads heard in the first account", async () => {
+      await waitFor(async () => expect((await accountDb(FIRST_ACCOUNT_ID).messages.get(ANSWER_ROW))?.heard).toBe(true));
     });
   });
 });

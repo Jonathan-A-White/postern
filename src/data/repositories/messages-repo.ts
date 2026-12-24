@@ -1,4 +1,4 @@
-import { db, type MessageClass, type MessageRow } from '../db';
+import { accountDb, activeAccountDbId, db, type MessageClass, type MessageRow } from '../db';
 import { sameMessage } from '../../model/twins';
 
 /** The Talk line's turns (docs/protocol.md §20) and call records (§21) are records of their own:
@@ -97,9 +97,10 @@ export const messagesRepo = {
     await db.messages.put(row);
   },
 
-  /** Says the Mayor's Talk answer was played to its end or stopped by him. */
-  async markHeard(id: string): Promise<void> {
-    await db.messages.update(id, { heard: true });
+  /** Says the Mayor's Talk answer was played to its end or stopped by him: on the row in the named account's store,
+   * since the answer may end after he has switched to another. */
+  async markHeard(id: string, accountId = activeAccountDbId()): Promise<void> {
+    await accountDb(accountId).messages.update(id, { heard: true });
   },
 
   async markRead(id: string): Promise<void> {

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { initialTalkLine, busyWords, endTurn, MAX_TALK_FILES, isLateAnswer, talkLine, turnRecords, NO_ANSWER_IN_TIME, type TalkAbout, type TalkLineEvent, type TalkTurn } from '../model/talkLine';
 import { initialTalkScreen, talkScreenReducer } from '../model/talkScreen';
 import { earlierTalks, openTalk } from '../model/talkLog';
+import { activeAccountDbId } from '../data/db';
 import { messagesRepo } from '../data/repositories';
 import { writeBehind } from '../services/deliver';
 import { isPausedOn, isSpeaking, isSupported as canSpeak, pause as pauseSpeaking, restart as restartSpeaking, resume as resumeSpeaking, speak, stop as stopSpeaking, TALK_ANSWER_KEY, whenDone } from '../services/speech';
@@ -105,6 +106,8 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
   const seeded = useRef(fresh);
   // The row of the Mayor's answer the line is speaking, so that playing it can be written down.
   const speakingRow = useRef<string | undefined>(undefined);
+  // The account the line was opened under, where that row is: an answer left paused may end after a switch.
+  const [accountId] = useState(activeAccountDbId);
   useEffect(() => {
     if (stored === undefined || seeded.current) return;
     seeded.current = true;
@@ -197,9 +200,9 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
       leaving.current = true;
       // Whatever ends the answer on another screen (played out, or Stop in the bar) is written on its row, which this screen can no longer do.
       const row = speakingRow.current;
-      if (row !== undefined && !holdingRef.current) whenDone(TALK_ANSWER_KEY, () => writeBehind(messagesRepo.markHeard(row), 'that the answer was heard'));
+      if (row !== undefined && !holdingRef.current) whenDone(TALK_ANSWER_KEY, () => writeBehind(messagesRepo.markHeard(row, accountId), 'that the answer was heard'));
     };
-  }, []);
+  }, [accountId]);
   useEffect(() => {
     if (spoken === undefined) return;
     let current = true;
@@ -248,8 +251,8 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
     const playing = playingNow ? speakingRow.current : undefined;
     const before = wasPlaying.current;
     wasPlaying.current = playing;
-    if (before !== undefined && before !== playing) writeBehind(messagesRepo.markHeard(before), 'that the answer was heard');
-  }, [playingNow]);
+    if (before !== undefined && before !== playing) writeBehind(messagesRepo.markHeard(before, accountId), 'that the answer was heard');
+  }, [playingNow, accountId]);
 
   // An answer that came while he had left the app (Android suspends the voice of a page that is
   // not showing) is told by a notification with no words, and spoken the moment he returns.

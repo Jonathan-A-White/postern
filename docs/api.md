@@ -1057,6 +1057,11 @@ Requests to WhatsOnChain (by the poller and by the `/api/utxos`,
 `/api/balance`, and `/api/broadcast` proxies alike) are paced under its 3
 requests/second limit and retried with exponential backoff on a `429`.
 
+A history read that fails after some of its confirmed pages were read keeps them
+in memory, for less than 5 minutes, per address. The next read of the address
+reads from the newest page until it meets a kept transaction, then goes on from
+the page that failed, so what arrived in between is in the answer.
+
 ## The watchdog
 
 `postern watchdog` (the same binary, first argument `watchdog`) is run once a

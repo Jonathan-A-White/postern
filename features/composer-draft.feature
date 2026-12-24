@@ -96,3 +96,32 @@ Feature: Postern keeps what he is typing, on the phone only (mw-gq6.250)
     When he types "for the first account" and switches account inside the half second
     Then the draft stored for "general" in account 1 is "for the first account"
     And the second account has no draft for "general"
+
+  Scenario: mw-06ggew.68 AC-1: emptying a prefilled box leaves the saved draft he was never shown
+    Given a draft "half a thought" saved for "general"
+    When the composer opens with "/name " already in the box
+    And he empties the box and leaves
+    Then the draft stored for "general" is still "half a thought"
+    When the composer is opened again with no prefill
+    Then the composer holds "half a thought"
+
+  Scenario: mw-06ggew.68 AC-2: his own words over a prefill are his draft, and emptying them removes it
+    Given a draft "half a thought" saved for "general"
+    When the composer opens with "/name " already in the box
+    And he types "my own words" over it and pauses for 500 ms
+    Then the draft stored for "general" is still "my own words"
+    When he empties the box and leaves
+    Then no draft is stored for "general"
+
+  Scenario: mw-06ggew.68: sending an untouched prefill leaves the saved draft he was never shown
+    Given a draft "half a thought" saved for "general"
+    When the composer opens with "/name " already in the box
+    And he sends it as it is and leaves
+    Then the draft stored for "general" is still "half a thought"
+
+  Scenario: mw-06ggew.68 AC-3: a send after an account switch clears the draft of the account the composer was opened in
+    Given the composer of account 1 holds the draft "for the first account"
+    And the second account has a draft "for the second account" for "general"
+    When he switches to the second account and taps Send in the same composer
+    Then account 1 has no draft for "general"
+    And the draft stored for "general" in the second account is "for the second account"

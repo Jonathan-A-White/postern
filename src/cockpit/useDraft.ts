@@ -44,7 +44,9 @@ export function keepFailedWords(key: string, failed: FailedWords, accountId: str
 
 /**
  * Keeps `text` as the draft under `key`. The saved words are put into the box (`setText`) when the
- * composer opens, above whatever is in it by then. A `prefill` (Run on a prompt) is his choice of the moment and is not kept.
+ * composer opens, above whatever is in it by then. A `prefill` (Run on a prompt) is his choice of the moment and is not kept,
+ * and it keeps the saved draft off the screen: an empty box or the untouched prefill never removes a draft he was not shown
+ * (mw-06ggew.68). Words of his own typed over the prefill are the draft from then on.
  * Every write goes to the account that was active when the composer opened.
  * `discard` removes the draft at once: call it when the words have been sent. `resave` writes what the box
  * holds again if the stored draft differs from it: call it when a send failed after a `discard`.
@@ -57,6 +59,8 @@ export function useDraft(key: string, text: string, setText: Dispatch<SetStateAc
   // what is stored now, so an unchanged text writes nothing
   const stored = useRef('');
   const latest = useRef(text);
+  // a prefill keeps the saved draft off the screen until words of his are written over it
+  const unseen = useRef(!!prefill);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
@@ -86,15 +90,19 @@ export function useDraft(key: string, text: string, setText: Dispatch<SetStateAc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  // nothing of his is in the box: it is empty, or holds the prefill as it came
+  const noneOfHis = useCallback((words: string) => !words || words === prefill, [prefill]);
+
   // The one rule for what is written and where, for the timed save and the save on leaving: words already stored and an
-  // untouched prefill are left alone.
+  // untouched prefill are left alone, and so is a draft he has not seen when the box holds nothing of his.
   const save = useCallback(
     (words: string) => {
-      if (words === stored.current || (prefill && words === prefill)) return;
+      if (words === stored.current || (prefill && words === prefill) || (unseen.current && noneOfHis(words))) return;
+      unseen.current = false;
       stored.current = words;
       void draftsRepo.save(key, words, accountId);
     },
-    [key, prefill, accountId],
+    [key, prefill, accountId, noneOfHis],
   );
 
   useEffect(() => {
@@ -118,8 +126,11 @@ export function useDraft(key: string, text: string, setText: Dispatch<SetStateAc
   function discard() {
     clearTimeout(timer.current);
     timer.current = undefined;
+    // sent from a box that never held his draft: it stays
+    if (unseen.current && noneOfHis(latest.current)) return;
+    unseen.current = false;
     stored.current = '';
-    void draftsRepo.clear(key);
+    void draftsRepo.save(key, '', accountId);
   }
 
   function resave() {

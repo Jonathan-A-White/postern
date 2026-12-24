@@ -34,8 +34,4 @@ export const draftsRepo = {
       else await store.settings.delete(key);
     });
   },
-
-  async clear(key: string): Promise<void> {
-    await db.settings.delete(key);
-  },
 };

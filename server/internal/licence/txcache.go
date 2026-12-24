@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Jonathan-A-White/postern/server/internal/chain"
 )
@@ -56,6 +57,114 @@ func (c *TxCache) GetSpender(txid string, vout int) (string, bool, error) {
 		return spends.GetSpender(txid, vout)
 	}
 	return "", false, chain.ErrNoSpendLookup
+}
+
+// Leftovers is what a walk the chain refused partway had already read, the
+// address histories and who spent which output, for the next walk of the same
+// key to go on from. An old "nobody spent it" or an old history hides a
+// revoke, so an answer serves only while it is less than ttl old, counted from
+// when it was asked for. It lives in memory only, and its owner drops it once
+// a walk succeeds. Transactions never change: TxCache keeps those. One walk at
+// a time may use a Leftovers.
+type Leftovers struct {
+	ttl       time.Duration
+	now       func() time.Time
+	histories map[string]readHistory
+	spends    map[outpoint]readSpend
+	oldest    time.Time
+}
+
+type readHistory struct {
+	entries []chain.HistoryEntry
+	at      time.Time
+}
+
+type readSpend struct {
+	spender string
+	spent   bool
+	at      time.Time
+}
+
+// NewLeftovers is an empty Leftovers whose answers serve for ttl on the clock
+// now.
+func NewLeftovers(ttl time.Duration, now func() time.Time) *Leftovers {
+	return &Leftovers{ttl: ttl, now: now, histories: map[string]readHistory{}, spends: map[outpoint]readSpend{}}
+}
+
+// Over is reader for one walk: a history or a spend l holds is answered from
+// it, and one reader answers is kept in l. It is a chain.SpendReader when
+// reader is one.
+func (l *Leftovers) Over(reader Reader) Reader {
+	l.oldest = time.Time{}
+	over := &leftoverReader{Reader: reader, left: l}
+	if spends, ok := reader.(chain.SpendReader); ok {
+		return &leftoverSpendReader{leftoverReader: over, spends: spends}
+	}
+	return over
+}
+
+// Oldest is when the oldest answer the last walk took from l was asked for,
+// zero when it took none: what that walk found is no newer than this.
+func (l *Leftovers) Oldest() time.Time { return l.oldest }
+
+// Expired reports that nothing in l can serve a walk any more.
+func (l *Leftovers) Expired() bool {
+	for _, history := range l.histories {
+		if l.fresh(history.at) {
+			return false
+		}
+	}
+	for _, spend := range l.spends {
+		if l.fresh(spend.at) {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *Leftovers) fresh(at time.Time) bool { return l.now().Sub(at) < l.ttl }
+
+func (l *Leftovers) used(at time.Time) {
+	if l.oldest.IsZero() || at.Before(l.oldest) {
+		l.oldest = at
+	}
+}
+
+type leftoverReader struct {
+	Reader
+	left *Leftovers
+}
+
+func (r *leftoverReader) GetHistory(address string) ([]chain.HistoryEntry, error) {
+	if kept, ok := r.left.histories[address]; ok && r.left.fresh(kept.at) {
+		r.left.used(kept.at)
+		return kept.entries, nil
+	}
+	at := r.left.now()
+	entries, err := r.Reader.GetHistory(address)
+	if err == nil {
+		r.left.histories[address] = readHistory{entries: entries, at: at}
+	}
+	return entries, err
+}
+
+type leftoverSpendReader struct {
+	*leftoverReader
+	spends chain.SpendReader
+}
+
+func (r *leftoverSpendReader) GetSpender(txid string, vout int) (string, bool, error) {
+	key := outpoint{txid, vout}
+	if kept, ok := r.left.spends[key]; ok && r.left.fresh(kept.at) {
+		r.left.used(kept.at)
+		return kept.spender, kept.spent, nil
+	}
+	at := r.left.now()
+	spender, spent, err := r.spends.GetSpender(txid, vout)
+	if err == nil {
+		r.left.spends[key] = readSpend{spender: spender, spent: spent, at: at}
+	}
+	return spender, spent, err
 }
 
 // path is the file for txid, and false for anything but a 64-digit hex txid:

@@ -5,6 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/Jonathan-A-White/postern/server/internal/chain"
 )
 
 // A transaction never changes once it is on chain, so a walk after a restart
@@ -94,5 +97,32 @@ func TestATxidThatIsNotAHashNeverNamesAFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "..", "escape.hex")); err == nil {
 		t.Fatal("a file was written outside the cache directory")
+	}
+}
+
+// What a refused walk read is kept for the next one (mw-ev7oyy.100).
+
+func TestLeftoversLookUpSpendsOnlyOverAReaderThatDoes(t *testing.T) {
+	left := NewLeftovers(time.Minute, time.Now)
+	if _, ok := left.Over(newFakeReader()).(chain.SpendReader); ok {
+		t.Fatal("over a reader with no spend lookup it offers one, so Find would not walk the holder's history")
+	}
+	if _, ok := left.Over(newSpendingReader()).(chain.SpendReader); !ok {
+		t.Fatal("over a reader that looks spends up it offers none")
+	}
+}
+
+func TestLeftoversKeepNoFailedLookup(t *testing.T) {
+	reader := newFakeReader()
+	reader.add(contractMint(newTestKey(t), "postern", "holder"), "address")
+	left := NewLeftovers(time.Minute, time.Now)
+
+	reader.err = errors.New("WhatsOnChain said 429")
+	if _, err := left.Over(reader).GetHistory("address"); err == nil {
+		t.Fatal("GetHistory = nil error, want the refusal")
+	}
+	reader.err = nil
+	if got, err := left.Over(reader).GetHistory("address"); err != nil || len(got) != 1 {
+		t.Fatalf("after the chain recovers: %v, %v; want its history", got, err)
 	}
 }

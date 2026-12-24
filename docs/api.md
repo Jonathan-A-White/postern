@@ -207,6 +207,12 @@ last good answer stands and nothing is asked of the chain for it for the stale g
 and the log says so. A key with no answer meanwhile gets `502` whose `error` names the
 key and what to do (try again, or set `POSTERN_ISSUER_KEY`).
 
+A key with no answer is asked again 30 s after a `429`, and that walk goes on from the
+refused one: the histories and spend answers it read are kept in memory, each for less
+than the 5 minutes an answer is cached, and the answer they lead to is dated from the
+oldest one used. A walk that ends any other way drops them, and a key that has an answer
+is always read anew.
+
 ### Who may do what (`docs/protocol.md` §19)
 
 A proved key is one of three kinds, and each endpoint below admits only some:

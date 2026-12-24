@@ -1,10 +1,15 @@
 package auth
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +17,8 @@ import (
 
 	"github.com/Jonathan-A-White/postern/server/internal/chain"
 	"github.com/Jonathan-A-White/postern/server/internal/licence"
+	"github.com/btcsuite/btcd/btcec/v2"
+	"golang.org/x/crypto/ripemd160" //nolint:staticcheck // Bitcoin/BSV addresses are defined in terms of RIPEMD-160.
 )
 
 // A long-lived key's licence check must not turn into a 502 on every send:
@@ -248,5 +255,375 @@ func TestTheRememberedMintSurvivesARestart(t *testing.T) {
 	waitFor(t, func() bool { return second.calls() == 1 && !restarted.refreshing(key) })
 	if want := []licence.Mint{mint}; !reflect.DeepEqual(second.known[0], want) {
 		t.Fatalf("the restarted checker's first find was told %v, want the kept mint %v", second.known[0], want)
+	}
+}
+
+// mw-ev7oyy.100: a walk the chain ended with a 429 started over from nothing,
+// spent the same budget on the same lookups and was refused at about the same
+// place, so a key with no kept answer stayed refused as long as the limit
+// lasted. What a refused walk read is now there for the next one of that key.
+
+const walkTTL = 5 * time.Minute
+
+// limitedChain is a chain that answers budget calls and then 429s. It records
+// every call it answered.
+type limitedChain struct {
+	mu       sync.Mutex
+	history  map[string][]chain.HistoryEntry
+	txs      map[string]string
+	spends   map[string]string // "txid:vout" -> the spending txid
+	budget   int               // calls still answered; negative: no limit
+	answered []string
+	txErr    error // what reading a transaction the chain lacks fails with
+}
+
+func (l *limitedChain) answer(call string) error {
+	if l.budget == 0 {
+		return rateLimited
+	}
+	l.budget--
+	l.answered = append(l.answered, call)
+	return nil
+}
+
+func (l *limitedChain) GetHistory(address string) ([]chain.HistoryEntry, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.answer("history " + address); err != nil {
+		return nil, err
+	}
+	return append([]chain.HistoryEntry(nil), l.history[address]...), nil
+}
+
+func (l *limitedChain) GetTransactionHex(txid string) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.answer("hex " + txid); err != nil {
+		return "", err
+	}
+	if _, ok := l.txs[txid]; !ok && l.txErr != nil {
+		return "", l.txErr
+	}
+	return l.txs[txid], nil
+}
+
+func (l *limitedChain) GetSpender(txid string, vout int) (string, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	outpoint := fmt.Sprintf("%s:%d", txid, vout)
+	if err := l.answer("spent " + outpoint); err != nil {
+		return "", false, err
+	}
+	spender, spent := l.spends[outpoint]
+	return spender, spent, nil
+}
+
+// allow sets how many calls are answered from now on and forgets the record.
+func (l *limitedChain) allow(budget int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.budget, l.answered = budget, nil
+}
+
+func (l *limitedChain) calls() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.answered...)
+}
+
+// licensedChain is a chain holding one licence the issuer minted for a key and
+// that key has written with twice, so a walk makes several lookups.
+type licensedChain struct {
+	*limitedChain
+	issuer     *btcec.PrivateKey
+	issuerAddr string
+	holder     string // the licensed key, hex
+	mint       string // the mint's txid
+}
+
+func newLicensedChain(t *testing.T) *licensedChain {
+	t.Helper()
+	issuer, err := btcec.NewPrivateKey()
+	if err != nil {
+		t.Fatalf("NewPrivateKey: %v", err)
+	}
+	issuerAddr, err := licence.AddressForPublicKey(hex.EncodeToString(issuer.PubKey().SerializeCompressed()))
+	if err != nil {
+		t.Fatalf("AddressForPublicKey: %v", err)
+	}
+	l := &licensedChain{
+		limitedChain: &limitedChain{history: map[string][]chain.HistoryEntry{}, txs: map[string]string{}, spends: map[string]string{}, budget: -1},
+		issuer:       issuer,
+		issuerAddr:   issuerAddr,
+		holder:       testPubKeyHex(t),
+	}
+	address, err := licence.AddressForPublicKey(l.holder)
+	if err != nil {
+		t.Fatalf("AddressForPublicKey: %v", err)
+	}
+	l.mint = l.issue(0xf1, recordScript("M", `{"collection":"postern","holder":"`+address+`"}`))
+	spent := l.mint
+	for i := 0; i < 2; i++ {
+		write := l.put(rawTx(spent, 0, []byte{0x01, 0x5a}, recordScript("W", fmt.Sprintf(`{"note":%d}`, i))))
+		l.spends[spent+":0"] = write
+		spent = write
+	}
+	return l
+}
+
+// issue puts a transaction the issuer signed, carrying script, in the
+// issuer's history: its input spends an output P2PKH to the issuer's key.
+func (l *licensedChain) issue(n byte, script []byte) string {
+	key := l.issuer.PubKey().SerializeCompressed()
+	sha := sha256.Sum256(key)
+	hash := ripemd160.New()
+	hash.Write(sha[:])
+	lock := append(append([]byte{0x76, 0xa9, 20}, hash.Sum(nil)...), 0x88, 0xac)
+	funding := l.put(rawTx(hex.EncodeToString(bytes.Repeat([]byte{n}, 32)), 0, []byte{0x01, 0x5a}, lock))
+	unlock := append(append([]byte{71}, bytes.Repeat([]byte{0x30}, 71)...), byte(len(key)))
+	txid := l.put(rawTx(funding, 0, append(unlock, key...), script))
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.history[l.issuerAddr] = append(l.history[l.issuerAddr], chain.HistoryEntry{TxHash: txid, Height: 100 + len(l.history[l.issuerAddr])})
+	return txid
+}
+
+// revoke has the issuer revoke the licence.
+func (l *licensedChain) revoke() {
+	l.issue(0xe1, recordScript("W", `{"kind":"revoke","origin":"`+l.mint+`:0"}`))
+}
+
+// put records a raw transaction under its txid.
+func (l *licensedChain) put(raw []byte) string {
+	first := sha256.Sum256(raw)
+	second := sha256.Sum256(first[:])
+	slices.Reverse(second[:])
+	txid := hex.EncodeToString(second[:])
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.txs[txid] = hex.EncodeToString(raw)
+	return txid
+}
+
+// rawTx is a transaction of one input and one 1-sat output, scripts under
+// 253 bytes.
+func rawTx(prevTxid string, vout uint32, unlock, lock []byte) []byte {
+	prev, err := hex.DecodeString(prevTxid)
+	if err != nil {
+		panic(err)
+	}
+	slices.Reverse(prev)
+	raw := binary.LittleEndian.AppendUint32(nil, 1)
+	raw = append(append(raw, 1), prev...)
+	raw = binary.LittleEndian.AppendUint32(raw, vout)
+	raw = append(append(raw, byte(len(unlock))), unlock...)
+	raw = binary.LittleEndian.AppendUint32(raw, 0xffffffff)
+	raw = binary.LittleEndian.AppendUint64(append(raw, 1), 1)
+	raw = append(append(raw, byte(len(lock))), lock...)
+	return binary.LittleEndian.AppendUint32(raw, 0)
+}
+
+// recordScript is a typed record's script: OP_FALSE OP_RETURN <'nftgate'>
+// <0x02> <type> <empty manifest> <payload>.
+func recordScript(recordType, payload string) []byte {
+	script := []byte{0x00, 0x6a}
+	for _, data := range [][]byte{[]byte("nftgate"), {0x02}, []byte(recordType), {0x00}, []byte(payload)} {
+		if len(data) >= 0x4c {
+			script = append(script, 0x4c)
+		}
+		script = append(append(script, byte(len(data))), data...)
+	}
+	return script
+}
+
+// checker is the backend's: the real walk over a TxCache.
+func (l *licensedChain) checker(t *testing.T, clock *fakeClock) *CachedChecker {
+	t.Helper()
+	checker := NewCachedChecker(licence.NewTxCache(l, t.TempDir()), walkTTL,
+		WithRule(licence.Rule{IssuerKey: hex.EncodeToString(l.issuer.PubKey().SerializeCompressed())}),
+		WithCheckerClock(clock.Now))
+	settle(t, checker)
+	return checker
+}
+
+// refused asks for the key's licence with only budget calls answered and wants
+// the walk ended by the 429.
+func (l *licensedChain) refused(t *testing.T, checker *CachedChecker, budget int) {
+	t.Helper()
+	l.allow(budget)
+	if got, err := checker.HeldCollections(l.holder); !isRateLimited(err) {
+		t.Fatalf("a walk allowed %d calls = %v, %v; want the 429", budget, got, err)
+	}
+}
+
+// wholeWalk is every lookup a walk of the key makes with nothing to go on.
+func (l *licensedChain) wholeWalk(t *testing.T) []string {
+	t.Helper()
+	l.allow(-1)
+	clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+	got, err := l.checker(t, clock).HeldCollections(l.holder)
+	if err != nil || !reflect.DeepEqual(got, []string{"postern"}) {
+		t.Fatalf("an unlimited walk = %v, %v; want [postern]", got, err)
+	}
+	return l.calls()
+}
+
+func TestAWalkAfterARefusedOneMakesOnlyTheCallsItHadNotFinished(t *testing.T) {
+	ledger := newLicensedChain(t)
+	whole := ledger.wholeWalk(t)
+
+	for budget := 1; budget < len(whole); budget++ {
+		clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+		checker := ledger.checker(t, clock)
+		ledger.refused(t, checker, budget)
+		finished := ledger.calls()
+
+		clock.Advance(ColdRateLimitBackoff + time.Second)
+		ledger.allow(-1)
+		got, err := checker.HeldCollections(ledger.holder)
+		if err != nil || !reflect.DeepEqual(got, []string{"postern"}) {
+			t.Fatalf("after %d calls then a 429, the next walk = %v, %v; want [postern]", budget, got, err)
+		}
+		if all := append(finished, ledger.calls()...); !reflect.DeepEqual(all, whole) {
+			t.Fatalf("refused after %d calls, the two walks asked\n%q\nwant each of one walk's calls once\n%q", budget, all, whole)
+		}
+	}
+}
+
+// Each walk here is refused after two calls, as a limit that lasts does.
+func TestAKeyRefusedAgainAndAgainGetsItsAnswer(t *testing.T) {
+	ledger := newLicensedChain(t)
+	whole := ledger.wholeWalk(t)
+	clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+	checker := ledger.checker(t, clock)
+
+	var all []string
+	for walk := 1; walk <= len(whole); walk++ {
+		ledger.allow(2)
+		got, err := checker.HeldCollections(ledger.holder)
+		all = append(all, ledger.calls()...)
+		if err == nil {
+			if !reflect.DeepEqual(got, []string{"postern"}) || !reflect.DeepEqual(all, whole) {
+				t.Fatalf("answer %v after asking\n%q\nwant [postern] after\n%q", got, all, whole)
+			}
+			return
+		}
+		clock.Advance(ColdRateLimitBackoff + time.Second)
+	}
+	t.Fatalf("no answer after %d walks of two calls each", len(whole))
+}
+
+func TestALeftOverLookupOlderThanTheTTLIsAskedAgain(t *testing.T) {
+	ledger := newLicensedChain(t)
+	whole := ledger.wholeWalk(t)
+	clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+	checker := ledger.checker(t, clock)
+	ledger.refused(t, checker, len(whole)-1)
+
+	clock.Advance(walkTTL)
+	ledger.allow(-1)
+	if _, err := checker.HeldCollections(ledger.holder); err != nil {
+		t.Fatalf("the next walk: %v", err)
+	}
+	// A transaction never changes, so only the histories and spends are asked again.
+	want := slices.DeleteFunc(slices.Clone(whole[:len(whole)-1]), func(call string) bool { return strings.HasPrefix(call, "hex ") })
+	want = append(want, whole[len(whole)-1])
+	if got := ledger.calls(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a walk a TTL after the refused one asked\n%q\nwant\n%q", got, want)
+	}
+}
+
+// The answer a resumed walk gives rests on lookups made before it, so it is as
+// old as the oldest of them, not as new as the walk's end.
+func TestAResumedWalksAnswerIsAsOldAsTheOldestLookupItUsed(t *testing.T) {
+	ledger := newLicensedChain(t)
+	whole := ledger.wholeWalk(t)
+	clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+	checker := ledger.checker(t, clock)
+	ledger.refused(t, checker, len(whole)-1)
+
+	clock.Advance(walkTTL - time.Minute)
+	ledger.allow(-1)
+	if _, err := checker.HeldCollections(ledger.holder); err != nil {
+		t.Fatalf("the resumed walk: %v", err)
+	}
+	ledger.revoke()
+	clock.Advance(time.Minute) // a TTL after the history was read
+	ledger.allow(-1)
+	if _, err := checker.HeldCollections(ledger.holder); err != nil {
+		t.Fatalf("the ask that refreshes: %v", err)
+	}
+	checker.Wait()
+	if got, err := checker.HeldCollections(ledger.holder); err != nil || len(got) != 0 {
+		t.Fatalf("after the refresh = %v, %v; want the revoked licence refused", got, err)
+	}
+}
+
+// Only a 429 leaves lookups behind: a walk that fails any other way may have
+// read something wrong, and the next one starts over.
+func TestAWalkThatFailsOtherThanByA429LeavesNothingBehind(t *testing.T) {
+	ledger := newLicensedChain(t)
+	whole := ledger.wholeWalk(t)
+	clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+	checker := ledger.checker(t, clock)
+	last := 0 // the last write's spend lookup, which the refused walk does not reach
+	var outpoint string
+	for i, call := range whole {
+		if asked, ok := strings.CutPrefix(call, "spent "); ok {
+			last, outpoint = i, asked
+		}
+	}
+	ledger.refused(t, checker, last)
+
+	clock.Advance(ColdRateLimitBackoff + time.Second)
+	ledger.spends[outpoint] = strings.Repeat("ee", 32) // a spender the chain cannot serve: not a transaction
+	ledger.allow(-1)
+	ledger.txErr = errors.New("WhatsOnChain said 503")
+	if _, err := checker.HeldCollections(ledger.holder); err == nil {
+		t.Fatal("the failing walk succeeded")
+	}
+	delete(ledger.spends, outpoint)
+	ledger.txErr = nil
+
+	ledger.allow(-1)
+	if _, err := checker.HeldCollections(ledger.holder); err != nil {
+		t.Fatalf("the walk after it: %v", err)
+	}
+	if calls := ledger.calls(); !slices.Contains(calls, "history "+ledger.issuerAddr) {
+		t.Fatalf("the walk after it asked %q; want the history read anew", calls)
+	}
+}
+
+func TestALicenceRevokedAfterASuccessfulWalkIsRefusedAtTheNextRefresh(t *testing.T) {
+	ledger := newLicensedChain(t)
+	whole := ledger.wholeWalk(t)
+	clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
+	checker := ledger.checker(t, clock)
+
+	// An earlier walk refused, the next one succeeds, then a refresh refused
+	// at its last lookup: what either refused walk read is from before the revoke.
+	ledger.refused(t, checker, len(whole)-1)
+	clock.Advance(ColdRateLimitBackoff + time.Second)
+	ledger.allow(-1)
+	if got, err := checker.HeldCollections(ledger.holder); err != nil || !reflect.DeepEqual(got, []string{"postern"}) {
+		t.Fatalf("the walk that succeeds = %v, %v; want [postern]", got, err)
+	}
+	clock.Advance(walkTTL)
+	ledger.allow(1)
+	if _, err := checker.HeldCollections(ledger.holder); err != nil {
+		t.Fatalf("the ask whose refresh is refused: %v", err)
+	}
+	checker.Wait()
+
+	ledger.revoke()
+	clock.Advance(DefaultStaleGrace) // the backoff is over
+	ledger.allow(-1)
+	got, err := checker.HeldCollections(ledger.holder)
+	checker.Wait()
+	if err != nil || len(got) != 0 {
+		t.Fatalf("the next refresh = %v, %v; want the revoked licence refused", got, err)
+	}
+	if calls := ledger.calls(); !slices.Contains(calls, "history "+ledger.issuerAddr) {
+		t.Fatalf("the next refresh asked %q; want the issuer's history read anew", calls)
 	}
 }

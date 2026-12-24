@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -151,6 +152,95 @@ func TestPollOnceReadsAWholeBacklogOfSeveralPages(t *testing.T) {
 	records, _ := store.Since(0)
 	if len(records) != 200 || records[0].TxID != anchor.txids[800] || records[199].TxID != anchor.txids[999] {
 		t.Fatalf("records = %d (first %v), want the 200 new ones, oldest first", len(records), records[0].TxID)
+	}
+}
+
+// storedTxids is the store's transactions in the order their records went in.
+func storedTxids(store *index.Store) []string {
+	records, _ := store.Since(0)
+	txids := []string{}
+	for _, rec := range records {
+		txids = append(txids, rec.TxID)
+	}
+	return txids
+}
+
+// messageHex is a raw transaction carrying one message record.
+func messageHex(txid string) string {
+	return buildRawTx([][]byte{buildRecordScript(1, []byte(`{"kind":"msg","ciphertext":"`+txid+`"}`))})
+}
+
+// Retries the walk does not meet again are indexed by height, the unconfirmed
+// after every confirmed one and equal heights in the order they first failed,
+// all of them ahead of the walk's own (mw-ev7oyy.103).
+func TestRetriesOutsideTheWalkAreTakenByHeight(t *testing.T) {
+	failing := []chain.HistoryEntry{
+		{TxHash: "mempool-z", Height: 0},
+		{TxHash: "h105", Height: 105},
+		{TxHash: "h103-z", Height: 103},
+		{TxHash: "h101", Height: 101},
+		{TxHash: "h103-a", Height: 103},
+		{TxHash: "h104", Height: 104},
+		{TxHash: "h102", Height: 102},
+		{TxHash: "mempool-a", Height: 0},
+	}
+	reader := &fakeReader{history: failing, txHex: map[string]string{}} // no hex: each fails
+	store := openStore(t)
+	p := New(reader, store, "mAnchor")
+
+	if err := p.PollOnce(); err == nil {
+		t.Fatal("PollOnce succeeded, want every transaction to fail")
+	}
+	if got := storedTxids(store); len(got) != 0 {
+		t.Fatalf("records after a poll where all failed = %v, want none", got)
+	}
+
+	for _, entry := range failing {
+		reader.txHex[entry.TxHash] = messageHex(entry.TxHash)
+	}
+	reader.history = []chain.HistoryEntry{{TxHash: "new", Height: 100}}
+	reader.txHex["new"] = messageHex("new")
+	if err := p.PollOnce(); err != nil {
+		t.Fatalf("second PollOnce: %v", err)
+	}
+
+	want := []string{"h101", "h102", "h103-z", "h103-a", "h104", "h105", "mempool-z", "mempool-a", "new"}
+	if got := storedTxids(store); !slices.Equal(got, want) {
+		t.Fatalf("records = %v, want %v", got, want)
+	}
+}
+
+// A transaction that fails again keeps the place its first failure gave it,
+// at the latest height the walk read for it.
+func TestARetryThatFailsAgainKeepsItsFirstPlace(t *testing.T) {
+	reader := &fakeReader{txHex: map[string]string{}}
+	store := openStore(t)
+	p := New(reader, store, "mAnchor")
+
+	for _, history := range [][]chain.HistoryEntry{
+		{{TxHash: "first", Height: 0}},
+		{{TxHash: "second", Height: 200}},
+		{{TxHash: "first", Height: 200}}, // confirmed since, and fails again
+	} {
+		reader.history = history
+		if err := p.PollOnce(); err == nil {
+			t.Fatalf("PollOnce of %v succeeded, want a failure", history)
+		}
+	}
+
+	reader.history = nil
+	reader.txHex["first"] = messageHex("first")
+	reader.txHex["second"] = messageHex("second")
+	if err := p.PollOnce(); err != nil {
+		t.Fatalf("last PollOnce: %v", err)
+	}
+
+	records, _ := store.Since(0)
+	if got, want := storedTxids(store), []string{"first", "second"}; !slices.Equal(got, want) {
+		t.Fatalf("records = %v, want %v", got, want)
+	}
+	if records[0].Height != 200 {
+		t.Fatalf("height of the retry = %d, want 200", records[0].Height)
 	}
 }
 

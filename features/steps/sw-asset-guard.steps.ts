@@ -12,6 +12,7 @@ let worker: WorkerHarness;
 let store: Map<string, Response>;
 let fetchImpl: ReturnType<typeof vi.fn>;
 let answer: Response | undefined;
+let outcome: 'waiting' | 'done' | 'failed';
 
 function precacheHolds(stylesheet: Response): void {
   store = new Map([[URL_OF_CSS, stylesheet]]);
@@ -26,6 +27,24 @@ function precacheHolds(stylesheet: Response): void {
   vi.stubGlobal('fetch', fetchImpl);
 }
 
+/** A network whose answer never begins: like the real fetch, it settles only when its signal is aborted. */
+function neverAnswers(): void {
+  fetchImpl = vi.fn(
+    (_: unknown, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))),
+  );
+  vi.stubGlobal('fetch', fetchImpl);
+}
+
+async function after30Seconds(start: () => Promise<unknown>): Promise<void> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  void start().then(
+    () => (outcome = 'done'),
+    () => (outcome = 'failed'),
+  );
+  await vi.advanceTimersByTimeAsync(30_000);
+}
+
 const feature = await loadFeature('features/sw-asset-guard.feature');
 
 describeFeature(feature, ({ BeforeEachScenario, AfterEachScenario, Scenario }) => {
@@ -35,8 +54,10 @@ describeFeature(feature, ({ BeforeEachScenario, AfterEachScenario, Scenario }) =
   BeforeEachScenario(async () => {
     worker = await loadWorker();
     answer = undefined;
+    outcome = 'waiting';
   });
   AfterEachScenario(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -65,6 +86,29 @@ describeFeature(feature, ({ BeforeEachScenario, AfterEachScenario, Scenario }) =
     Then('it gets text/css from the network', () => {
       expect(fetchImpl).toHaveBeenCalledTimes(1);
       expect(answer?.headers.get('Content-Type')).toBe('text/css');
+    });
+  });
+
+  Scenario('mw-mr4xgrw.118: a request for a stylesheet the network never begins to answer is given up after 30 seconds', ({ Given, When, Then }) => {
+    Given("the phone's precache holds no stylesheet and the network never answers", () => {
+      precacheHolds(asCss());
+      store.clear();
+      neverAnswers();
+    });
+    When('the page asks for the stylesheet and 30 seconds pass', () => after30Seconds(() => worker.fetch(URL_OF_CSS)));
+    Then('the request has failed', () => {
+      expect(outcome).toBe('failed');
+    });
+  });
+
+  Scenario('mw-mr4xgrw.118 AC-2: activating is not held by a stylesheet the network never begins to answer', ({ Given, When, Then }) => {
+    Given("the phone's precache holds a stylesheet that is really the app page and the network never answers", () => {
+      precacheHolds(asHtml());
+      neverAnswers();
+    });
+    When('the worker activates and 30 seconds pass', () => after30Seconds(() => worker.activate()));
+    Then('the worker has finished activating', () => {
+      expect(outcome).toBe('done');
     });
   });
 });

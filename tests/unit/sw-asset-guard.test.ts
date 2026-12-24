@@ -42,8 +42,30 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+/** A fetch whose answer never begins: like the real one, it settles only when its signal is aborted. */
+const silence = (init?: RequestInit) =>
+  new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+
+/** A stylesheet whose headers are here at once and whose body takes `ms`; aborting the fetch breaks the body, as it does in a browser. */
+function slowBody(ms: number, init?: RequestInit): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const timer = setTimeout(() => {
+        controller.enqueue(new TextEncoder().encode('body{color:#eee}'));
+        controller.close();
+      }, ms);
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        controller.error(new DOMException('aborted', 'AbortError'));
+      });
+    },
+  });
+  return new Response(body, { headers: { 'Content-Type': 'text/css' } });
+}
 
 describe('the worker on activate', () => {
   it('deletes a precached .css that is text/html and fetches it from the network again', async () => {
@@ -140,5 +162,52 @@ describe('the worker answering a .css or .js request', () => {
     expect(await worker.fetch(`${ORIGIN}/?v=needs`)).toBeUndefined();
     expect(await worker.fetch(`${ORIGIN}/api/view`)).toBeUndefined();
     expect(await worker.fetch('https://elsewhere.example/assets/x.css')).toBeUndefined();
+  });
+});
+
+describe('a network answer that does not begin (mw-mr4xgrw.118)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  it('gives up a request for a .css the precache does not hold after 30 s, as a failed fetch', async () => {
+    vi.stubGlobal('caches', fakeCaches({}).storage);
+    vi.stubGlobal('fetch', vi.fn((_: unknown, init?: RequestInit) => silence(init)));
+
+    let outcome = 'waiting';
+    void worker.fetch(`${ORIGIN}/assets/new.css`).then(
+      () => (outcome = 'answered'),
+      () => (outcome = 'failed'),
+    );
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(outcome).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toBe('failed');
+  });
+
+  it('on activate gives up the file that never answers after 30 s and goes on to the next', async () => {
+    const fake = fakeCaches({ [`${ORIGIN}/assets/x.css`]: html(), [`${ORIGIN}/assets/y.js`]: html() });
+    vi.stubGlobal('caches', fake.storage);
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => (url.endsWith('.css') ? silence(init) : js()));
+    vi.stubGlobal('fetch', fetchImpl);
+
+    let activated = false;
+    void worker.activate().then(() => (activated = true));
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(activated).toBe(true);
+    expect(fake.store.has(`${ORIGIN}/assets/x.css`)).toBe(false);
+    expect(fake.store.get(`${ORIGIN}/assets/y.js`)?.headers.get('Content-Type')).toBe('text/javascript');
+  });
+
+  it('serves an answer whose headers came in time, however slow its body is', async () => {
+    vi.stubGlobal('caches', fakeCaches({}).storage);
+    vi.stubGlobal('fetch', vi.fn(async (_: unknown, init?: RequestInit) => slowBody(120_000, init)));
+
+    const answer = await worker.fetch(`${ORIGIN}/assets/new.css`);
+    let text: string | undefined;
+    void answer?.text().then((t) => (text = t));
+    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.waitFor(() => expect(text).toBe('body{color:#eee}'));
   });
 });

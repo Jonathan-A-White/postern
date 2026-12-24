@@ -14,3 +14,13 @@ Feature: A poisoned precache cannot leave the phone unstyled (mw-j0f2d.41)
     Given the phone's precache holds a stylesheet that is really the app page
     When the page asks for the stylesheet
     Then it gets text/css from the network
+
+  Scenario: mw-mr4xgrw.118: a request for a stylesheet the network never begins to answer is given up after 30 seconds
+    Given the phone's precache holds no stylesheet and the network never answers
+    When the page asks for the stylesheet and 30 seconds pass
+    Then the request has failed
+
+  Scenario: mw-mr4xgrw.118 AC-2: activating is not held by a stylesheet the network never begins to answer
+    Given the phone's precache holds a stylesheet that is really the app page and the network never answers
+    When the worker activates and 30 seconds pass
+    Then the worker has finished activating

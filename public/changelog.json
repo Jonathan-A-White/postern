@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.181",
+    "date": "2026-12-24",
+    "story": "mw-06ggew.77",
+    "kind": "fixed",
+    "text": "A licence, key, file or filter change that fails is now said, even if you have already left the screen."
+  },
+  {
     "version": "0.8.179",
     "date": "2026-12-24",
     "story": "mw-06ggew.82",

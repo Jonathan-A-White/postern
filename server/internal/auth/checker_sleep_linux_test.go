@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Jonathan-A-White/postern/server/internal/chain"
 	"github.com/Jonathan-A-White/postern/server/internal/hostclock/hostclocktest"
 	"github.com/Jonathan-A-White/postern/server/internal/licence"
 )
@@ -134,13 +136,9 @@ func TestAKeptLicenceAnswerAgesAcrossASuspend(t *testing.T) {
 		checker = NewCachedChecker(licence.NewTxCache(ledger, t.TempDir()), walkTTL,
 			WithRule(licence.Rule{IssuerKey: hex.EncodeToString(ledger.issuer.PubKey().SerializeCompressed())}))
 		settle(t, checker)
-		// ages are the checker's own; only its wall moves, past the backoff
-		wall := time.Now()
-		checker.now = func() time.Time { return wall }
 
 		ledger.refused(t, checker, len(whole)-1)
-		sleep(asleep)
-		wall = wall.Add(ColdRateLimitBackoff + time.Second)
+		sleep(asleep) // asleep is past the 429's backoff too
 		ledger.allow(-1)
 		if _, err := checker.HeldCollections(ledger.holder); err != nil {
 			t.Fatal(err)
@@ -179,5 +177,89 @@ func TestAKeptLicenceAnswerAgesAcrossASuspend(t *testing.T) {
 		if got, want := changing(finished), changing(whole); got != want {
 			t.Fatalf("after the ttl asleep the walk asked %d of %d histories and spends, want all of them anew", got, want)
 		}
+	})
+}
+
+// mw-06ggew.105: a backoff's end was a time read from a clock that stops while
+// a Linux host is suspended, so it was still running at the wake, and the kept
+// answer of a licence revoked meanwhile was served past ttl plus grace.
+func TestABackoffCountsASuspend(t *testing.T) {
+	// backedOff is a checker on a host the test can put to sleep, walking by
+	// answers in turn.
+	backedOff := func(t *testing.T, answers ...walkAnswer) (*CachedChecker, *walkScript, string, func(time.Duration)) {
+		t.Helper()
+		sleep := hostclocktest.Kernel(t)
+		script := &walkScript{answers: answers}
+		checker := NewCachedChecker(&countingReader{}, time.Minute, withWalk(script.walk))
+		settle(t, checker)
+		return checker, script, testPubKeyHex(t), sleep
+	}
+	held := walkAnswer{collections: []string{"postern"}}
+	revoked := walkAnswer{}
+	refused := walkAnswer{err: rateLimited}
+	tooLong := walkAnswer{err: &chain.HistoryTooLongError{Address: "mnSCD84w", Pages: 200}}
+	ask := func(t *testing.T, checker *CachedChecker, script *walkScript, key string, want []string, walks int32) {
+		t.Helper()
+		got, err := checker.HeldCollections(key)
+		checker.Wait()
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("= %v, %v; want %v", got, err, want)
+		}
+		if n := script.calls.Load(); n != walks {
+			t.Fatalf("walks = %d, want %d", n, walks)
+		}
+	}
+
+	t.Run("a kept answer past ttl plus grace asleep is asked for again", func(t *testing.T) {
+		checker, script, key, sleep := backedOff(t, held, refused, revoked)
+		ask(t, checker, script, key, held.collections, 1)
+		sleep(2 * time.Minute)
+		ask(t, checker, script, key, held.collections, 2) // served, and the refresh is refused
+		ask(t, checker, script, key, held.collections, 2) // awake, inside the backoff: nothing asked
+		sleep(time.Minute + DefaultStaleGrace + time.Second)
+		ask(t, checker, script, key, nil, 3)
+	})
+
+	t.Run("an answer kept for a history too long is refreshed after the sleep", func(t *testing.T) {
+		checker, script, key, sleep := backedOff(t, held, tooLong, revoked)
+		ask(t, checker, script, key, held.collections, 1)
+		sleep(2 * time.Minute)
+		ask(t, checker, script, key, held.collections, 2)
+		ask(t, checker, script, key, held.collections, 2)
+		sleep(DefaultStaleGrace + time.Second)
+		ask(t, checker, script, key, held.collections, 3) // kept: served while the refresh runs
+		ask(t, checker, script, key, nil, 3)
+	})
+
+	t.Run("a key with no answer is asked for again", func(t *testing.T) {
+		checker, script, key, sleep := backedOff(t, refused, held)
+		if _, err := checker.HeldCollections(key); !isRateLimited(err) {
+			t.Fatalf("err = %v, want the 429", err)
+		}
+		if _, err := checker.HeldCollections(key); !isRateLimited(err) || script.calls.Load() != 1 {
+			t.Fatalf("awake, inside the backoff: err = %v after %d walks, want the 429 replayed", err, script.calls.Load())
+		}
+		sleep(ColdRateLimitBackoff + time.Second)
+		ask(t, checker, script, key, held.collections, 2)
+	})
+
+	t.Run("an ask that never waits starts a walk for it again", func(t *testing.T) {
+		checker, script, key, sleep := backedOff(t, refused, held)
+		if _, err := checker.HeldCollections(key); !isRateLimited(err) {
+			t.Fatalf("err = %v, want the 429", err)
+		}
+		cached := func(walks int32) {
+			t.Helper()
+			if got, ok := checker.CachedCollections(key); ok {
+				t.Fatalf("= %v, want no answer yet", got)
+			}
+			checker.Wait()
+			if n := script.calls.Load(); n != walks {
+				t.Fatalf("walks = %d, want %d", n, walks)
+			}
+		}
+		cached(1)
+		sleep(ColdRateLimitBackoff + time.Second)
+		cached(2)
 	})
 }

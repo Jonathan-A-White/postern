@@ -56,7 +56,7 @@ type walkCall struct {
 // until, and the answer it has stands meanwhile, however old. err is what the
 // caller of a key with no answer is told.
 type backoff struct {
-	until time.Time
+	until time.Duration // on CachedChecker.elapsed, so a sleep of the host uses it up
 	err   error
 }
 
@@ -87,9 +87,10 @@ type CachedChecker struct {
 	rule   licence.Rule
 	ttl    time.Duration
 	grace  time.Duration
-	now    func() time.Time // the wall clock: what is kept on disk, and the backoffs
-	// elapsed is what the age of an answer read in this life is counted by: it
-	// includes the time the host was asleep and no wall step moves it.
+	now    func() time.Time // the wall clock: what is kept on disk
+	// elapsed is what the backoffs and the age of an answer read in this life are
+	// counted by: it includes the time the host was asleep and no wall step moves
+	// it.
 	elapsed func() time.Duration
 	find    func(reader licence.Reader, address string, remembered []licence.Mint) (licence.Result, error)
 
@@ -114,8 +115,8 @@ type CachedCheckerOption func(*CachedChecker)
 
 // WithCheckerClock overrides the clock a CachedChecker uses to stamp and
 // check its cache entries' age, so tests can control time without sleeping.
-// Every step of now is a step of the ages too; without it they are counted by
-// hostclock.Elapsed, which a step of the wall clock does not move.
+// Every step of now is a step of the ages and backoffs too; without it they are
+// counted by hostclock.Elapsed, which a step of the wall clock does not move.
 func WithCheckerClock(now func() time.Time) CachedCheckerOption {
 	return func(c *CachedChecker) {
 		began := now()
@@ -219,7 +220,7 @@ func (c *CachedChecker) HeldCollections(pubKeyHex string) ([]string, error) {
 		}
 		return collections, nil
 	}
-	if wait, backed := c.backoffs[pubKeyHex]; backed && c.now().Before(wait.until) {
+	if wait, backed := c.backedOffLocked(pubKeyHex); backed {
 		c.mu.Unlock()
 		return nil, wait.err // no retry inside the backoff, to a chain that said not now
 	}
@@ -243,7 +244,7 @@ func (c *CachedChecker) CachedCollections(pubKeyHex string) ([]string, bool) {
 
 	c.mu.Lock()
 	collections, ok, refresh := c.servedLocked(pubKeyHex, address)
-	if wait, backed := c.backoffs[pubKeyHex]; !ok && !(backed && c.now().Before(wait.until)) {
+	if _, backed := c.backedOffLocked(pubKeyHex); !ok && !backed {
 		if call, started := c.startWalkLocked(pubKeyHex, address); started {
 			refresh = call
 		}
@@ -270,9 +271,7 @@ func (c *CachedChecker) servedLocked(key, address string) (collections []string,
 	if age < c.ttl && !entry.restored {
 		return entry.collections, true, nil
 	}
-	wait, backed := c.backoffs[key]
-	backed = backed && c.now().Before(wait.until)
-	if backed {
+	if _, backed := c.backedOffLocked(key); backed {
 		return entry.collections, true, nil // the chain said not now: serve what we have, ask nothing
 	}
 	if age < c.ttl+c.grace || (entry.restored && age < RestoredMaxAge) || entry.kept {
@@ -283,6 +282,13 @@ func (c *CachedChecker) servedLocked(key, address string) (collections []string,
 	}
 	delete(c.cache, key) // past the grace: not to be trusted
 	return nil, false, nil
+}
+
+// backedOffLocked is key's backoff and whether it is still running. c.mu must
+// be held.
+func (c *CachedChecker) backedOffLocked(key string) (backoff, bool) {
+	wait, ok := c.backoffs[key]
+	return wait, ok && c.elapsed() < wait.until
 }
 
 // ageLocked is how old entry's answer is. One read in this life is counted on
@@ -358,12 +364,12 @@ func (c *CachedChecker) run(key, address string, call *walkCall) {
 		if _, ok := c.cache[key]; !ok {
 			wait = ColdRateLimitBackoff
 		}
-		c.backoffs[key] = backoff{until: c.now().Add(wait), err: err}
+		c.backoffs[key] = backoff{until: c.elapsed() + wait, err: err}
 		if left != nil {
 			c.leftovers[key] = left
 		}
 	case isHistoryTooLong(err):
-		c.backoffs[key] = backoff{until: c.now().Add(c.grace), err: err}
+		c.backoffs[key] = backoff{until: c.elapsed() + c.grace, err: err}
 		if entry, ok := c.cache[key]; ok && !entry.kept {
 			entry.kept = true
 			c.cache[key] = entry

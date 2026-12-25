@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.183
+_2026-12-25_
+- Fixed: a licence or message that has gone out is no longer called failed when your phone cannot save its own note of it.
+
 ## 0.8.182
 _2026-12-25_
 - Fixed: Switching accounts now stops whatever is being read aloud, so one account's words are no longer read or offered under another.

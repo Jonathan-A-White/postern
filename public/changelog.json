@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.182",
+    "date": "2026-12-25",
+    "story": "mw-06ggew.85",
+    "kind": "fixed",
+    "text": "Switching accounts now stops whatever is being read aloud, so one account's words are no longer read or offered under another."
+  },
+  {
     "version": "0.8.181",
     "date": "2026-12-24",
     "story": "mw-06ggew.77",

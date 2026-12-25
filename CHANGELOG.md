@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.182
+_2026-12-25_
+- Fixed: Switching accounts now stops whatever is being read aloud, so one account's words are no longer read or offered under another.
+
 ## 0.8.181
 _2026-12-24_
 - Fixed: A licence, key, file or filter change that fails is now said, even if you have already left the screen.

@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.191
+_2026-12-25_
+- Fixed: When the chain service is too busy, Postern now carries on reading where it stopped instead of starting again.
+
 ## 0.8.190
 _2026-12-25_
 - Fixed: When the phone cannot save a setting, an archived channel or a draft, the app now says so instead of staying silent.

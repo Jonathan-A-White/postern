@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.191",
+    "date": "2026-12-25",
+    "story": "mw-ev7oyy.104",
+    "kind": "fixed",
+    "text": "When the chain service is too busy, Postern now carries on reading where it stopped instead of starting again."
+  },
+  {
     "version": "0.8.190",
     "date": "2026-12-25",
     "story": "mw-06ggew.97",

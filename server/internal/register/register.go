@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Jonathan-A-White/postern/server/internal/auth"
+	"github.com/Jonathan-A-White/postern/server/internal/hostclock"
 	"github.com/Jonathan-A-White/postern/server/internal/licence"
 )
 
@@ -136,8 +137,16 @@ type Option func(*Service)
 // ErrClosed.
 func WithVerifier(v Verifier) Option { return func(s *Service) { s.verifier = v } }
 
-// WithClock sets the clock, for tests.
-func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+// WithClock sets the clock, for tests. Every step of now is a step of a
+// pending registration's ten minutes too; without it they are counted by
+// hostclock.Elapsed, which a step of the wall clock does not move.
+func WithClock(now func() time.Time) Option {
+	return func(s *Service) {
+		began := now()
+		s.now = now
+		s.elapsed = func() time.Duration { return now().Sub(began) }
+	}
+}
 
 // WithLimits sets the per-IP starts and confirms an hour; a value under 1
 // keeps the default.
@@ -174,8 +183,11 @@ func WithSendLimits(perDestinationHour, perDestinationDay, perHour int) Option {
 type Service struct {
 	verifier Verifier
 	issuer   LicenceIssuer
-	now      func() time.Time
-	key      []byte
+	now      func() time.Time // the wall clock: the people's stamps and the limits
+	// elapsed is what a pending registration's age is counted by: it includes
+	// the time the host was asleep and no wall step moves it.
+	elapsed func() time.Duration
+	key     []byte
 
 	// changing serialises what changes a person and may touch the chain
 	// (a join that issues, a removal that revokes), so a person cannot change
@@ -202,7 +214,7 @@ type pending struct {
 	email   string // normalised; in memory only
 	phone   string // E.164; in memory only
 	key     string
-	expires time.Time
+	expires time.Duration // on Service.elapsed
 
 	emailOK, phoneOK bool
 	tries            int
@@ -214,6 +226,7 @@ type pending struct {
 func Open(dir string, opts ...Option) (*Service, error) {
 	s := &Service{
 		now:      time.Now,
+		elapsed:  hostclock.Elapsed,
 		starts:   newLimiter(DefaultStartsPerHour),
 		confirms: newLimiter(DefaultConfirmsPerHour),
 		pending:  map[string]*pending{},
@@ -326,9 +339,9 @@ func (s *Service) Start(ctx context.Context, email, phone, deviceKey string) (st
 	// Start answers it, so the registration cannot be confirmed before its
 	// codes are sent.
 	s.mu.Lock()
-	now := s.now()
+	now, elapsed := s.now(), s.elapsed()
 	for k, p := range s.pending {
-		if now.After(p.expires) {
+		if elapsed > p.expires {
 			delete(s.pending, k)
 		}
 	}
@@ -336,7 +349,7 @@ func (s *Service) Start(ctx context.Context, email, phone, deviceKey string) (st
 		s.mu.Unlock()
 		return "", err
 	}
-	s.pending[id] = &pending{email: email, phone: phone, key: deviceKey, expires: now.Add(TTL)}
+	s.pending[id] = &pending{email: email, phone: phone, key: deviceKey, expires: elapsed + TTL}
 	s.mu.Unlock()
 
 	err = s.verifier.Start(ctx, ChannelEmail, email)
@@ -408,7 +421,7 @@ func (s *Service) Confirm(ctx context.Context, id, emailCode, phoneCode, userAge
 	}
 	s.mu.Lock()
 	p := s.pending[id]
-	if p != nil && s.now().After(p.expires) {
+	if p != nil && s.elapsed() > p.expires {
 		delete(s.pending, id)
 		p = nil
 	}

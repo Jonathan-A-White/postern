@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/postern/server/internal/chain"
+	"github.com/Jonathan-A-White/postern/server/internal/hostclock"
 	"github.com/Jonathan-A-White/postern/server/internal/licence"
 )
 
@@ -35,9 +36,10 @@ type CollectionChecker interface {
 
 type checkerEntry struct {
 	collections []string
-	checkedAt   time.Time
-	restored    bool // read back from disk at start, by an earlier life of the backend
-	kept        bool // its key's history is too long to read: the last good answer stands until a walk reads it
+	checkedAt   time.Time     // the wall clock's time, kept in the answers file
+	checkedOn   time.Duration // the same moment on elapsed; meaningless when restored
+	restored    bool          // read back from disk at start, by an earlier life of the backend
+	kept        bool          // its key's history is too long to read: the last good answer stands until a walk reads it
 }
 
 // walkCall is one chain walk in flight for a key; everyone who wants that
@@ -85,8 +87,11 @@ type CachedChecker struct {
 	rule   licence.Rule
 	ttl    time.Duration
 	grace  time.Duration
-	now    func() time.Time
-	find   func(reader licence.Reader, address string, remembered []licence.Mint) (licence.Result, error)
+	now    func() time.Time // the wall clock: what is kept on disk, and the backoffs
+	// elapsed is what the age of an answer read in this life is counted by: it
+	// includes the time the host was asleep and no wall step moves it.
+	elapsed func() time.Duration
+	find    func(reader licence.Reader, address string, remembered []licence.Mint) (licence.Result, error)
 
 	persistPath string // where answers are kept across restarts; empty keeps them in memory only
 	persistMu   sync.Mutex
@@ -109,8 +114,14 @@ type CachedCheckerOption func(*CachedChecker)
 
 // WithCheckerClock overrides the clock a CachedChecker uses to stamp and
 // check its cache entries' age, so tests can control time without sleeping.
+// Every step of now is a step of the ages too; without it they are counted by
+// hostclock.Elapsed, which a step of the wall clock does not move.
 func WithCheckerClock(now func() time.Time) CachedCheckerOption {
-	return func(c *CachedChecker) { c.now = now }
+	return func(c *CachedChecker) {
+		began := now()
+		c.now = now
+		c.elapsed = func() time.Duration { return now().Sub(began) }
+	}
 }
 
 // WithRule sets the licence rule the checker applies (collections, issuer).
@@ -162,6 +173,7 @@ func NewCachedChecker(reader licence.Reader, ttl time.Duration, opts ...CachedCh
 		ttl:       ttl,
 		grace:     DefaultStaleGrace,
 		now:       time.Now,
+		elapsed:   hostclock.Elapsed,
 		cache:     make(map[string]checkerEntry),
 		mints:     make(map[string][]licence.Mint),
 		backoffs:  make(map[string]backoff),
@@ -254,7 +266,7 @@ func (c *CachedChecker) servedLocked(key, address string) (collections []string,
 	if !found {
 		return nil, false, nil
 	}
-	age := c.now().Sub(entry.checkedAt)
+	age := c.ageLocked(entry)
 	if age < c.ttl && !entry.restored {
 		return entry.collections, true, nil
 	}
@@ -272,6 +284,19 @@ func (c *CachedChecker) servedLocked(key, address string) (collections []string,
 	delete(c.cache, key) // past the grace: not to be trusted
 	return nil, false, nil
 }
+
+// ageLocked is how old entry's answer is. One read in this life is counted on
+// elapsed; one restored from the file has only its wall clock time to go by.
+func (c *CachedChecker) ageLocked(entry checkerEntry) time.Duration {
+	if entry.restored {
+		return c.now().Sub(entry.checkedAt)
+	}
+	return c.elapsed() - entry.checkedOn
+}
+
+// ageClock is elapsed as a clock, for licence.Leftovers: its times mean nothing
+// but by their difference from each other.
+func (c *CachedChecker) ageClock() time.Time { return time.Unix(0, 0).Add(c.elapsed()) }
 
 // startWalkLocked returns key's walk in flight, registering a new one (and
 // reporting started) when there is none. c.mu must be held. The caller that
@@ -312,11 +337,13 @@ func (c *CachedChecker) run(key, address string, call *walkCall) {
 	c.mu.Lock()
 	switch {
 	case err == nil:
-		checkedAt := c.now()
+		checkedAt, checkedOn := c.now(), c.elapsed()
 		if left != nil && !left.Oldest().IsZero() {
-			checkedAt = left.Oldest() // no newer than the oldest lookup it rests on
+			// no newer than the oldest lookup it rests on
+			since := c.ageClock().Sub(left.Oldest())
+			checkedAt, checkedOn = checkedAt.Add(-since), checkedOn-since
 		}
-		c.cache[key] = checkerEntry{collections: result.Collections, checkedAt: checkedAt}
+		c.cache[key] = checkerEntry{collections: result.Collections, checkedAt: checkedAt, checkedOn: checkedOn}
 		if len(result.Mints) > 0 {
 			c.mints[key] = result.Mints
 		} else {
@@ -368,7 +395,7 @@ func (c *CachedChecker) takeLeftoversLocked(key string) *licence.Leftovers {
 		return nil
 	}
 	if left == nil {
-		left = licence.NewLeftovers(c.ttl, c.now)
+		left = licence.NewLeftovers(c.ttl, c.ageClock)
 	}
 	return left
 }

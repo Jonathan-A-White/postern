@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Jonathan-A-White/postern/server/internal/hostclock"
 )
 
 // PRESENCE_GRACE is how long the Mayor still counts as here after his key's
@@ -18,14 +20,16 @@ const PRESENCE_GRACE = 120 * time.Second
 // closed its last less than PRESENCE_GRACE ago (docs/protocol.md §20): `mw talk
 // wait` holds one for as long as it waits.
 type presence struct {
-	mu     sync.Mutex
+	mu sync.Mutex
+	// now is hostclock's: it counts the time the host was asleep, and no wall
+	// step moves it.
 	now    func() time.Time
 	open   map[string]int
 	closed map[string]time.Time // when the key's last open stream closed
 }
 
 func newPresence() *presence {
-	return &presence{now: time.Now, open: make(map[string]int), closed: make(map[string]time.Time)}
+	return &presence{now: hostclock.Unstepped(time.Now), open: make(map[string]int), closed: make(map[string]time.Time)}
 }
 
 // opened records a stream opened by key and returns what closes it again;

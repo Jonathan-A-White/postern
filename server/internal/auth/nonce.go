@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Jonathan-A-White/postern/server/internal/hostclock"
 )
 
 const (
@@ -91,20 +93,11 @@ func WithClock(now func() time.Time) NonceStoreOption {
 }
 
 // WithClockFrom sets the wall clock the store reads, once: from there on the
-// store counts the time that passes on the host (hostElapsed), as it does by
-// default from time.Now.
+// store counts the time that passes on the host (hostclock.Unstepped), as it
+// does by default from time.Now, so no later step of the wall clock moves a
+// nonce's life and, on Linux, a sleep of the host does not stretch it.
 func WithClockFrom(wall func() time.Time) NonceStoreOption {
-	return func(s *NonceStore) { s.now = unsteppedClock(wall) }
-}
-
-// unsteppedClock reads wall once and returns that time plus what hostElapsed
-// has counted since, so no later step of the host's wall clock, back or
-// forward, moves the clock a nonce is stamped and checked by. On Linux that
-// count includes the time the host was suspended, so a nonce's life is not
-// stretched by a sleep.
-func unsteppedClock(wall func() time.Time) func() time.Time {
-	start, began := wall(), hostElapsed()
-	return func() time.Time { return start.Add(hostElapsed() - began) }
+	return func(s *NonceStore) { s.now = hostclock.Unstepped(wall) }
 }
 
 // WithMaxSpent caps how many spent nonces the store remembers; a value under
@@ -159,7 +152,7 @@ func NewNonceStore(ttl time.Duration, opts ...NonceStoreOption) *NonceStore {
 		opt(s)
 	}
 	if s.now == nil {
-		s.now = unsteppedClock(time.Now)
+		s.now = hostclock.Unstepped(time.Now)
 	}
 	s.started = s.now()
 	if s.key == nil {

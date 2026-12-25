@@ -3,10 +3,12 @@
 // and its state is gone: the words are kept on the phone (src/data/repositories/drafts-repo.ts),
 // written once he stops typing, and put back when a composer opens on the same channel.
 // Words that come from elsewhere (the saved draft, a share, a send that failed) are stacked with
-// what the box holds, never dropped for it (mw-06ggew.49).
+// what the box holds, never dropped for it (mw-06ggew.49). A write the phone refuses is said (mw-06ggew.97).
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { draftsRepo } from '../data/repositories';
 import { activeAccountDbId } from '../data/db';
+import { currentToasts, toast } from '../ui/toastStore';
+import { NOT_SAVED } from '../ui/writeFailed';
 
 /** How long after the last keystroke the draft is written. */
 export const DRAFT_SAVE_MS = 500;
@@ -28,6 +30,15 @@ export function putAbove({ body, words }: FailedWords, kept: string): string {
   return stackWords(body, kept.trim() === words.trim() ? '' : kept);
 }
 
+const DRAFT_NOT_SAVED = `Your draft: ${NOT_SAVED}`;
+
+/** A draft write sent off: a refusal is said in one toast, however many writes are refused while it shows. */
+function keeping(write: Promise<unknown>): void {
+  void write.catch(() => {
+    if (!currentToasts().some((shown) => shown.text === DRAFT_NOT_SAVED)) toast(DRAFT_NOT_SAVED, 'error', 10_000);
+  });
+}
+
 /** The composers open now, by account and draft key: each takes failed words into its own box. */
 const boxes = new Map<string, (failed: FailedWords) => void>();
 const boxKey = (accountId: string, key: string) => `${accountId} ${key}`;
@@ -39,7 +50,7 @@ const boxKey = (accountId: string, key: string) => `${accountId} ${key}`;
 export function keepFailedWords(key: string, failed: FailedWords, accountId: string): void {
   const box = boxes.get(boxKey(accountId, key));
   if (box) box(failed);
-  else void draftsRepo.change(key, (kept) => putAbove(failed, kept), accountId);
+  else keeping(draftsRepo.change(key, (kept) => putAbove(failed, kept), accountId));
 }
 
 /** What comes into an open box from elsewhere: a send that failed, or words shared in from another app. */
@@ -89,7 +100,7 @@ export function useDraft(
   const keepHidden = useCallback(
     (next: (kept: string) => string) => {
       stored.current = next(stored.current);
-      void draftsRepo.change(key, next, accountId);
+      keeping(draftsRepo.change(key, next, accountId));
     },
     [key, accountId],
   );
@@ -148,7 +159,7 @@ export function useDraft(
       // gone before the draft was read: what was waiting goes into it
       for (const arrival of waiting.splice(0)) {
         if ('failed' in arrival) keepFailedWords(key, arrival.failed, accountId);
-        else void draftsRepo.change(key, (kept) => stackWords(kept, arrival.shared), accountId);
+        else keeping(draftsRepo.change(key, (kept) => stackWords(kept, arrival.shared), accountId));
       }
     };
     // only when it opens: the caller keys the composer by its channel
@@ -162,7 +173,7 @@ export function useDraft(
       if (words === stored.current || (prefill && words === prefill) || (unseen.current && noneOfHis(words))) return;
       unseen.current = false;
       stored.current = words;
-      void draftsRepo.save(key, words, accountId);
+      keeping(draftsRepo.save(key, words, accountId));
     },
     [key, prefill, accountId, noneOfHis],
   );
@@ -203,7 +214,7 @@ export function useDraft(
     }
     unseen.current = false;
     stored.current = '';
-    void draftsRepo.save(key, '', accountId);
+    keeping(draftsRepo.save(key, '', accountId));
   }
 
   function resave() {

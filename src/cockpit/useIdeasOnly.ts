@@ -67,7 +67,10 @@ export function useRecordedWords(): string | undefined {
 
 export function useIdeasOnly(): IdeasOnlyView {
   const key = useUnlockedKey();
-  const kept = useKept();
+  const stored = useKept();
+  // The answer this screen was given, shown where the phone would not keep it (mw-06ggew.97).
+  const [answered, setAnswered] = useState<IdeasOnlyKept>();
+  const kept = answered && answered.key === (key && publicKeyHexFromMasterKey(key)) && answered.at > (stored?.at ?? 0) ? answered : stored;
   // What the backend last said is remembered, so a screen that mounts again is as tall as it was (the scroll memory restores into it).
   const [availability, setAvailabilityNow] = useState<IdeasOnlyAvailability>(() => recallRead<IdeasOnlyAvailability>(AVAILABILITY_NAME).value ?? 'checking');
   const setAvailability = useCallback((next: IdeasOnlyAvailability) => {
@@ -82,7 +85,9 @@ export function useIdeasOnly(): IdeasOnlyView {
     if (!key) return;
     let gone = false; // an answer that lands after the screen is gone sets no state
     void getIdeasOnly(key).then((answer) => {
-      if (!gone) setAvailability(answer.ok ? 'ok' : answer.reason === 'older' ? 'older' : 'offline');
+      if (gone) return;
+      if (answer.ok) setAnswered(answer.kept);
+      setAvailability(answer.ok ? 'ok' : answer.reason === 'older' ? 'older' : 'offline');
     });
     return () => {
       gone = true;
@@ -103,6 +108,7 @@ export function useIdeasOnly(): IdeasOnlyView {
       if (!alive()) return answer.ok;
       setSaving(false);
       if (answer.ok) {
+        setAnswered(answer.kept);
         setAvailability('ok');
         return true;
       }

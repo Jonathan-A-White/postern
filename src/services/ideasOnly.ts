@@ -7,6 +7,7 @@ import { accountsRepo, settingsRepo } from '../data/repositories';
 import { EMPTY_SETTING, onUntil, readAnswer, recordedWords, type IdeasOnlyKept, type IdeasOnlySetting } from '../model/ideasOnly';
 import { apiFetch } from './apiAuth';
 import { getKey } from './keySession';
+import { noteAfterBroadcast } from './noteAfterBroadcast';
 import { publicKeyHexFromMasterKey } from './vault';
 
 export type { IdeasOnlyKept, IdeasOnlySetting };
@@ -28,7 +29,8 @@ async function keep(keyHex: string, response: Response, accountId: string): Prom
   if (!answer) return { ok: false, reason: 'unreachable', message: 'The backend answered with something that is not Ideas only.' };
   const kept: IdeasOnlyKept = { key: keyHex, ...answer, at: Date.now() };
   // The answer is the account's that asked, whichever account is active when it comes (mw-9rp4hu.5).
-  await accountsRepo.update(accountId, { ideasOnly: kept });
+  // The backend has answered (a change is made by then): a refused note of it is not a failed save (mw-06ggew.97).
+  await noteAfterBroadcast(accountsRepo.update(accountId, { ideasOnly: kept }), 'the Ideas only answer');
   return { ok: true, kept };
 }
 

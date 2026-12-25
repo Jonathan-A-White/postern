@@ -28,6 +28,7 @@ import type { Need, WaitsFor } from '../model/view';
 import type { LiveCard as LiveCardData } from '../model/cards';
 import { navigate } from '../router';
 import { toast } from '../ui/toastStore';
+import { noteAfterBroadcast } from '../services/noteAfterBroadcast';
 
 function UnreadThreads({ index }: { index?: ViewIndex }) {
   const messages = useMessages();
@@ -119,7 +120,8 @@ function NotifyPrompt() {
     setState('busy');
     try {
       await subscribeToPush({ publicKeyHex: publicKeyHexFromMasterKey(key), unlockedKey: key });
-      await rememberPushSubscribed();
+      // The phone is subscribed now: a refused note of it must not tell him it failed.
+      await noteAfterBroadcast(rememberPushSubscribed(), 'that notifications are on');
       if (alive()) setState('on');
       toast('Notifications are on');
     } catch (err) {

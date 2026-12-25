@@ -25,7 +25,7 @@ import { addressForPublicKey } from './licence';
 import { busyOf, providerRefusal, retryWhenBusy, type Busy } from './chainBusy';
 import { ANCHOR_ADDRESS } from './messages';
 import { mintCostSatoshis } from './mint';
-import { broadcastThroughBackend, loadSpendableUtxos } from './spendable';
+import { broadcastThroughBackend, inSpendTurn, loadSpendableUtxos } from './spendable';
 import { noteAfterBroadcast } from './noteAfterBroadcast';
 
 const TESTNET_WIF_PREFIX = [0xef];
@@ -211,56 +211,60 @@ export async function issueLicence(params: IssueLicenceParams): Promise<IssuedLi
   const issuerAddress = issuerPrivateKey.toAddress(chainConfig.network);
   const cost = issueCost();
 
-  let utxos: Utxo[];
-  try {
-    utxos = await retryWhenBusy(() => loadSpendableUtxos(issuerAddress, apiOptions), params.onBusy);
-  } catch (error) {
-    throw networkError(plainRefusal(error, false));
-  }
-  const held = sumSatoshis(utxos);
-  if (held < cost.totalSatoshis) throw notEnoughSats(cost.totalSatoshis, held);
+  const txid = await inSpendTurn(issuerAddress, async () => {
+    let utxos: Utxo[];
+    try {
+      utxos = await retryWhenBusy(() => loadSpendableUtxos(issuerAddress, apiOptions), params.onBusy);
+    } catch (error) {
+      throw networkError(plainRefusal(error, false));
+    }
+    const held = sumSatoshis(utxos);
+    if (held < cost.totalSatoshis) throw notEnoughSats(cost.totalSatoshis, held);
 
-  let built: Awaited<ReturnType<typeof buildContractMintTransaction>>;
-  try {
-    built = await retryWhenBusy(
-      () =>
-        buildContractMintTransaction({
-          issuerKey: issuerPrivateKey.toWif(TESTNET_WIF_PREFIX),
-          utxos,
-          holderPubKey: holderPublicKeyHex,
-          mintFuelSatoshis: chainConfig.mintFuelSatoshis,
-          config: { ...chainConfig, collectionId: collection },
-          // Read through the one paced queue: the builder's reads of the coins' source transactions ran on a
-          // provider of their own, beside the list the last issue had started, at twice WhatsOnChain's limit.
-          provider: withNetworkErrors(params.provider ?? sharedChainReads()),
-        }),
-      params.onBusy,
+    let built: Awaited<ReturnType<typeof buildContractMintTransaction>>;
+    try {
+      built = await retryWhenBusy(
+        () =>
+          buildContractMintTransaction({
+            issuerKey: issuerPrivateKey.toWif(TESTNET_WIF_PREFIX),
+            utxos,
+            holderPubKey: holderPublicKeyHex,
+            mintFuelSatoshis: chainConfig.mintFuelSatoshis,
+            config: { ...chainConfig, collectionId: collection },
+            // Read through the one paced queue: the builder's reads of the coins' source transactions ran on a
+            // provider of their own, beside the list the last issue had started, at twice WhatsOnChain's limit.
+            provider: withNetworkErrors(params.provider ?? sharedChainReads()),
+          }),
+        params.onBusy,
+      );
+    } catch (caught) {
+      const error = plainRefusal(caught, false);
+      if (error instanceof IssueError) throw error;
+      if (error instanceof Error && /not enough satoshis|no utxos/i.test(error.message)) throw notEnoughSats(cost.totalSatoshis, held);
+      throw error;
+    }
+
+    const now = new Date();
+    let txid: string;
+    try {
+      // Only a 429 is sent again: the provider turned it away unread. After a 5xx the transaction may be out already.
+      txid = await retryWhenBusy(() => broadcastThroughBackend(built.hex, apiOptions), params.onBusy, (busy) => busy.kind === 'rate-limited');
+    } catch (error) {
+      throw networkError(plainRefusal(error, true));
+    }
+    const change = built.transaction.outputs[MINT_CHANGE_VOUT];
+    await noteAfterBroadcast(
+      pendingSpendsRepo.add({
+        txid,
+        outpoints: built.spentOutpoints.map(outpointKey),
+        createdAt: now,
+        changeOutpoint: change?.satoshis === undefined ? undefined : { txid, vout: MINT_CHANGE_VOUT, satoshis: change.satoshis },
+      }),
+      'the coins the licence spent',
     );
-  } catch (caught) {
-    const error = plainRefusal(caught, false);
-    if (error instanceof IssueError) throw error;
-    if (error instanceof Error && /not enough satoshis|no utxos/i.test(error.message)) throw notEnoughSats(cost.totalSatoshis, held);
-    throw error;
-  }
 
-  const now = new Date();
-  let txid: string;
-  try {
-    // Only a 429 is sent again: the provider turned it away unread. After a 5xx the transaction may be out already.
-    txid = await retryWhenBusy(() => broadcastThroughBackend(built.hex, apiOptions), params.onBusy, (busy) => busy.kind === 'rate-limited');
-  } catch (error) {
-    throw networkError(plainRefusal(error, true));
-  }
-  const change = built.transaction.outputs[MINT_CHANGE_VOUT];
-  await noteAfterBroadcast(
-    pendingSpendsRepo.add({
-      txid,
-      outpoints: built.spentOutpoints.map(outpointKey),
-      createdAt: now,
-      changeOutpoint: change?.satoshis === undefined ? undefined : { txid, vout: MINT_CHANGE_VOUT, satoshis: change.satoshis },
-    }),
-    'the coins the licence spent',
-  );
+    return txid;
+  });
 
   return {
     txid,
@@ -299,57 +303,59 @@ export async function revokeLicence(params: RevokeLicenceParams): Promise<{ txid
     throw new IssueError('not-issued', 'That licence is not one you issued.');
   }
 
-  let utxos: Utxo[];
-  try {
-    utxos = await retryWhenBusy(() => loadSpendableUtxos(address, apiOptions), params.onBusy);
-  } catch (error) {
-    throw networkError(plainRefusal(error, false, 'revoke'));
-  }
-  const eligible = selectFeeUtxos(utxos, { exclude: [] });
-  const held = eligible.reduce((sum, utxo) => sum + utxo.satoshis, 0);
-  // The record is free; the anchor is 1 sat and the fee of a small transaction a few more.
-  const needed = ANCHOR_OUTPUT_SATOSHIS + 1;
+  return inSpendTurn(address, async () => {
+    let utxos: Utxo[];
+    try {
+      utxos = await retryWhenBusy(() => loadSpendableUtxos(address, apiOptions), params.onBusy);
+    } catch (error) {
+      throw networkError(plainRefusal(error, false, 'revoke'));
+    }
+    const eligible = selectFeeUtxos(utxos, { exclude: [] });
+    const held = eligible.reduce((sum, utxo) => sum + utxo.satoshis, 0);
+    // The record is free; the anchor is 1 sat and the fee of a small transaction a few more.
+    const needed = ANCHOR_OUTPUT_SATOSHIS + 1;
 
-  const lockingScript = new P2PKH().lock(address);
-  const transaction = new Transaction();
-  for (const utxo of eligible) {
-    const sourceTransaction = new Transaction();
-    sourceTransaction.outputs[utxo.vout] = { satoshis: utxo.satoshis, lockingScript };
-    transaction.addInput({
-      sourceTransaction,
-      sourceTXID: utxo.txid,
-      sourceOutputIndex: utxo.vout,
-      unlockingScriptTemplate: new P2PKH().unlock(privateKey),
-    });
-  }
-  const payload = Utils.toArray(JSON.stringify({ kind: 'revoke', origin }), 'utf8');
-  transaction.addOutput({ lockingScript: encodeTypedRecordScript('W', payload), satoshis: 0 });
-  transaction.addP2PKHOutput(ANCHOR_ADDRESS, ANCHOR_OUTPUT_SATOSHIS);
-  transaction.addP2PKHOutput(address);
-  if (eligible.length === 0) throw notEnoughSats(needed, held);
-  await transaction.fee(new SatoshisPerKilobyte(chainConfig.feeRateSatPerKb));
-  const change = transaction.outputs[REVOKE_CHANGE_VOUT];
-  if (!change || change.satoshis === undefined) throw notEnoughSats(needed, held);
-  await transaction.sign();
+    const lockingScript = new P2PKH().lock(address);
+    const transaction = new Transaction();
+    for (const utxo of eligible) {
+      const sourceTransaction = new Transaction();
+      sourceTransaction.outputs[utxo.vout] = { satoshis: utxo.satoshis, lockingScript };
+      transaction.addInput({
+        sourceTransaction,
+        sourceTXID: utxo.txid,
+        sourceOutputIndex: utxo.vout,
+        unlockingScriptTemplate: new P2PKH().unlock(privateKey),
+      });
+    }
+    const payload = Utils.toArray(JSON.stringify({ kind: 'revoke', origin }), 'utf8');
+    transaction.addOutput({ lockingScript: encodeTypedRecordScript('W', payload), satoshis: 0 });
+    transaction.addP2PKHOutput(ANCHOR_ADDRESS, ANCHOR_OUTPUT_SATOSHIS);
+    transaction.addP2PKHOutput(address);
+    if (eligible.length === 0) throw notEnoughSats(needed, held);
+    await transaction.fee(new SatoshisPerKilobyte(chainConfig.feeRateSatPerKb));
+    const change = transaction.outputs[REVOKE_CHANGE_VOUT];
+    if (!change || change.satoshis === undefined) throw notEnoughSats(needed, held);
+    await transaction.sign();
 
-  const now = new Date();
-  let txid: string;
-  try {
-    // Only a 429 is sent again: the provider turned it away unread. After a 5xx the transaction may be out already.
-    txid = await retryWhenBusy(() => broadcastThroughBackend(transaction.toHex(), apiOptions), params.onBusy, (busy) => busy.kind === 'rate-limited');
-  } catch (error) {
-    throw networkError(plainRefusal(error, true, 'revoke'));
-  }
-  await noteAfterBroadcast(
-    pendingSpendsRepo.add({
-      txid,
-      outpoints: eligible.map(outpointKey),
-      createdAt: now,
-      changeOutpoint: { txid, vout: REVOKE_CHANGE_VOUT, satoshis: change.satoshis },
-    }),
-    'the coins the revoke spent',
-  );
-  return { txid };
+    const now = new Date();
+    let txid: string;
+    try {
+      // Only a 429 is sent again: the provider turned it away unread. After a 5xx the transaction may be out already.
+      txid = await retryWhenBusy(() => broadcastThroughBackend(transaction.toHex(), apiOptions), params.onBusy, (busy) => busy.kind === 'rate-limited');
+    } catch (error) {
+      throw networkError(plainRefusal(error, true, 'revoke'));
+    }
+    await noteAfterBroadcast(
+      pendingSpendsRepo.add({
+        txid,
+        outpoints: eligible.map(outpointKey),
+        createdAt: now,
+        changeOutpoint: { txid, vout: REVOKE_CHANGE_VOUT, satoshis: change.satoshis },
+      }),
+      'the coins the revoke spent',
+    );
+    return { txid };
+  });
 }
 
 function signedBy(transaction: Transaction, publicKeyHex: string): boolean {

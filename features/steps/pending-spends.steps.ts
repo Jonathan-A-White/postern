@@ -169,4 +169,63 @@ describeFeature(feature, ({ Scenario }) => {
       });
     },
   );
+
+  Scenario(
+    'mw-06ggew.108: a message sent while another is still on its way waits for it, so they never take the same coin',
+    ({ Given, When, Then, And }) => {
+      const senderKey = PrivateKey.fromRandom();
+      const senderMaster = new Uint8Array(Utils.toArray(senderKey.toHex(), 'hex'));
+      const recipient = PrivateKey.fromRandom();
+      const coin = { txid: 'c'.repeat(64), vout: 0, satoshis: 10_000, height: 100 };
+
+      let fetchImpl: ReturnType<typeof vi.fn>;
+      let answerFirst: () => void;
+      let sent: Promise<string[]>;
+
+      const callsTo = (part: string) => fetchImpl.mock.calls.filter(([url]: [RequestInfo | URL]) => String(url).includes(part));
+
+      Given('the backend has one spendable coin and holds the first broadcast unanswered', async () => {
+        await db.pendingSpends.clear();
+        const held = new Promise<void>((resolve) => (answerFirst = resolve));
+        let broadcasts = 0;
+        fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (isChallengeRequest(url)) return challengeResponse();
+          if (url.includes('/utxos/')) return new Response(JSON.stringify({ utxos: [coin] }), { status: 200 });
+          if (!url.endsWith('/broadcast')) throw new Error(`unexpected fetch: ${url}`);
+          if (++broadcasts === 1) await held;
+          const body = JSON.parse(String(init?.body)) as { rawtx: string };
+          return new Response(JSON.stringify({ txid: Transaction.fromHex(body.rawtx).id('hex') }), { status: 200 });
+        });
+      });
+
+      When('a second message is sent while the first is still on its way', async () => {
+        const sendParams = {
+          class: 'message' as const,
+          senderKey: senderMaster,
+          recipientPublicKeyHex: recipient.toPublicKey().toString(),
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        };
+        const first = sendTextMessage({ ...sendParams, text: 'first' });
+        await vi.waitFor(() => expect(callsTo('/broadcast')).toHaveLength(1));
+        sent = Promise.all([first, sendTextMessage({ ...sendParams, text: 'second' })]);
+      });
+
+      Then('the second message lists no coins until the first has gone', async () => {
+        // a real-time wait: the second message must list no coins while the first is in flight
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(callsTo('/utxos/')).toHaveLength(1);
+        answerFirst();
+        await sent;
+        expect(callsTo('/utxos/')).toHaveLength(2);
+      });
+
+      And('the second transaction does not spend the coin the first transaction spent', async () => {
+        const [firstTxid] = await sent;
+        const secondRawtx = (JSON.parse(String(callsTo('/broadcast')[1][1]?.body)) as { rawtx: string }).rawtx;
+        const inputs = Transaction.fromHex(secondRawtx).inputs;
+        expect(inputs.map((i) => i.sourceTXID)).toEqual([firstTxid]);
+      });
+    },
+  );
 });

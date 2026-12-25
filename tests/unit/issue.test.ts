@@ -353,6 +353,100 @@ describe('revokeLicence', () => {
   });
 });
 
+describe('the spends of one key take turns (mw-06ggew.108)', () => {
+  beforeEach(async () => {
+    await db.pendingSpends.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function chainWithMyMint() {
+    const provider = new FakeChainProvider();
+    const hex = await signedRecordTxHex(ISSUER, 'M', { collection: 'cairn', holder: HOLDER_ADDRESS }, 0);
+    const txid = Transaction.fromHex(hex).id('hex');
+    provider.addTransaction(ISSUER_ADDRESS, txid, hex, 200);
+    return { provider, origin: `${txid}:0` };
+  }
+
+  /** The backend, which goes on listing the spent coin, with its first broadcast held until `end` is called. */
+  function heldBackend() {
+    const answers = backend(RICH);
+    let end!: () => void;
+    const held = new Promise<void>((resolve) => (end = resolve));
+    let broadcasts = 0;
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/broadcast') && ++broadcasts === 1) await held;
+      return answers(input, init);
+    });
+    return { fetchImpl, end };
+  }
+
+  const coinReads = (fetchImpl: ReturnType<typeof backend>) => fetchImpl.mock.calls.filter(([url]) => String(url).includes('/utxos/')).length;
+  const inputsOf = (tx: Transaction) => tx.inputs.map((input) => `${input.sourceTXID}:${input.sourceOutputIndex}`);
+  const issue = (fetchImpl: ReturnType<typeof backend>) =>
+    issueLicence({
+      holderPublicKeyHex: HOLDER_PUBLIC_KEY,
+      collection: 'cairn',
+      issuerKey: ISSUER_MASTER,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      provider: new FakeChainProvider(),
+    });
+
+  it('a revoke started while an issue is broadcasting lists no coins until the issue has ended, then spends none of its coins', async () => {
+    const { provider, origin } = await chainWithMyMint();
+    const history = vi.spyOn(provider, 'getAddressHistory');
+    const { fetchImpl, end } = heldBackend();
+    const issued = issue(fetchImpl);
+    await vi.waitFor(() => expect(fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/broadcast'))).toBe(true));
+
+    const revoked = revokeLicence({ origin, issuerKey: ISSUER_MASTER, fetchImpl: fetchImpl as unknown as typeof fetch, provider });
+    await vi.waitFor(() => expect(history).toHaveBeenCalled());
+    // a real-time wait: the revoke must list no coins while the issue is in flight
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(coinReads(fetchImpl)).toBe(1);
+
+    end();
+    await Promise.all([issued, revoked]);
+    const [mint, revoke] = broadcastTransactions(fetchImpl);
+    expect(coinReads(fetchImpl)).toBe(2);
+    expect(inputsOf(revoke).filter((outpoint) => inputsOf(mint).includes(outpoint))).toEqual([]);
+  });
+
+  it('a spend that fails lets the next one start at once', async () => {
+    const { provider, origin } = await chainWithMyMint();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await expect(issue(backend(RICH, { broadcastStatus: 400 }))).rejects.toThrow('the network rejected it');
+    const fetchImpl = backend(RICH);
+    // No timer is moved on here, so a turn still held would never be given up.
+    await revokeLicence({ origin, issuerKey: ISSUER_MASTER, fetchImpl: fetchImpl as unknown as typeof fetch, provider });
+    expect(broadcastTransactions(fetchImpl)).toHaveLength(1);
+  });
+
+  it('a spend that never ends holds the next one back 30 s at the most', async () => {
+    const { provider, origin } = await chainWithMyMint();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // The phone's database never answers the issue's note of its coins, so the issue never ends.
+    const add = vi.spyOn(pendingSpendsRepo, 'add').mockImplementationOnce(() => new Promise<void>(() => undefined));
+    void issue(backend(RICH));
+    await vi.waitFor(() => expect(add).toHaveBeenCalled());
+
+    const history = vi.spyOn(provider, 'getAddressHistory');
+    const fetchImpl = backend(RICH);
+    const revoked = revokeLicence({ origin, issuerKey: ISSUER_MASTER, fetchImpl: fetchImpl as unknown as typeof fetch, provider });
+    await vi.waitFor(() => expect(history).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(coinReads(fetchImpl)).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await revoked;
+    expect(broadcastTransactions(fetchImpl)).toHaveLength(1);
+  });
+});
+
 describe('issuedLicences', () => {
   async function chainWith(...entries: Array<{ key: PrivateKey; type: 'M' | 'W'; payload: object; vout: number; height?: number }>) {
     const provider = new FakeChainProvider();

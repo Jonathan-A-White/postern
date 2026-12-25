@@ -6,6 +6,14 @@ import { ANCHOR_ADDRESS, decryptMessage, type MessagePayload } from '../../src/s
 import { challengeResponse, isChallengeRequest } from '../support/challenge-fetch';
 import { db } from '../../src/data/db';
 import { pendingSpendsRepo } from '../../src/data/repositories';
+import { issueLicence, issueCost } from '../../src/services/issue';
+import { FakeChainProvider } from '../support/fake-chain-provider';
+
+vi.mock('spell-forge-bsv', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('spell-forge-bsv')>();
+  const { createFakeMintBuilder } = await import('../support/fake-mint-builder');
+  return { ...actual, buildContractMintTransaction: createFakeMintBuilder(actual.encodeTypedRecordScript) };
+});
 
 function utxosResponse(satoshis: number): Response {
   return new Response(
@@ -549,5 +557,110 @@ describe('sendTextMessage', () => {
         true,
       );
     });
+  });
+});
+
+describe('the spends of one key take turns (mw-06ggew.108)', () => {
+  afterEach(async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    await db.pendingSpends.clear();
+  });
+
+  const RICH = issueCost().totalSatoshis + 5_000;
+
+  function keys() {
+    const senderKey = PrivateKey.fromRandom();
+    return {
+      senderMaster: new Uint8Array(Utils.toArray(senderKey.toHex(), 'hex')),
+      recipient: PrivateKey.fromRandom().toPublicKey().toString(),
+    };
+  }
+
+  /** A backend that goes on listing the spent coin, takes every broadcast, and holds the first one until `end` is called. */
+  function heldBackend() {
+    let end!: () => void;
+    const held = new Promise<void>((resolve) => (end = resolve));
+    let broadcasts = 0;
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (isChallengeRequest(url)) return challengeResponse();
+      if (url.includes('/utxos/')) return utxosResponse(RICH);
+      if (!url.endsWith('/broadcast')) throw new Error(`unexpected fetch: ${url}`);
+      if (++broadcasts === 1) await held;
+      const body = JSON.parse(String(init?.body)) as { rawtx: string };
+      return new Response(JSON.stringify({ txid: Transaction.fromHex(body.rawtx).id('hex') }), { status: 200 });
+    });
+    return { fetchImpl: fetchImpl as unknown as typeof fetch, calls: fetchImpl.mock.calls, end };
+  }
+
+  type Calls = ReturnType<typeof heldBackend>['calls'];
+  const coinReads = (calls: Calls) => calls.filter(([url]) => String(url).includes('/utxos/')).length;
+  const broadcasts = (calls: Calls) =>
+    calls
+      .filter(([url]) => String(url).endsWith('/broadcast'))
+      .map(([, init]) => Transaction.fromHex((JSON.parse(String(init?.body)) as { rawtx: string }).rawtx));
+  const inputsOf = (tx: Transaction) => tx.inputs.map((input) => `${input.sourceTXID}:${input.sourceOutputIndex}`);
+  const send = (senderKey: Uint8Array, recipientPublicKeyHex: string, fetchImpl: typeof fetch) =>
+    sendTextMessage({ text: 'hello', class: 'message', senderKey, recipientPublicKeyHex, fetchImpl });
+
+  it('a message sent while an issue is broadcasting waits, then goes out with none of its coins', async () => {
+    const { senderMaster, recipient } = keys();
+    const { fetchImpl, calls, end } = heldBackend();
+    const issued = issueLicence({
+      holderPublicKeyHex: recipient,
+      collection: 'cairn',
+      issuerKey: senderMaster,
+      fetchImpl,
+      provider: new FakeChainProvider(),
+    });
+    await vi.waitFor(() => expect(broadcasts(calls)).toHaveLength(1));
+
+    const sent = send(senderMaster, recipient, fetchImpl);
+    // a real-time wait: the message must list no coins while the issue is in flight
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(coinReads(calls)).toBe(1);
+    expect(broadcasts(calls)).toHaveLength(1);
+
+    end();
+    await Promise.all([issued, sent]);
+    const [mint, message] = broadcasts(calls);
+    expect(inputsOf(message).filter((outpoint) => inputsOf(mint).includes(outpoint))).toEqual([]);
+  });
+
+  it('a message that fails lets the next one start at once', async () => {
+    const { senderMaster, recipient } = keys();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const refusing = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (isChallengeRequest(url)) return challengeResponse();
+      if (url.includes('/utxos/')) return utxosResponse(RICH);
+      return new Response(JSON.stringify({ error: 'the network rejected it' }), { status: 400 });
+    });
+    await expect(send(senderMaster, recipient, refusing as unknown as typeof fetch)).rejects.toThrow('the network rejected it');
+    const { fetchImpl, calls, end } = heldBackend();
+    end();
+    // No timer is moved on here, so a turn still held would never be given up.
+    await send(senderMaster, recipient, fetchImpl);
+    expect(broadcasts(calls)).toHaveLength(1);
+  });
+
+  it('a message that never ends holds the next one back 30 s at the most', async () => {
+    const { senderMaster, recipient } = keys();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // The phone's database never answers the first message's note of its coins, so that send never ends.
+    const add = vi.spyOn(pendingSpendsRepo, 'add').mockImplementationOnce(() => new Promise<void>(() => undefined));
+    const { fetchImpl, calls, end } = heldBackend();
+    end();
+    void send(senderMaster, recipient, fetchImpl);
+    await vi.waitFor(() => expect(add).toHaveBeenCalled());
+
+    const sent = send(senderMaster, recipient, fetchImpl);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(coinReads(calls)).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await sent;
+    expect(broadcasts(calls)).toHaveLength(2);
   });
 });

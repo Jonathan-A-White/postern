@@ -78,6 +78,34 @@ export async function loadSpendableUtxos(address: string, apiOptions: ApiFetchOp
   return utxos;
 }
 
+/** The longest a spend waits for the one before it: then it goes on whether or not that one has ended. */
+export const SPEND_TURN_LIMIT_MS = 30_000;
+
+/** Per address, settled when the last spend to ask for a turn ends. */
+const turns = new Map<string, Promise<void>>();
+
+/**
+ * Runs `spend` once the spend of `address` asked for before it has ended, so two do not pick the same coins
+ * (mw-06ggew.108). `spend` holds the coin read, the broadcast and the note of what was spent. One that fails ends its
+ * turn at once. The wait is never longer than SPEND_TURN_LIMIT_MS from the asking, however many are ahead: a message
+ * must never be kept in by a hung issue. A read that only shows a balance takes no turn.
+ */
+export async function inSpendTurn<T>(address: string, spend: () => Promise<T>): Promise<T> {
+  const before = turns.get(address);
+  let end!: () => void;
+  turns.set(address, new Promise<void>((resolve) => (end = resolve)));
+  try {
+    if (before) {
+      let limit: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([before, new Promise<void>((resolve) => (limit = setTimeout(resolve, SPEND_TURN_LIMIT_MS)))]);
+      clearTimeout(limit);
+    }
+    return await spend();
+  } finally {
+    end();
+  }
+}
+
 /** POSTs the signed transaction to the backend's /api/broadcast; resolves with its txid. */
 export async function broadcastThroughBackend(rawtx: string, apiOptions: ApiFetchOptions): Promise<string> {
   const broadcastResponse = await apiFetch(

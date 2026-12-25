@@ -17,6 +17,7 @@ import { broadcastThroughBackend, loadSpendableUtxos, type ChainVia } from './sp
 import { broadcastThroughWhatsOnChain } from './whatsonchain';
 import { ANCHOR_ADDRESS, encryptMessage, type MessageClass } from './messages';
 import { pendingSpendsRepo } from '../data/repositories';
+import { noteAfterBroadcast } from './noteAfterBroadcast';
 
 const ANCHOR_OUTPUT_SATOSHIS = 1;
 
@@ -88,12 +89,15 @@ export async function sendTextMessage(params: SendMessageParams): Promise<string
       ? await broadcastThroughWhatsOnChain(transaction.toHex(), apiOptions.fetchImpl)
       : await broadcastThroughBackend(transaction.toHex(), apiOptions);
 
-  await pendingSpendsRepo.add({
-    txid,
-    outpoints: eligibleUtxos.map(outpointKey),
-    createdAt: now,
-    changeOutpoint: { txid, vout: 2, satoshis: transaction.outputs[2].satoshis as number },
-  });
+  await noteAfterBroadcast(
+    pendingSpendsRepo.add({
+      txid,
+      outpoints: eligibleUtxos.map(outpointKey),
+      createdAt: now,
+      changeOutpoint: { txid, vout: 2, satoshis: transaction.outputs[2].satoshis as number },
+    }),
+    'the coins the message spent',
+  );
 
   return txid;
 }

@@ -445,4 +445,26 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
     });
     Then('one toast says the key was not saved', () => oneToast('Saving the key failed: the disk is full'));
   });
+
+  Scenario('mw-06ggew.98 AC-1: a licence that was issued, with only its date not kept, is said as issued on the open screen, with its txid', ({ Given, When, Then, And }) => {
+    Given('the Issue a licence form, a chain that takes the issue and a phone that cannot keep its date', async () => {
+      await issuerScreen({
+        issueLicence: async () => ({ txid: ORIGIN_TXID, origin: `${ORIGIN_TXID}:0`, collection: 'legend', holder: HOLDER_ADDRESS }),
+      });
+      vi.spyOn(settingsRepo, 'set').mockRejectedValue(new Error('the disk is full'));
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    When('he confirms the issue with the Key screen open', confirmIssue);
+    Then('the Key screen says the licence was issued and shows its txid', async () => {
+      const form = screen.getByRole('region', { name: 'Issue a licence' });
+      await waitFor(() => expect(within(form).getByRole('link', { name: ORIGIN_TXID })).toBeInTheDocument());
+      expect(form).toHaveTextContent(`Issued: ${ORIGIN_TXID}`);
+      expect(console.warn).toHaveBeenCalledWith('Could not keep the date of the issue on this phone:', expect.any(Error));
+    });
+    And('no failure is said', () => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText('the disk is full')).not.toBeInTheDocument();
+      noToast();
+    });
+  });
 });

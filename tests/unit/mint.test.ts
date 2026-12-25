@@ -1,7 +1,8 @@
 import { PrivateKey } from '@bsv/sdk';
 import { chainConfig } from 'spell-forge-bsv';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { db } from '../../src/data/db';
+import { settingsRepo } from '../../src/data/repositories';
 import { addressForPublicKey, getCachedLicenceStatus, getMintPending } from '../../src/services/licence';
 import { COCKPIT_COLLECTION } from '../../src/services/collections';
 import { mintCostSatoshis, mintMyLicence } from '../../src/services/mint';
@@ -38,6 +39,8 @@ describe('mintMyLicence', () => {
   const PUBLIC_KEY_HEX = KEY.toPublicKey().toString();
   const ADDRESS = addressForPublicKey(PUBLIC_KEY_HEX);
 
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(async () => {
     await db.settings.clear();
     buildContractMintTransactionMock.mockReset();
@@ -55,6 +58,28 @@ describe('mintMyLicence', () => {
     expect(result.txid).toBe('b'.repeat(64));
     expect(await getCachedLicenceStatus()).toBeUndefined();
     expect(await getMintPending()).toMatchObject({ txid: 'b'.repeat(64) });
+  });
+
+  it('mw-06ggew.98: resolves with the txid when the phone refuses the pending mark', async () => {
+    const provider = new FakeChainProvider();
+    provider.setUtxos(ADDRESS, [{ txid: 'a'.repeat(64), vout: 0, satoshis: 20_000 }]);
+    provider.broadcastTxid = 'b'.repeat(64);
+    vi.spyOn(settingsRepo, 'set').mockRejectedValue(new Error('the disk is full'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const result = await mintMyLicence(new Uint8Array(KEY.toArray('be', 32)), provider);
+
+    expect(result.txid).toBe('b'.repeat(64));
+    expect(warn).toHaveBeenCalledWith('Could not keep the pending mint on this phone:', expect.any(Error));
+  });
+
+  it('mw-06ggew.98: a rejected broadcast still rejects with its words, and marks nothing pending', async () => {
+    const provider = new FakeChainProvider();
+    provider.setUtxos(ADDRESS, [{ txid: 'a'.repeat(64), vout: 0, satoshis: 20_000 }]);
+    vi.spyOn(provider, 'broadcast').mockRejectedValue(new Error('the network rejected it'));
+
+    await expect(mintMyLicence(new Uint8Array(KEY.toArray('be', 32)), provider)).rejects.toThrow('the network rejected it');
+    expect(await getMintPending()).toBeUndefined();
   });
 
   it("builds the mint in the cockpit collection 'postern', not the package's default", async () => {

@@ -26,6 +26,7 @@ import { busyOf, providerRefusal, retryWhenBusy, type Busy } from './chainBusy';
 import { ANCHOR_ADDRESS } from './messages';
 import { mintCostSatoshis } from './mint';
 import { broadcastThroughBackend, loadSpendableUtxos } from './spendable';
+import { noteAfterBroadcast } from './noteAfterBroadcast';
 
 const TESTNET_WIF_PREFIX = [0xef];
 const ANCHOR_OUTPUT_SATOSHIS = 1;
@@ -251,12 +252,15 @@ export async function issueLicence(params: IssueLicenceParams): Promise<IssuedLi
     throw networkError(plainRefusal(error, true));
   }
   const change = built.transaction.outputs[MINT_CHANGE_VOUT];
-  await pendingSpendsRepo.add({
-    txid,
-    outpoints: built.spentOutpoints.map(outpointKey),
-    createdAt: now,
-    changeOutpoint: change?.satoshis === undefined ? undefined : { txid, vout: MINT_CHANGE_VOUT, satoshis: change.satoshis },
-  });
+  await noteAfterBroadcast(
+    pendingSpendsRepo.add({
+      txid,
+      outpoints: built.spentOutpoints.map(outpointKey),
+      createdAt: now,
+      changeOutpoint: change?.satoshis === undefined ? undefined : { txid, vout: MINT_CHANGE_VOUT, satoshis: change.satoshis },
+    }),
+    'the coins the licence spent',
+  );
 
   return {
     txid,
@@ -336,12 +340,15 @@ export async function revokeLicence(params: RevokeLicenceParams): Promise<{ txid
   } catch (error) {
     throw networkError(plainRefusal(error, true, 'revoke'));
   }
-  await pendingSpendsRepo.add({
-    txid,
-    outpoints: eligible.map(outpointKey),
-    createdAt: now,
-    changeOutpoint: { txid, vout: REVOKE_CHANGE_VOUT, satoshis: change.satoshis },
-  });
+  await noteAfterBroadcast(
+    pendingSpendsRepo.add({
+      txid,
+      outpoints: eligible.map(outpointKey),
+      createdAt: now,
+      changeOutpoint: { txid, vout: REVOKE_CHANGE_VOUT, satoshis: change.satoshis },
+    }),
+    'the coins the revoke spent',
+  );
   return { txid };
 }
 

@@ -14,6 +14,7 @@ import {
 import { COCKPIT_COLLECTION } from './collections';
 import { addressForPublicKey, setMintPending } from './licence';
 import { sharedChainReads } from './sharedChainReads';
+import { noteAfterBroadcast } from './noteAfterBroadcast';
 
 const TESTNET_WIF_PREFIX = [0xef];
 const LICENSE_TOKEN_SATOSHIS = 1;
@@ -84,6 +85,6 @@ export async function mintMyLicence(key: Uint8Array, provider: ChainProvider = c
   });
 
   const txid = await provider.broadcast(built.hex);
-  await setMintPending(txid);
+  await noteAfterBroadcast(setMintPending(txid), 'the pending mint');
   return { txid };
 }

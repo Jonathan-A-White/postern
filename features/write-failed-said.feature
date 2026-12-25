@@ -89,3 +89,9 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     Given a recovery phrase is typed to restore and the vault write is held
     When he taps Restore, leaves the Key screen and the write fails
     Then one toast says the key was not saved
+
+  Scenario: mw-06ggew.98 AC-1: a licence that was issued, with only its date not kept, is said as issued on the open screen, with its txid
+    Given the Issue a licence form, a chain that takes the issue and a phone that cannot keep its date
+    When he confirms the issue with the Key screen open
+    Then the Key screen says the licence was issued and shows its txid
+    And no failure is said

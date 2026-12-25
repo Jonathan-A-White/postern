@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PrivateKey, Transaction, Utils } from '@bsv/sdk';
 import { chainConfig, decodeTypedRecordScript, type ChainProvider } from 'spell-forge-bsv';
 import { db } from '../../src/data/db';
+import { pendingSpendsRepo } from '../../src/data/repositories';
 import { addressForPublicKey } from '../../src/services/licence';
 import { setBusyRetryDelaysMs } from '../../src/services/chainBusy';
 import {
@@ -59,6 +60,8 @@ function broadcastTransactions(fetchImpl: ReturnType<typeof backend>): Transacti
 const RICH = issueCost().totalSatoshis + 5_000;
 
 describe('issueLicence', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(async () => {
     await db.pendingSpends.clear();
   });
@@ -174,6 +177,21 @@ describe('issueLicence', () => {
     expect(await db.pendingSpends.count()).toBe(0);
   });
 
+  it('mw-06ggew.98: resolves with the txid when the phone refuses the note of the spent coins', async () => {
+    vi.spyOn(pendingSpendsRepo, 'add').mockRejectedValue(new Error('the disk is full'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fetchImpl = backend(RICH);
+    const result = await issueLicence({
+      holderPublicKeyHex: HOLDER_PUBLIC_KEY,
+      collection: 'cairn',
+      issuerKey: ISSUER_MASTER,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      provider: new FakeChainProvider(),
+    });
+    expect(result.txid).toBe(broadcastTransactions(fetchImpl)[0].id('hex'));
+    expect(warn).toHaveBeenCalledWith('Could not keep the coins the licence spent on this phone:', expect.any(Error));
+  });
+
   it('reports an unreachable backend as a network error', async () => {
     const fetchImpl = vi.fn(async () => {
       throw new TypeError('Failed to fetch');
@@ -204,6 +222,8 @@ describe('issueCost and fetchIssuerBalance', () => {
 });
 
 describe('revokeLicence', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(async () => {
     await db.pendingSpends.clear();
   });
@@ -236,6 +256,28 @@ describe('revokeLicence', () => {
     const pushed = tx.inputs[0].unlockingScript!.chunks.map((c) => Utils.toHex(c.data ?? []));
     expect(pushed).toContain(ISSUER_PUBLIC_KEY);
     expect(await db.pendingSpends.count()).toBe(1);
+  });
+
+  it('mw-06ggew.98: resolves with the txid when the phone refuses the note of the spent coins', async () => {
+    const { provider, origin } = await chainWithMyMint();
+    vi.spyOn(pendingSpendsRepo, 'add').mockRejectedValue(new Error('the disk is full'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fetchImpl = backend(10_000);
+    const result = await revokeLicence({ origin, issuerKey: ISSUER_MASTER, fetchImpl: fetchImpl as unknown as typeof fetch, provider });
+    expect(result.txid).toBe(broadcastTransactions(fetchImpl)[0].id('hex'));
+    expect(warn).toHaveBeenCalledWith('Could not keep the coins the revoke spent on this phone:', expect.any(Error));
+  });
+
+  it('mw-06ggew.98: a rejected broadcast still rejects, and records no pending spend', async () => {
+    const { provider, origin } = await chainWithMyMint();
+    const attempt = revokeLicence({
+      origin,
+      issuerKey: ISSUER_MASTER,
+      fetchImpl: backend(10_000, { broadcastStatus: 400 }) as unknown as typeof fetch,
+      provider,
+    });
+    await expect(attempt).rejects.toThrow('the network rejected it');
+    expect(await db.pendingSpends.count()).toBe(0);
   });
 
   it('refuses a malformed origin before any fetch', async () => {

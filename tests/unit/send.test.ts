@@ -5,6 +5,7 @@ import { sendTextMessage } from '../../src/services/send';
 import { ANCHOR_ADDRESS, decryptMessage, type MessagePayload } from '../../src/services/messages';
 import { challengeResponse, isChallengeRequest } from '../support/challenge-fetch';
 import { db } from '../../src/data/db';
+import { pendingSpendsRepo } from '../../src/data/repositories';
 
 function utxosResponse(satoshis: number): Response {
   return new Response(
@@ -15,6 +16,7 @@ function utxosResponse(satoshis: number): Response {
 
 describe('sendTextMessage', () => {
   afterEach(async () => {
+    vi.restoreAllMocks();
     await db.pendingSpends.clear();
   });
 
@@ -66,6 +68,36 @@ describe('sendTextMessage', () => {
     expect(payloadJson.kind).toBe('msg');
     expect(payloadJson.class).toBe('message');
     expect(decryptMessage(payloadJson, recipient.toHex())).toBe('the gate is open');
+  });
+
+  it('mw-06ggew.98: resolves with the txid, broadcast once, when the phone refuses the note of the spent coins', async () => {
+    const senderMaster = new Uint8Array(Utils.toArray(PrivateKey.fromRandom().toHex(), 'hex'));
+    const recipient = PrivateKey.fromRandom();
+    vi.spyOn(pendingSpendsRepo, 'add').mockRejectedValue(new Error('the disk is full'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let sentTxid = '';
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (isChallengeRequest(url)) return challengeResponse();
+      if (url.includes('/utxos/')) return utxosResponse(10_000);
+      if (url.endsWith('/broadcast')) {
+        sentTxid = Transaction.fromHex((JSON.parse(String(init?.body)) as { rawtx: string }).rawtx).id('hex');
+        return new Response(JSON.stringify({ txid: sentTxid }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    const txid = await sendTextMessage({
+      text: 'the gate is open',
+      class: 'message',
+      senderKey: senderMaster,
+      recipientPublicKeyHex: recipient.toPublicKey().toString(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    expect(txid).toBe(sentTxid);
+    expect(fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/broadcast'))).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith('Could not keep the coins the message spent on this phone:', expect.any(Error));
   });
 
   it('signs a challenge with the sender key on every call, in a header the recipient can verify', async () => {

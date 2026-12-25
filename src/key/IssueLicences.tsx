@@ -13,6 +13,7 @@ import { hasBarcodeDetector } from './barcode';
 import { Scanner } from './Scanner';
 import { useAlive } from 'pwa-kit/alive';
 import { sayWriteFailed } from '../ui/writeFailed';
+import { noteAfterBroadcast } from '../services/noteAfterBroadcast';
 
 const WHATSONCHAIN_TESTNET_TX_URL = 'https://test.whatsonchain.com/tx/';
 
@@ -371,8 +372,6 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
     if (issueInFlight.current) return;
     issueInFlight.current = true;
     setOutcome({ name: 'issuing' });
-    // What can still fail once the chain has issued it is only the note of its date.
-    let onChain = false;
     try {
       const issued = await chain.issueLicence({
         issuerKey,
@@ -382,8 +381,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
           if (alive()) setOutcome({ name: 'issuing', busy: true });
         },
       });
-      onChain = true;
-      await rememberIssuedAt(issued.txid);
+      await noteAfterBroadcast(rememberIssuedAt(issued.txid), 'the date of the issue');
       issuedHere.current += 1;
       if (!alive()) return;
       setJustIssued((previous) => [...previous, issued]);
@@ -392,8 +390,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
       setRefreshToken((token) => token + 1);
       setBalanceToken((token) => token + 1);
     } catch (error) {
-      // Once he has left, a licence that was issued is not called a failed issue: he would pay to issue it again.
-      if (alive() || !onChain) sayWriteFailed(alive(), plainMessage(error), (message) => setOutcome({ name: 'error', message }), issueName(holder));
+      sayWriteFailed(alive(), plainMessage(error), (message) => setOutcome({ name: 'error', message }), issueName(holder));
     } finally {
       issueInFlight.current = false;
       if (alive()) setConfirmingIssue(false);

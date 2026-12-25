@@ -58,9 +58,10 @@ function bothBuilds(): Promise<[Built, Built]> {
   return builds;
 }
 
-// Two real builds outrun a step's 20 s: make them once, before any scenario. 600 s because they run one
-// after the other and on a loaded desktop (8 cores) one took over 2 minutes, so the pair outran 280 s.
-beforeAll(() => bothBuilds(), 600_000);
+// Two real builds outrun a step's 20 s: make them once, before any scenario. The limit is only there to
+// end a build that hangs, so it is sized for a busy host: ten minutes a build, as tests/unit/pwa-precache.test.ts
+// gives its one. 280 s for both was outrun at load 12.8 on 8 cores (mw-ev7oyy.104).
+beforeAll(() => bothBuilds(), 2 * 600_000);
 
 const bytes = (b: Built, file: string) => readFileSync(path.join(b.dir, 'assets', file), 'utf-8');
 

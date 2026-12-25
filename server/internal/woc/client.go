@@ -77,6 +77,10 @@ type Client struct {
 	mu          sync.Mutex
 	lastRequest time.Time
 	hasSent     bool
+
+	now    func() time.Time
+	keptMu sync.Mutex
+	kept   map[string]*keptHistory // by address
 }
 
 // Option configures a Client constructed by NewClient.
@@ -116,6 +120,11 @@ func WithSleep(fn func(time.Duration)) Option {
 	return func(c *Client) { c.sleep = fn }
 }
 
+// WithClock overrides the clock the age of kept history pages is told by.
+func WithClock(now func() time.Time) Option {
+	return func(c *Client) { c.now = now }
+}
+
 var _ chain.RecentReader = (*Client)(nil)
 
 // NewClient builds a Client against baseURL (e.g. DefaultTestnetBase).
@@ -127,6 +136,8 @@ func NewClient(baseURL string, opts ...Option) *Client {
 		maxAttempts: defaultMaxAttempts,
 		retryDelay:  defaultInitialRetryDelay,
 		sleep:       time.Sleep,
+		now:         time.Now,
+		kept:        map[string]*keptHistory{},
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -158,7 +169,8 @@ type historyPage struct {
 // page of /confirmed/history (the newest page first, older ones by
 // nextPageToken) and /unconfirmed/history. Past maxHistoryPages it returns
 // a *chain.HistoryTooLongError, never a short list: a list missing its oldest pages would read
-// as a key that holds no licence.
+// as a key that holds no licence. A read that fails partway keeps its pages
+// for the next one (readConfirmed).
 //
 // WhatsOnChain answers a plain-text 404 on /confirmed/history for an address
 // it has never seen (while /unconfirmed/history answers an empty 200), so a
@@ -171,12 +183,58 @@ func (c *Client) GetHistory(address string) ([]HistoryEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	pages, err := c.readConfirmed(address, maxHistoryPages, nil)
+	if err != nil {
+		return nil, err
+	}
+	return assembleHistory(pages, unconfirmed), nil
+}
 
+// keptHistoryFor is how long the pages of a confirmed history read that
+// failed partway serve later reads of the address, counted from when the
+// first of them was asked for: the length of the licence TTL.
+const keptHistoryFor = 5 * time.Minute
+
+// keptHistory is the confirmed pages (newest page first) of a read that
+// failed partway, and the token of the page it failed on. It is never changed
+// once it is in Client.kept, so reads may share it.
+type keptHistory struct {
+	pages []historyPage
+	token string
+	at    time.Time // when the first of them was asked for
+}
+
+// holdsAny says whether a transaction of page is in the kept pages.
+func (k *keptHistory) holdsAny(page historyPage) bool {
+	held := txids(k.pages)
+	for _, r := range page.Result {
+		if held[r.TxHash] {
+			return true
+		}
+	}
+	return false
+}
+
+// readConfirmed reads address's confirmed history, newest page first, to its
+// end or, with known given, to the first page whose every transaction is
+// known. maxPages, when over 0, is the most pages it may hold.
+//
+// A read that fails after a page was read (a 429, say) keeps its pages. The
+// next one still reads from the newest page, so that nothing which arrived in
+// between (a revoke) is missed, until a page holds a kept transaction; it
+// then takes the kept pages and goes on from the page that failed, instead of
+// meeting the same limit on the same pages again.
+func (c *Client) readConfirmed(address string, maxPages int, known func(string) bool) ([]historyPage, error) {
+	kept := c.keptPages(address)
 	var pages []historyPage
-	token := ""
+	token, at := "", c.now()
+	onKeptToken := false // the next request is for the page a kept read failed on
+
+read:
 	for {
-		if len(pages) == maxHistoryPages {
-			return nil, &chain.HistoryTooLongError{Address: address, Pages: maxHistoryPages}
+		if maxPages > 0 && len(pages) >= maxPages {
+			c.forget(address)
+			return nil, &chain.HistoryTooLongError{Address: address, Pages: maxPages}
 		}
 		path := fmt.Sprintf("/address/%s/confirmed/history", address)
 		if token != "" {
@@ -185,19 +243,101 @@ func (c *Client) GetHistory(address string) ([]HistoryEntry, error) {
 		page, err := c.getHistoryPage(path)
 		if err != nil {
 			var apiErr *chain.ProviderError
-			if len(pages) > 0 || !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
+			answered := errors.As(err, &apiErr)
+			switch {
+			case onKeptToken && answered && refusesToken(apiErr.Status):
+				// The kept token is no longer taken: read from page one without them.
+				c.forget(address)
+				pages, token, at, onKeptToken = nil, "", c.now(), false
+				continue
+			case len(pages) == 0 && answered && apiErr.Status == http.StatusNotFound:
+				page = historyPage{} // never seen: no confirmed history
+			default:
+				// A kept read not yet met stays, unless this one got further.
+				if len(pages) > 0 && (kept == nil || !c.stillServes(kept) || len(pages) > len(kept.pages)) {
+					c.keep(address, &keptHistory{pages: pages, token: token, at: at})
+				}
 				return nil, err
 			}
-			page = historyPage{} // never seen: no confirmed history
 		}
+		onKeptToken = false
 		pages = append(pages, page)
-		if page.NextPageToken == "" {
+		if page.NextPageToken == "" || (known != nil && allKnown(page, known)) {
 			break
 		}
 		token = page.NextPageToken
-	}
 
-	return assembleHistory(pages, unconfirmed), nil
+		if kept == nil || !c.stillServes(kept) || !kept.holdsAny(page) {
+			continue
+		}
+		fresh := txids(pages)
+		for _, old := range kept.pages {
+			// A page read again in full would only count towards the cap twice.
+			if !covers(fresh, old) {
+				pages = append(pages, old)
+			}
+			if known != nil && allKnown(old, known) {
+				break read
+			}
+		}
+		token, at, onKeptToken = kept.token, kept.at, true
+		kept = nil
+	}
+	c.forget(address)
+	return pages, nil
+}
+
+// refusesToken says whether status is the provider turning a request down for
+// what it asks, rather than failing or being too busy to answer it.
+func refusesToken(status int) bool {
+	return status >= 400 && status < 500 && status != http.StatusTooManyRequests
+}
+
+func txids(pages []historyPage) map[string]bool {
+	held := make(map[string]bool)
+	for _, page := range pages {
+		for _, r := range page.Result {
+			held[r.TxHash] = true
+		}
+	}
+	return held
+}
+
+// covers says whether held has every transaction of page.
+func covers(held map[string]bool, page historyPage) bool {
+	for _, r := range page.Result {
+		if !held[r.TxHash] {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Client) stillServes(kept *keptHistory) bool { return c.now().Sub(kept.at) < keptHistoryFor }
+
+// keptPages is what is kept of address's history, nil when nothing is. It
+// drops every address's expired pages on the way, so the map does not grow.
+func (c *Client) keptPages(address string) *keptHistory {
+	c.keptMu.Lock()
+	defer c.keptMu.Unlock()
+	for other, kept := range c.kept {
+		if !c.stillServes(kept) {
+			delete(c.kept, other)
+		}
+	}
+	return c.kept[address]
+}
+
+func (c *Client) keep(address string, kept *keptHistory) {
+	c.keptMu.Lock()
+	defer c.keptMu.Unlock()
+	c.kept[address] = kept
+}
+
+func (c *Client) forget(address string) {
+	c.keptMu.Lock()
+	defer c.keptMu.Unlock()
+	delete(c.kept, address)
 }
 
 // assembleHistory is the confirmed pages (newest page first) oldest first,
@@ -233,33 +373,16 @@ func assembleHistory(pages []historyPage, unconfirmed historyPage) []HistoryEntr
 // of which known says every transaction is known. It has no page cap, because
 // a read that stopped short of such a page would leave older new transactions
 // behind a page the next poll finds known and never reads again; each page it
-// reads is a page of transactions the caller had not dealt with.
+// reads is a page of transactions the caller had not dealt with. A read that
+// fails partway keeps its pages for the next one (readConfirmed).
 func (c *Client) GetRecentHistory(address string, known func(txid string) bool) ([]HistoryEntry, error) {
 	unconfirmed, err := c.getHistoryPage(fmt.Sprintf("/address/%s/unconfirmed/history", address))
 	if err != nil {
 		return nil, err
 	}
-
-	var pages []historyPage
-	token := ""
-	for {
-		path := fmt.Sprintf("/address/%s/confirmed/history", address)
-		if token != "" {
-			path += "?token=" + url.QueryEscape(token)
-		}
-		page, err := c.getHistoryPage(path)
-		if err != nil {
-			var apiErr *chain.ProviderError
-			if len(pages) > 0 || !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
-				return nil, err
-			}
-			page = historyPage{} // never seen: no confirmed history
-		}
-		pages = append(pages, page)
-		if page.NextPageToken == "" || allKnown(page, known) {
-			break
-		}
-		token = page.NextPageToken
+	pages, err := c.readConfirmed(address, 0, known)
+	if err != nil {
+		return nil, err
 	}
 	return assembleHistory(pages, unconfirmed), nil
 }

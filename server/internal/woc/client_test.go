@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -632,4 +633,328 @@ func TestGetRecentHistoryOfAnAddressNeverSeenIsEmpty(t *testing.T) {
 	if err != nil || len(history) != 1 || history[0].TxHash != "mempool" {
 		t.Fatalf("history = %+v, err = %v, want the unconfirmed one", history, err)
 	}
+}
+
+// growingHistory is a WhatsOnChain stub whose address can gain transactions
+// between reads. confirmed is oldest first (height = its place, from 1) and
+// is served newest page first, size a page; a page's nextPageToken names the
+// oldest transaction on it, so it points at the same place after new ones
+// arrive. requests counts the confirmed reads by token ("" is page one), and
+// refuse answers the next read of a token with that status.
+type growingHistory struct {
+	mu          sync.Mutex
+	size        int
+	confirmed   []string
+	unconfirmed []string
+	requests    map[string]int
+	refuse      map[string]int
+}
+
+// newGrowingHistory holds tx01..txNN confirmed, two a page.
+func newGrowingHistory(confirmed int) *growingHistory {
+	g := &growingHistory{size: 2, requests: map[string]int{}, refuse: map[string]int{}}
+	g.arrive(confirmed)
+	return g
+}
+
+// arrive confirms n more transactions.
+func (g *growingHistory) arrive(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for range make([]struct{}, n) {
+		g.confirmed = append(g.confirmed, fmt.Sprintf("tx%02d", len(g.confirmed)+1))
+	}
+}
+
+// before is the token of the page of transactions older than txid.
+func before(txid string) string { return "before:" + txid }
+
+func (g *growingHistory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	result := []map[string]any{}
+	reply := map[string]any{"error": ""}
+	if strings.HasSuffix(r.URL.Path, "/unconfirmed/history") {
+		for _, txid := range g.unconfirmed {
+			result = append(result, map[string]any{"tx_hash": txid, "height": 0})
+		}
+	} else {
+		token := r.URL.Query().Get("token")
+		g.requests[token]++
+		if status, ok := g.refuse[token]; ok {
+			delete(g.refuse, token)
+			http.Error(w, "refused", status)
+			return
+		}
+		end := len(g.confirmed)
+		for i, txid := range g.confirmed {
+			if token == before(txid) {
+				end = i
+			}
+		}
+		start := max(end-g.size, 0)
+		for i := start; i < end; i++ {
+			result = append(result, map[string]any{"tx_hash": g.confirmed[i], "height": i + 1})
+		}
+		if start > 0 {
+			reply["nextPageToken"] = before(g.confirmed[start])
+		}
+	}
+	reply["result"] = result
+	json.NewEncoder(w).Encode(reply)
+}
+
+// client is a Client of g that gives up on the first 429.
+func (g *growingHistory) client(t *testing.T, opts ...Option) *Client {
+	t.Helper()
+	server := httptest.NewServer(g)
+	t.Cleanup(server.Close)
+	return NewClient(server.URL, append([]Option{WithMinSpacing(0), WithMaxAttempts(1), WithSleep(func(time.Duration) {})}, opts...)...)
+}
+
+// historyReads are the two ways a history is read; the recent one knows
+// nothing, so it reads as far as the whole one.
+var historyReads = map[string]func(*Client) ([]HistoryEntry, error){
+	"GetHistory": func(c *Client) ([]HistoryEntry, error) { return c.GetHistory("mAnchor") },
+	"GetRecentHistory": func(c *Client) ([]HistoryEntry, error) {
+		return c.GetRecentHistory("mAnchor", func(string) bool { return false })
+	},
+}
+
+// mw-ev7oyy.104: a 429 partway through the pages lost the ones already read,
+// so the next read started over and met the limit again.
+func TestAHistoryRefusedPartwayGoesOnFromThePageItStoppedAt(t *testing.T) {
+	for name, read := range historyReads {
+		t.Run(name, func(t *testing.T) {
+			unrefused, err := read(newGrowingHistory(12).client(t))
+			if err != nil {
+				t.Fatalf("unrefused read: %v", err)
+			}
+
+			g := newGrowingHistory(12) // six pages
+			g.refuse[before("tx07")] = http.StatusTooManyRequests
+			client := g.client(t)
+			if history, err := read(client); err == nil || history != nil {
+				t.Fatalf("refused read: history = %+v, err = %v, want only the 429", history, err)
+			}
+
+			history, err := read(client)
+			if err != nil {
+				t.Fatalf("second read: %v", err)
+			}
+			if fmt.Sprint(history) != fmt.Sprint(unrefused) {
+				t.Fatalf("second read = %+v, want %+v", history, unrefused)
+			}
+			want := map[string]int{"": 2, before("tx11"): 1, before("tx09"): 1, before("tx07"): 2, before("tx05"): 1, before("tx03"): 1}
+			if fmt.Sprint(g.requests) != fmt.Sprint(want) {
+				t.Fatalf("confirmed pages asked for = %v, want %v (pages two and three once)", g.requests, want)
+			}
+		})
+	}
+}
+
+// What arrived between the refused read and the next (a revoke, say) must be
+// in the answer: the newest pages are read again until they meet the kept ones.
+func TestAResumedHistoryHoldsWhatArrivedInBetween(t *testing.T) {
+	for name, read := range historyReads {
+		t.Run(name, func(t *testing.T) {
+			g := newGrowingHistory(12)
+			g.refuse[before("tx07")] = http.StatusTooManyRequests
+			client := g.client(t)
+			if _, err := read(client); err == nil {
+				t.Fatal("refused read succeeded, want the 429")
+			}
+
+			g.arrive(5) // two whole pages and one more
+			g.unconfirmed = []string{"mempool"}
+			history, err := read(client)
+			if err != nil {
+				t.Fatalf("second read: %v", err)
+			}
+			var want []HistoryEntry
+			for i := 1; i <= 17; i++ {
+				want = append(want, HistoryEntry{TxHash: fmt.Sprintf("tx%02d", i), Height: i})
+			}
+			want = append(want, HistoryEntry{TxHash: "mempool"})
+			if fmt.Sprint(history) != fmt.Sprint(want) {
+				t.Fatalf("second read = %+v, want %+v", history, want)
+			}
+			if g.requests[before("tx11")] != 1 || g.requests[before("tx09")] != 1 {
+				t.Fatalf("confirmed pages asked for = %v, want the kept ones not asked for again", g.requests)
+			}
+		})
+	}
+}
+
+// testClock is a clock the test moves.
+type testClock struct{ at time.Time }
+
+func (c *testClock) now() time.Time          { return c.at }
+func (c *testClock) advance(d time.Duration) { c.at = c.at.Add(d) }
+
+// refuseAt has g answer the next read of token with status, then reads and
+// requires the refusal.
+func refuseAt(t *testing.T, g *growingHistory, client *Client, token string, status int) {
+	t.Helper()
+	g.refuse[token] = status
+	if history, err := client.GetHistory("mAnchor"); err == nil {
+		t.Fatalf("GetHistory = %+v, want the %d", history, status)
+	}
+}
+
+// readWhole reads and requires tx01..txNN, then says which pages were asked
+// for since the requests were last cleared.
+func readWhole(t *testing.T, g *growingHistory, client *Client, n int) map[string]int {
+	t.Helper()
+	history, err := client.GetHistory("mAnchor")
+	if err != nil {
+		t.Fatalf("GetHistory: %v", err)
+	}
+	if len(history) != n || history[0].TxHash != "tx01" || history[n-1].TxHash != fmt.Sprintf("tx%02d", n) {
+		t.Fatalf("history = %+v, want tx01..tx%02d", history, n)
+	}
+	asked := g.requests
+	g.requests = map[string]int{}
+	return asked
+}
+
+func TestKeptHistoryPagesExpire(t *testing.T) {
+	setUp := func(t *testing.T) (*growingHistory, *Client, *testClock) {
+		clock := &testClock{at: time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)}
+		g := newGrowingHistory(12)
+		return g, g.client(t, WithClock(clock.now)), clock
+	}
+
+	t.Run("they serve for less than 5 minutes", func(t *testing.T) {
+		for age, pageTwo := range map[time.Duration]int{keptHistoryFor - time.Second: 0, keptHistoryFor: 1} {
+			g, client, clock := setUp(t)
+			refuseAt(t, g, client, before("tx07"), http.StatusTooManyRequests)
+			g.requests = map[string]int{}
+			clock.advance(age)
+			if asked := readWhole(t, g, client, 12); asked[before("tx11")] != pageTwo {
+				t.Fatalf("%s later: pages asked for = %v, want page two %d times", age, asked, pageTwo)
+			}
+		}
+	})
+
+	t.Run("counted from the first one's read, however often it is resumed", func(t *testing.T) {
+		g, client, clock := setUp(t)
+		refuseAt(t, g, client, before("tx07"), http.StatusTooManyRequests)
+		clock.advance(3 * time.Minute)
+		refuseAt(t, g, client, before("tx05"), http.StatusTooManyRequests)
+		g.requests = map[string]int{}
+		clock.advance(2 * time.Minute)
+		if asked := readWhole(t, g, client, 12); asked[before("tx11")] != 1 {
+			t.Fatalf("pages asked for = %v, want them all read again", asked)
+		}
+	})
+
+	t.Run("a read that succeeds drops them", func(t *testing.T) {
+		g, client, _ := setUp(t)
+		refuseAt(t, g, client, before("tx07"), http.StatusTooManyRequests)
+		readWhole(t, g, client, 12)
+		if asked := readWhole(t, g, client, 12); len(asked) != 6 {
+			t.Fatalf("pages asked for = %v, want all six", asked)
+		}
+		if len(client.kept) != 0 {
+			t.Fatalf("kept = %v, want nothing", client.kept)
+		}
+	})
+
+	t.Run("another address's are cleared as reads happen", func(t *testing.T) {
+		g, client, clock := setUp(t)
+		refuseAt(t, g, client, before("tx07"), http.StatusTooManyRequests)
+		clock.advance(keptHistoryFor)
+		if _, err := client.GetHistory("mOther"); err != nil {
+			t.Fatalf("GetHistory: %v", err)
+		}
+		if len(client.kept) != 0 {
+			t.Fatalf("kept = %v, want the expired ones gone", client.kept)
+		}
+	})
+}
+
+func TestAKeptTokenTheProviderRefusesStartsOver(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound} {
+		g := newGrowingHistory(12)
+		client := g.client(t)
+		refuseAt(t, g, client, before("tx07"), http.StatusTooManyRequests)
+		g.requests = map[string]int{}
+		g.refuse[before("tx07")] = status
+		asked := readWhole(t, g, client, 12)
+		want := map[string]int{"": 2, before("tx11"): 1, before("tx09"): 1, before("tx07"): 2, before("tx05"): 1, before("tx03"): 1}
+		if fmt.Sprint(asked) != fmt.Sprint(want) {
+			t.Fatalf("%d: pages asked for = %v, want %v (read again from page one)", status, asked, want)
+		}
+	}
+
+	// A server error on it is no refusal of the token: the pages stay.
+	g := newGrowingHistory(12)
+	client := g.client(t)
+	refuseAt(t, g, client, before("tx07"), http.StatusTooManyRequests)
+	refuseAt(t, g, client, before("tx07"), http.StatusInternalServerError)
+	g.requests = map[string]int{}
+	if asked := readWhole(t, g, client, 12); asked[before("tx11")] != 0 {
+		t.Fatalf("pages asked for = %v, want the kept ones not asked for again", asked)
+	}
+}
+
+func TestKeptPagesCountTowardsThePageCap(t *testing.T) {
+	g := newGrowingHistory(2*maxHistoryPages + 2) // one page past the cap
+	client := g.client(t)
+	// The token of the 151st page.
+	refuseAt(t, g, client, before(fmt.Sprintf("tx%02d", len(g.confirmed)-299)), http.StatusTooManyRequests)
+	g.requests = map[string]int{}
+
+	history, err := client.GetHistory("mAnchor")
+	var tooLong *chain.HistoryTooLongError
+	if !errors.As(err, &tooLong) || history != nil {
+		t.Fatalf("history = %d entries, err = %v, want a *chain.HistoryTooLongError and no list", len(history), err)
+	}
+	if len(g.requests) != 1+maxHistoryPages-150 {
+		t.Fatalf("%d pages asked for, want page one and the 50 left under the cap", len(g.requests))
+	}
+	if len(client.kept) != 0 {
+		t.Fatalf("kept = %d addresses, want none after the cap", len(client.kept))
+	}
+}
+
+func TestAResumedRecentHistoryStopsAtAKeptPageItKnows(t *testing.T) {
+	g := newGrowingHistory(12)
+	client := g.client(t)
+	known := func(txid string) bool { return txid <= "tx08" }
+	g.refuse[before("tx09")] = http.StatusTooManyRequests
+	if _, err := client.GetRecentHistory("mAnchor", known); err == nil {
+		t.Fatal("refused read succeeded, want the 429")
+	}
+	// The kept page two (tx09, tx10) is known by now.
+	g.requests = map[string]int{}
+	history, err := client.GetRecentHistory("mAnchor", func(txid string) bool { return txid == "tx09" || txid == "tx10" })
+	if err != nil {
+		t.Fatalf("GetRecentHistory: %v", err)
+	}
+	if len(history) != 4 || history[0].TxHash != "tx09" || len(g.requests) != 1 {
+		t.Fatalf("history = %+v, pages asked for = %v, want tx09..tx12 from page one and the kept page", history, g.requests)
+	}
+}
+
+func TestTwoReadsOfOneAddressAtOnce(t *testing.T) {
+	g := newGrowingHistory(12)
+	client := g.client(t)
+	var wg sync.WaitGroup
+	for i := range make([]struct{}, 8) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if i%2 == 0 {
+				g.mu.Lock()
+				g.refuse[before("tx07")] = http.StatusTooManyRequests
+				g.mu.Unlock()
+			}
+			if history, err := client.GetHistory("mAnchor"); err == nil && len(history) != 12 {
+				t.Errorf("history = %+v, want all twelve or an error", history)
+			}
+		}()
+	}
+	wg.Wait()
 }

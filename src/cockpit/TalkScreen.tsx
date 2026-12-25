@@ -7,8 +7,9 @@
 // (mw-2y46l.6); search looks through both. In every channel a post with replies
 // shows one 'N replies' row; tapping it (or Reply on any post) opens that post's
 // own thread with a Reply… composer (mw-hkg17.2, mw-909ci.2).
-import { useEffect, useMemo, useState } from 'react';
-import { Button, EmptyState, Icon, IconButton, TimeAgo, cx } from '../ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, EmptyState, Icon, IconButton, TimeAgo, cx, useAlive } from '../ui';
+import { NOT_SAVED, sayWriteFailed } from '../ui/writeFailed';
 import { Screen } from './Shell';
 import { Conversation, SpeakAll } from './Conversation';
 import { LiveCard, ThreadCards } from './LiveCard';
@@ -315,10 +316,28 @@ export function TalkScreen({ thread, root: linkedRoot, prefill, msg }: { thread?
   const comments = useBeadComments();
   const threads = useMemo(() => summariseThreads(messages, view?.index, choices, undefined, comments), [messages, view, choices, comments]);
   const currentThread = threads.find((t) => t.key === current);
+  // An archive the phone refused to keep, said in the view he tapped it in.
+  const [notSaved, setNotSaved] = useState<{ at?: string; said: string } | null>(null);
+  const shown = useRef(current);
+  useEffect(() => {
+    shown.current = current;
+  }, [current]);
+  const alive = useAlive();
   const toggleArchive = (thread: ThreadSummary) => {
-    void settingsRepo.setThreadArchived(thread.key, !thread.archived);
-    if (thread.key === current && !thread.archived) navigate({ view: 'talk' });
+    const at = current;
+    // Archiving the channel he is in leaves it at once, so there only a toast can say it was refused.
+    const leaves = thread.key === current && !thread.archived;
+    setNotSaved(null);
+    void settingsRepo.setThreadArchived(thread.key, !thread.archived).catch(() => {
+      sayWriteFailed(alive() && !leaves && shown.current === at, NOT_SAVED, (said) => setNotSaved({ at, said }), thread.title);
+    });
+    if (leaves) navigate({ view: 'talk' });
   };
+  const archiveRefused = notSaved && notSaved.at === current && (
+    <p role="alert" className="border-b border-line px-4 py-2 text-[13px] text-danger">
+      {notSaved.said}
+    </p>
+  );
 
   const threadActions = (
     <>
@@ -341,6 +360,7 @@ export function TalkScreen({ thread, root: linkedRoot, prefill, msg }: { thread?
         </label>
         <NewChannel />
       </div>
+      {archiveRefused}
       <div ref={rememberList} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <ThreadList threads={threads} current={current} filter={filter} onToggleArchive={toggleArchive} />
       </div>
@@ -368,6 +388,7 @@ export function TalkScreen({ thread, root: linkedRoot, prefill, msg }: { thread?
   if (current) {
     return (
       <Screen title={title} subtitle={subtitle} back={inReplies ? { view: 'talk', thread: current } : { view: 'talk' }} actions={threadActions} bare>
+        {archiveRefused}
         <PaneFor threadKey={current} root={root} prefill={prefill} held={messages} msg={msg} />
       </Screen>
     );

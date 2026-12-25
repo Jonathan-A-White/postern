@@ -118,3 +118,64 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     Given two held licences on the Key screen and a backend that holds each billing mark
     When the first row's mark fails and then he turns on API only on the second row
     Then the first row still says its billing mark was not saved
+
+  Scenario: mw-06ggew.97 AC-1: a refused notification switch is said on Me, and the switch shows what is stored
+    Given the Me screen and a phone that holds the notification settings write
+    When he turns on Alarms Quiet and the write fails
+    Then Me says the change was not saved, with none of the error's words
+    And the Alarms Quiet switch is off again
+
+  Scenario: mw-06ggew.97 AC-2: a later tap of a notification switch stands when the earlier write is refused
+    Given the Me screen and a phone that holds the notification settings write
+    When he taps Alarms Quiet three times and only the first write fails
+    Then the Alarms Quiet switch is still on
+
+  Scenario: mw-06ggew.97 AC-1: a refused Reset to defaults is said on Me, and the switches show what is stored
+    Given the Me screen with Alarms Quiet stored on and a phone that holds the reset
+    When he taps Reset to defaults and the write fails
+    Then Me says the change was not saved, with none of the error's words
+    And the Alarms Quiet switch is on again
+
+  Scenario: mw-06ggew.97 AC-1: a notification switch refused after he left Me is said in a toast
+    Given the Me screen and a phone that holds the notification settings write
+    When he turns on Alarms Quiet, leaves Me and the write fails
+    Then one toast says the Alarms Quiet switch was not saved
+
+  Scenario: mw-06ggew.97 AC-1: a refused reminder switch is said, and the switch shows what is stored
+    Given the Reminders section and a phone that holds the reminder write
+    When he turns off Sound and buzz and the write fails
+    Then Reminders says the change was not saved, with none of the error's words
+    And Sound and buzz is on again
+
+  Scenario: mw-06ggew.97 AC-2: a later tap of a reminder switch stands when the earlier write is refused
+    Given the Reminders section and a phone that holds the reminder write
+    When he taps Sound and buzz three times and only the first write fails
+    Then Sound and buzz is still off
+
+  Scenario: mw-06ggew.97 AC-2: refused quiet hours go back to what is stored
+    Given the Reminders section with quiet hours on and a phone that holds the reminder write
+    When he moves the quiet hours to start at 20:00 and the write fails
+    Then Reminders says the change was not saved, with none of the error's words
+    And the quiet hours start where they were stored
+
+  Scenario: mw-06ggew.97 AC-1: archiving the channel he is in, refused, is said in a toast
+    Given the channel "garden" is open and a phone that holds the archive write
+    When he archives the channel and the write fails
+    Then one toast says "garden" was not saved, with none of the error's words
+
+  Scenario: mw-06ggew.97 AC-1: archiving a channel from the list, refused, is said on the screen and in no toast
+    Given the channel list with "garden" and a phone that holds the archive write
+    When he archives "garden" from the list and the write fails
+    Then the channel list says the change was not saved, with none of the error's words
+    And no toast is shown
+
+  Scenario: mw-06ggew.97 sweep: a draft the phone refuses to keep is said once
+    Given a composer whose draft writes are refused
+    When he types words and leaves the composer
+    Then one toast says the draft was not saved
+
+  Scenario: mw-06ggew.97 sweep: an Ideas only change the backend took is not called failed when the phone cannot keep it
+    Given the Ideas only section, a backend that takes the change and a phone that cannot keep the answer
+    When he turns Ideas only on for an hour
+    Then the Ideas only State reads on
+    And no failure is said about Ideas only

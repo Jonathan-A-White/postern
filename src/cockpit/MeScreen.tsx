@@ -2,7 +2,7 @@
 // how long the key stays unlocked and a way to lock it now, the Mayor he trusts
 // (and any different key the backend has offered), the live connection and what
 // the backend can do, notifications per kind of message, and the version.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Banner, Button, Card, Chip, Dot, Icon, SectionTitle, TimeAgo, useAlive } from '../ui';
 import { Screen } from './Shell';
 import { Row } from './MeRow';
@@ -29,6 +29,8 @@ import { settingsRepo } from '../data/repositories';
 import { DEFAULT_NOTIFICATION_SETTINGS, MESSAGE_CLASSES, type ClassNotificationSettings, type NotificationSettingsMap, type PushClass } from '../push/classOptions';
 import { formatRoute } from '../nav/route';
 import { toast } from '../ui/toastStore';
+import { NOT_SAVED, sayWriteFailed } from '../ui/writeFailed';
+import { noteAfterBroadcast } from '../services/noteAfterBroadcast';
 import { APP_VERSION_STRING } from '../version';
 
 const CLASS_LABELS: Record<PushClass, string> = {
@@ -58,6 +60,9 @@ function Notifications() {
   };
   const [subscribed, setSubscribed] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
+  // Where the last change the phone refused to keep is said: under the kind of message he tapped, or by Reset.
+  const [notSaved, setNotSaved] = useState<{ at: PushClass | 'reset'; said: string } | null>(null);
+  const changes = useRef(0);
   const alive = useAlive();
 
   useEffect(() => {
@@ -79,7 +84,8 @@ function Notifications() {
     setBusy(true);
     try {
       await subscribeToPush({ publicKeyHex: publicKeyHexFromMasterKey(key), unlockedKey: key });
-      await rememberPushSubscribed();
+      // The phone is subscribed now: a refused note of it must not tell him it failed.
+      await noteAfterBroadcast(rememberPushSubscribed(), 'that notifications are on');
       if (alive()) setSubscribed(true);
       toast('Notifications are on');
     } catch (err) {
@@ -89,11 +95,24 @@ function Notifications() {
     }
   }
 
+  /** Shows `next` at once; a refused write is said, and the switches go back to what is stored unless he has changed them since. */
+  function keep(next: NotificationSettingsMap, write: () => Promise<void>, at: PushClass | 'reset', name: string) {
+    const change = ++changes.current;
+    const before = settings;
+    setSettings(next);
+    setNotSaved(null);
+    void write().catch(async () => {
+      sayWriteFailed(alive(), NOT_SAVED, (said) => setNotSaved({ at, said }), name);
+      const stored = await settingsRepo.getNotificationSettings().catch(() => before);
+      if (stored && alive() && change === changes.current) setSettings(stored);
+    });
+  }
+
   function toggle(messageClass: PushClass, switchKey: keyof ClassNotificationSettings, checked: boolean) {
     if (!settings) return;
     const next = { ...settings, [messageClass]: { ...settings[messageClass], [switchKey]: checked } };
-    setSettings(next);
-    void settingsRepo.setNotificationSettings(next);
+    const label = SWITCHES.find((entry) => entry.key === switchKey)?.label;
+    keep(next, () => settingsRepo.setNotificationSettings(next), messageClass, `${CLASS_LABELS[messageClass]}, ${label}`);
   }
 
   return (
@@ -130,6 +149,11 @@ function Notifications() {
                   </label>
                 ))}
               </div>
+              {notSaved?.at === messageClass && (
+                <p role="alert" className="text-[13px] text-danger">
+                  {notSaved.said}
+                </p>
+              )}
             </div>
           ))}
         {settings && (
@@ -139,17 +163,15 @@ function Notifications() {
           </p>
         )}
         {settings && (
-          <div className="px-4 py-3">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setSettings(DEFAULT_NOTIFICATION_SETTINGS);
-                void settingsRepo.resetNotificationSettings();
-              }}
-            >
+          <div className="flex flex-col items-start gap-2 px-4 py-3">
+            <Button size="sm" variant="ghost" onClick={() => keep(DEFAULT_NOTIFICATION_SETTINGS, () => settingsRepo.resetNotificationSettings(), 'reset', 'Reset to defaults')}>
               Reset to defaults
             </Button>
+            {notSaved?.at === 'reset' && (
+              <p role="alert" className="text-[13px] text-danger">
+                {notSaved.said}
+              </p>
+            )}
           </div>
         )}
       </Card>

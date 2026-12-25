@@ -1,9 +1,11 @@
 // src/cockpit/RemindersSection.tsx — Settings > Reminders (mw-ev7oyy.9): how a To do card's reminder reaches him,
 // apart from the Notifications rows (a phone gives a web app one notification channel, so this is the app's own
 // setting, read by the service worker for every reminder push: src/push/reminder.ts). Sound and buzz on or off,
-// and quiet hours in which a reminder still shows, silently. A change is kept at once.
-import { useEffect, useState } from 'react';
-import { Card, SectionTitle } from '../ui';
+// and quiet hours in which a reminder still shows, silently. A change is kept at once; one the phone refuses is
+// said, and goes back to what is stored (mw-06ggew.97).
+import { useEffect, useRef, useState } from 'react';
+import { Card, SectionTitle, useAlive } from '../ui';
+import { NOT_SAVED, sayWriteFailed } from '../ui/writeFailed';
 import { settingsRepo } from '../data/repositories';
 import { DEFAULT_REMINDER_SETTINGS, type ReminderSettings } from '../push/reminder';
 import { phoneZone } from '../model/ideasOnly';
@@ -16,6 +18,11 @@ const isTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 export function RemindersSection() {
   const [settings, setSettings] = useState<ReminderSettings | null>(null);
   const [span, setSpan] = useState({ from: DEFAULT_REMINDER_SETTINGS.quietFrom, to: DEFAULT_REMINDER_SETTINGS.quietTo });
+  const [notSaved, setNotSaved] = useState('');
+  // How many changes he has made, and how many times he has typed a time (a half-typed one is not kept yet).
+  const changes = useRef(0);
+  const typed = useRef(0);
+  const alive = useAlive();
 
   useEffect(() => {
     // A read that lands after the screen is gone must set no state (mw-j0f2d.42).
@@ -31,10 +38,21 @@ export function RemindersSection() {
   }, []);
 
   const keep = (next: ReminderSettings) => {
+    const change = ++changes.current;
+    const times = typed.current;
+    const before = settings;
     setSettings(next);
-    void settingsRepo.setReminderSettings(next);
+    setNotSaved('');
+    void settingsRepo.setReminderSettings(next).catch(async () => {
+      sayWriteFailed(alive(), NOT_SAVED, setNotSaved, 'Reminders');
+      const stored = await settingsRepo.getReminderSettings().catch(() => before);
+      if (!stored || !alive() || change !== changes.current) return;
+      setSettings(stored);
+      if (times === typed.current) setSpan({ from: stored.quietFrom, to: stored.quietTo });
+    });
   };
   const setTimes = (next: { from: string; to: string }) => {
+    typed.current += 1;
     setSpan(next);
     if (settings && isTime(next.from) && isTime(next.to)) keep({ ...settings, quietFrom: next.from, quietTo: next.to });
   };
@@ -75,6 +93,11 @@ export function RemindersSection() {
               </p>
             </div>
           </>
+        )}
+        {notSaved && (
+          <p role="alert" className="px-4 py-3 text-[13px] text-danger">
+            {notSaved}
+          </p>
         )}
       </Card>
     </section>

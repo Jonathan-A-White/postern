@@ -2,19 +2,29 @@
 // whose failure comes back to a screen that may have closed, or to one of its rows while another is tapped. The real screens; the chain door, the billing
 // backend and the blob read are doubles the scenario holds and then fails.
 import '@testing-library/react/dont-cleanup-after-each';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
+import { useState } from 'react';
 import { PrivateKey } from '@bsv/sdk';
 import { chain, setChain, type Chain } from '../../src/chain';
 import { IssueLicences } from '../../src/key/IssueLicences';
 import { KeyVault } from '../../src/key';
 import { Conversation } from '../../src/cockpit/Conversation';
+import { IdeasOnlySection } from '../../src/cockpit/IdeasOnlySection';
+import { forgetLastKnown } from '../../src/cockpit/lastKnown';
+import { MeScreen } from '../../src/cockpit/MeScreen';
+import { RemindersSection } from '../../src/cockpit/RemindersSection';
+import { TalkScreen } from '../../src/cockpit/TalkScreen';
+import { useDraft } from '../../src/cockpit/useDraft';
 import { FilterBar } from '../../src/cockpit/FilterBar';
 import { SearchScreen } from '../../src/cockpit/SearchScreen';
 import { saveFilter } from '../../src/cockpit/savedFilters';
 import { db, type MessageRow } from '../../src/data/db';
-import { settingsRepo, vaultRepo } from '../../src/data/repositories';
+import { accountsRepo, draftsRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
+import { DEFAULT_NOTIFICATION_SETTINGS } from '../../src/push/classOptions';
+import { DEFAULT_REMINDER_SETTINGS } from '../../src/push/reminder';
+import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 import { mergeConversation } from '../../src/model/conversation';
 import { lock, setKey } from '../../src/services/keySession';
 import { encodeThreadedMessage } from '../../src/services/threads';
@@ -94,6 +104,8 @@ async function fresh(): Promise<void> {
   doubles.billing = undefined;
   doubles.billingFor.clear();
   doubles.blob = undefined;
+  vi.unstubAllGlobals();
+  forgetLastKnown();
   await Promise.all([db.vault.clear(), db.settings.clear(), db.messages.clear()]);
 }
 
@@ -251,6 +263,101 @@ const nameAndSave = async (name: string) => {
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await settle();
 };
+
+// mw-06ggew.97: settings writes the phone's database refuses.
+const REFUSAL = 'the disk is full';
+const NOT_SAVED = 'Not saved on this phone. Please try again.';
+
+/** The named repo write: the first call is held for the scenario to fail; `later` calls go through, or are held too. */
+function holdWrite<T extends 'setNotificationSettings' | 'resetNotificationSettings' | 'setReminderSettings' | 'setThreadArchived'>(name: T, later: 'through' | 'held' = 'through') {
+  const call = held<void>();
+  fail = call.fail;
+  const spy = vi.spyOn(settingsRepo, name);
+  if (later === 'held') spy.mockImplementation(() => new Promise<void>(() => undefined));
+  spy.mockImplementationOnce(() => call.promise);
+}
+
+const saidInline = (within_: HTMLElement) => {
+  expect(within(within_).getByRole('alert')).toHaveTextContent(NOT_SAVED);
+  expect(document.body).not.toHaveTextContent(REFUSAL);
+  for (const text of texts()) expect(text).not.toContain(REFUSAL);
+};
+
+const alarmQuiet = () => within(screen.getByTestId('notification-row-alarm')).getByRole('checkbox', { name: 'Quiet' });
+const notifications = () => screen.getByRole('region', { name: 'Notifications' });
+
+async function meScreen(): Promise<void> {
+  render(<MeScreen />);
+  await screen.findByTestId('notification-row-alarm');
+  await settle();
+}
+
+const meHeld = async (later: 'through' | 'held' = 'through') => {
+  await fresh();
+  holdWrite('setNotificationSettings', later);
+  await meScreen();
+};
+
+async function remindersScreen(later: 'through' | 'held' = 'through', quietHours = false): Promise<void> {
+  await fresh();
+  if (quietHours) await settingsRepo.setReminderSettings({ ...DEFAULT_REMINDER_SETTINGS, quietHours: true });
+  holdWrite('setReminderSettings', later);
+  render(<RemindersSection />);
+  await screen.findByRole('checkbox', { name: 'Sound and buzz' });
+  await settle();
+}
+const soundAndBuzz = () => screen.getByRole('checkbox', { name: 'Sound and buzz' });
+const reminders = () => screen.getByRole('region', { name: 'Reminders' });
+
+const GARDEN: MessageRow = {
+  id: `${'ee'.repeat(32)}:0`,
+  txid: 'ee'.repeat(32),
+  vout: 0,
+  seq: 1,
+  class: 'message',
+  to: '02'.padEnd(66, '0'),
+  from: '03'.padEnd(66, '0'),
+  ts: Math.floor(Date.now() / 1000),
+  ciphertext: '',
+  plaintext: encodeThreadedMessage({ text: 'seeds', topic: 'garden' }),
+  direction: 'received',
+  read: true,
+  thread: 'topic:garden',
+};
+
+async function talkScreen(thread?: string): Promise<void> {
+  await fresh();
+  await db.messages.put(GARDEN);
+  holdWrite('setThreadArchived');
+  render(<TalkScreen thread={thread} />);
+  await screen.findAllByRole('button', { name: thread ? 'Archive channel' : 'Archive garden' });
+  await settle();
+}
+
+/** A composer's words and the draft kept of them, without the composer. */
+async function openDraft() {
+  const box = renderHook(() => {
+    const [text, setText] = useState('');
+    useDraft('topic:garden', text, setText);
+    return setText;
+  });
+  await settle();
+  return box;
+}
+
+/** A backend that takes one key's Ideas only change and answers it. */
+function ideasOnlyBackend(): void {
+  let until = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (isChallengeRequest(String(url))) return challengeResponse();
+      if (init?.method === 'PUT') until = (JSON.parse(String(init.body)) as { until: number }).until;
+      const on = until * 1000 > Date.now();
+      return new Response(JSON.stringify({ setting: { until, reaches: {} }, state: { on, until: on ? until : 0, by: on ? 'until' : '' } }), { status: 200 });
+    }),
+  );
+}
 
 describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
   AfterEachScenario(() => cleanup());
@@ -567,6 +674,159 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
     });
     Then('the first row still says its billing mark was not saved', () => {
       expect(row(0).getByRole('alert')).toHaveTextContent('Could not save: the backend answered 500');
+    });
+  });
+
+  Scenario('mw-06ggew.97 AC-1: a refused notification switch is said on Me, and the switch shows what is stored', ({ Given, When, Then, And }) => {
+    Given('the Me screen and a phone that holds the notification settings write', () => meHeld());
+    When('he turns on Alarms Quiet and the write fails', async () => {
+      await tap(alarmQuiet());
+      await fail(REFUSAL);
+    });
+    Then("Me says the change was not saved, with none of the error's words", () => saidInline(notifications()));
+    And('the Alarms Quiet switch is off again', () => {
+      expect(DEFAULT_NOTIFICATION_SETTINGS.alarm.quiet).toBe(false);
+      expect(alarmQuiet()).not.toBeChecked();
+    });
+  });
+
+  Scenario('mw-06ggew.97 AC-2: a later tap of a notification switch stands when the earlier write is refused', ({ Given, When, Then }) => {
+    Given('the Me screen and a phone that holds the notification settings write', () => meHeld('held'));
+    When('he taps Alarms Quiet three times and only the first write fails', async () => {
+      for (let n = 0; n < 3; n += 1) await tap(alarmQuiet());
+      await fail(REFUSAL);
+    });
+    Then('the Alarms Quiet switch is still on', () => {
+      expect(alarmQuiet()).toBeChecked();
+    });
+  });
+
+  Scenario('mw-06ggew.97 AC-1: a refused Reset to defaults is said on Me, and the switches show what is stored', ({ Given, When, Then, And }) => {
+    Given('the Me screen with Alarms Quiet stored on and a phone that holds the reset', async () => {
+      await fresh();
+      await settingsRepo.setNotificationSettings({ ...DEFAULT_NOTIFICATION_SETTINGS, alarm: { ...DEFAULT_NOTIFICATION_SETTINGS.alarm, quiet: true } });
+      holdWrite('resetNotificationSettings');
+      await meScreen();
+      await waitFor(() => expect(alarmQuiet()).toBeChecked());
+    });
+    When('he taps Reset to defaults and the write fails', async () => {
+      await tap(screen.getByRole('button', { name: 'Reset to defaults' }));
+      expect(alarmQuiet()).not.toBeChecked();
+      await fail(REFUSAL);
+    });
+    Then("Me says the change was not saved, with none of the error's words", () => saidInline(notifications()));
+    And('the Alarms Quiet switch is on again', () => {
+      expect(alarmQuiet()).toBeChecked();
+    });
+  });
+
+  Scenario('mw-06ggew.97 AC-1: a notification switch refused after he left Me is said in a toast', ({ Given, When, Then }) => {
+    Given('the Me screen and a phone that holds the notification settings write', () => meHeld());
+    When('he turns on Alarms Quiet, leaves Me and the write fails', async () => {
+      await tap(alarmQuiet());
+      cleanup();
+      await fail(REFUSAL);
+    });
+    Then('one toast says the Alarms Quiet switch was not saved', () => oneToast(`Alarms, Quiet: ${NOT_SAVED}`));
+  });
+
+  Scenario('mw-06ggew.97 AC-1: a refused reminder switch is said, and the switch shows what is stored', ({ Given, When, Then, And }) => {
+    Given('the Reminders section and a phone that holds the reminder write', () => remindersScreen());
+    When('he turns off Sound and buzz and the write fails', async () => {
+      await tap(soundAndBuzz());
+      await fail(REFUSAL);
+    });
+    Then("Reminders says the change was not saved, with none of the error's words", () => saidInline(reminders()));
+    And('Sound and buzz is on again', () => {
+      expect(soundAndBuzz()).toBeChecked();
+    });
+  });
+
+  Scenario('mw-06ggew.97 AC-2: a later tap of a reminder switch stands when the earlier write is refused', ({ Given, When, Then }) => {
+    Given('the Reminders section and a phone that holds the reminder write', () => remindersScreen('held'));
+    When('he taps Sound and buzz three times and only the first write fails', async () => {
+      for (let n = 0; n < 3; n += 1) await tap(soundAndBuzz());
+      await fail(REFUSAL);
+    });
+    Then('Sound and buzz is still off', () => {
+      expect(soundAndBuzz()).not.toBeChecked();
+    });
+  });
+
+  Scenario('mw-06ggew.97 AC-2: refused quiet hours go back to what is stored', ({ Given, When, Then, And }) => {
+    Given('the Reminders section with quiet hours on and a phone that holds the reminder write', () => remindersScreen('through', true));
+    When('he moves the quiet hours to start at 20:00 and the write fails', async () => {
+      fireEvent.change(screen.getByLabelText('From'), { target: { value: '20:00' } });
+      await settle();
+      await fail(REFUSAL);
+    });
+    Then("Reminders says the change was not saved, with none of the error's words", () => saidInline(reminders()));
+    And('the quiet hours start where they were stored', () => {
+      expect(screen.getByLabelText('From')).toHaveValue(DEFAULT_REMINDER_SETTINGS.quietFrom);
+    });
+  });
+
+  Scenario('mw-06ggew.97 AC-1: archiving the channel he is in, refused, is said in a toast', ({ Given, When, Then }) => {
+    Given('the channel "garden" is open and a phone that holds the archive write', () => talkScreen('topic:garden'));
+    When('he archives the channel and the write fails', async () => {
+      await tap(screen.getByRole('button', { name: 'Archive channel' }));
+      await fail(REFUSAL);
+    });
+    Then('one toast says "garden" was not saved, with none of the error\'s words', async () => {
+      await oneToast(`garden: ${NOT_SAVED}`);
+      expect(document.body).not.toHaveTextContent(REFUSAL);
+    });
+  });
+
+  Scenario('mw-06ggew.97 AC-1: archiving a channel from the list, refused, is said on the screen and in no toast', ({ Given, When, Then, And }) => {
+    Given('the channel list with "garden" and a phone that holds the archive write', () => talkScreen());
+    When('he archives "garden" from the list and the write fails', async () => {
+      await tap(screen.getByRole('button', { name: 'Archive garden' }));
+      await fail(REFUSAL);
+    });
+    Then("the channel list says the change was not saved, with none of the error's words", () => saidInline(document.body));
+    And('no toast is shown', noToast);
+  });
+
+  Scenario('mw-06ggew.97 sweep: a draft the phone refuses to keep is said once', ({ Given, When, Then }) => {
+    let box: Awaited<ReturnType<typeof openDraft>>;
+    Given('a composer whose draft writes are refused', async () => {
+      await fresh();
+      vi.spyOn(draftsRepo, 'save').mockRejectedValue(new Error(REFUSAL));
+      box = await openDraft();
+    });
+    When('he types words and leaves the composer', async () => {
+      // twice over, so two writes are refused while the one toast shows
+      for (const words of ['water the beans', 'and the peas']) {
+        act(() => box.result.current(words));
+        box.unmount();
+        await settle();
+        box = await openDraft();
+      }
+      expect(draftsRepo.save).toHaveBeenCalledTimes(2);
+    });
+    Then('one toast says the draft was not saved', () => oneToast(`Your draft: ${NOT_SAVED}`));
+  });
+
+  Scenario('mw-06ggew.97 sweep: an Ideas only change the backend took is not called failed when the phone cannot keep it', ({ Given, When, Then, And }) => {
+    Given('the Ideas only section, a backend that takes the change and a phone that cannot keep the answer', async () => {
+      await fresh();
+      ideasOnlyBackend();
+      setKey(ISSUER_MASTER);
+      vi.spyOn(accountsRepo, 'update').mockRejectedValue(new Error(REFUSAL));
+      render(<IdeasOnlySection />);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'For an hour' })).toBeEnabled());
+      await settle();
+    });
+    When('he turns Ideas only on for an hour', async () => {
+      await tap(screen.getByRole('button', { name: 'For an hour' }));
+    });
+    Then('the Ideas only State reads on', async () => {
+      await waitFor(() => expect(screen.getByTestId('ideas-only-state').textContent).toMatch(/^On until /));
+    });
+    And('no failure is said about Ideas only', () => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      noToast();
     });
   });
 });

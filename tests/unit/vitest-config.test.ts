@@ -45,7 +45,15 @@ describe('the whole-app build test gets a longer timeout, by name', () => {
 // ran side by side with 4 jsdom workers on a 12 GB host. The files that run a real build form their
 // own vitest project, whose files run one at a time; every other test file stays in the main one.
 describe('real-build test files run one at a time (mw-5zn0f3)', () => {
-  type Project = { test?: { name?: string; include?: string[]; exclude?: string[]; fileParallelism?: boolean } };
+  type Project = {
+    test?: {
+      name?: string;
+      include?: string[];
+      exclude?: string[];
+      fileParallelism?: boolean;
+      sequence?: { groupOrder?: number };
+    };
+  };
   const loadProjects = async (): Promise<Project[]> => {
     const config = (await import('../../vitest.config')).default as unknown as { test?: { projects?: Project[] } };
     return config.test?.projects ?? [];
@@ -68,6 +76,14 @@ describe('real-build test files run one at a time (mw-5zn0f3)', () => {
     const builds = (await loadProjects()).find((p) => p.test?.name === 'builds');
     expect(builds).toBeDefined();
     expect(builds?.test?.fileParallelism).toBe(false);
+  });
+
+  // mw-ev7oyy.104: a build that runs beside the main project's four jsdom workers starves on a busy host
+  // (pwa-precache took 75 s alone and over 600 s beside them), so it starts when they are done.
+  it('runs the builds project after the main one, not beside it', async () => {
+    const projects = await loadProjects();
+    const orderOf = (name: string) => projects.find((p) => p.test?.name === name)?.test?.sequence?.groupOrder ?? 0;
+    expect(orderOf('builds')).toBeGreaterThan(orderOf('main'));
   });
 
   it('puts every file that runs a real vite build in the builds project, and only those', async () => {

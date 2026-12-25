@@ -245,7 +245,8 @@ test('talk line: hold to talk, a spoken answer with its timing, and a tap that c
 const LONG_PRESS_MS = 500; // src/cockpit/Shell.tsx (not imported: it pulls the whole app in)
 const PAUSE_AHEAD_MS = 5_000;
 async function pausedClock<T>(page: Page, press: () => Promise<T>): Promise<T> {
-  await page.clock.pauseAt(new Date(Date.now() + PAUSE_AHEAD_MS));
+  // The page's own time, not the test's: the page's clock runs ahead after a first pause (mw-ev7oyy.113).
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + PAUSE_AHEAD_MS);
   try {
     return await press();
   } finally {

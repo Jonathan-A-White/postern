@@ -2,7 +2,7 @@
 // 13): beads in the live view, the descriptions and comments of every bead he
 // has opened, and every message. Saved filters sit underneath as one-tap views
 // of the map.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, EmptyState, Icon, IconButton, SectionTitle, TimeAgo, useAlive } from '../ui';
 import { focusOnMount } from '../ui/focus';
 import { Screen } from './Shell';
@@ -40,6 +40,8 @@ function OpenById({ id }: { id: string }) {
   const key = useUnlockedKey();
   const [outcome, setOutcome] = useState<{ id: string; note: string }>();
   const [busyId, setBusyId] = useState<string>();
+  // Which look-up was asked last: an earlier one ending leaves the later one's spinner and note alone.
+  const latest = useRef(0);
   const alive = useAlive();
   const note = outcome?.id === id ? outcome.note : undefined;
 
@@ -49,16 +51,18 @@ function OpenById({ id }: { id: string }) {
       return;
     }
     setBusyId(id);
+    const turn = ++latest.current;
+    const mine = () => alive() && turn === latest.current;
     fetchBeadDetail(id, { key, mayorKey: getLiveState().mayorKey })
       .then((fetched) => {
         if (fetched.status === 'ok') navigate(beadHref(id));
-        else if (alive()) setOutcome({ id, note: fetched.status === 'missing' ? `no bead ${id}` : 'This backend cannot fetch one bead yet (docs/protocol.md §12).' });
+        else if (mine()) setOutcome({ id, note: fetched.status === 'missing' ? `no bead ${id}` : 'This backend cannot fetch one bead yet (docs/protocol.md §12).' });
       })
       .catch((err: unknown) => {
-        if (alive()) setOutcome({ id, note: err instanceof Error ? err.message : String(err) });
+        if (mine()) setOutcome({ id, note: err instanceof Error ? err.message : String(err) });
       })
       .finally(() => {
-        if (alive()) setBusyId(undefined);
+        if (mine()) setBusyId(undefined);
       });
   }
 

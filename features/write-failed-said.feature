@@ -179,3 +179,15 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     When he turns Ideas only on for an hour
     Then the Ideas only State reads on
     And no failure is said about Ideas only
+
+  Scenario: mw-06ggew.111 AC-1: an earlier look-up by id ending leaves a later one still busy
+    Given Search and a backend that holds each look-up by id
+    When he taps Open for one id, then for a second, and the first look-up ends
+    Then the second id's Open is still busy
+    When the second look-up ends
+    Then Search says there is no bead of the second id, and its Open can be tapped
+
+  Scenario: mw-06ggew.111 AC-1: an earlier look-up by id that ends late does not write over a later one's answer
+    Given Search and a backend that holds each look-up by id
+    When he taps Open for one id, then for a second, the second look-up ends and then the first
+    Then Search still says there is no bead of the second id

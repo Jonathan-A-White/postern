@@ -1,4 +1,4 @@
-// features/steps/write-failed-said.steps.tsx — runs features/write-failed-said.feature (mw-06ggew.77, .99): writes
+// features/steps/write-failed-said.steps.tsx — runs features/write-failed-said.feature (mw-06ggew.77, .99, .111): writes
 // whose failure comes back to a screen that may have closed, or to one of its rows while another is tapped. The real screens; the chain door, the billing
 // backend and the blob read are doubles the scenario holds and then fails.
 import '@testing-library/react/dont-cleanup-after-each';
@@ -346,6 +346,39 @@ async function openDraft() {
 }
 
 /** A backend that takes one key's Ideas only change and answers it. */
+const FIRST_ID = 'mw-first.1';
+const SECOND_ID = 'mw-second.2';
+const noBead = () => new Response(JSON.stringify({ error: 'no such bead' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+const openButton = (id: string) => screen.getByRole('button', { name: `Open ${id}` });
+
+/** Search over a backend that holds each look-up, by id, until the scenario answers it. */
+async function openByIdScreen() {
+  await fresh();
+  const calls = new Map([FIRST_ID, SECOND_ID].map((id) => [id, held<Response>()]));
+  const asked: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (isChallengeRequest(url)) return challengeResponse();
+      const id = decodeURIComponent(url.split('/beads/')[1] ?? '');
+      asked.push(id);
+      return calls.get(id)!.promise;
+    }),
+  );
+  setKey(ISSUER_MASTER);
+  window.history.replaceState(null, '', '/?v=search');
+  render(<SearchScreen />);
+  return {
+    async lookUp(id: string): Promise<void> {
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: id } });
+      await tap(openButton(id));
+      await waitFor(() => expect(asked).toContain(id));
+    },
+    answer: (id: string) => calls.get(id)!.pass(noBead()),
+  };
+}
+
 function ideasOnlyBackend(): void {
   let until = 0;
   vi.stubGlobal(
@@ -827,6 +860,45 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
     And('no failure is said about Ideas only', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       noToast();
+    });
+  });
+
+  Scenario('mw-06ggew.111 AC-1: an earlier look-up by id ending leaves a later one still busy', ({ Given, When, Then }) => {
+    let search: Awaited<ReturnType<typeof openByIdScreen>>;
+    Given('Search and a backend that holds each look-up by id', async () => {
+      search = await openByIdScreen();
+    });
+    When('he taps Open for one id, then for a second, and the first look-up ends', async () => {
+      await search.lookUp(FIRST_ID);
+      await search.lookUp(SECOND_ID);
+      await search.answer(FIRST_ID);
+    });
+    Then("the second id's Open is still busy", () => {
+      expect(openButton(SECOND_ID)).toBeDisabled();
+    });
+    When('the second look-up ends', async () => {
+      await search.answer(SECOND_ID);
+    });
+    Then('Search says there is no bead of the second id, and its Open can be tapped', async () => {
+      expect(await screen.findByText(`no bead ${SECOND_ID}`)).toBeInTheDocument();
+      await waitFor(() => expect(openButton(SECOND_ID)).toBeEnabled());
+    });
+  });
+
+  Scenario("mw-06ggew.111 AC-1: an earlier look-up by id that ends late does not write over a later one's answer", ({ Given, When, Then }) => {
+    let search: Awaited<ReturnType<typeof openByIdScreen>>;
+    Given('Search and a backend that holds each look-up by id', async () => {
+      search = await openByIdScreen();
+    });
+    When('he taps Open for one id, then for a second, the second look-up ends and then the first', async () => {
+      await search.lookUp(FIRST_ID);
+      await search.lookUp(SECOND_ID);
+      await search.answer(SECOND_ID);
+      expect(await screen.findByText(`no bead ${SECOND_ID}`)).toBeInTheDocument();
+      await search.answer(FIRST_ID);
+    });
+    Then('Search still says there is no bead of the second id', () => {
+      expect(screen.getByText(`no bead ${SECOND_ID}`)).toBeInTheDocument();
     });
   });
 });

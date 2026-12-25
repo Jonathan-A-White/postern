@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.189
+_2026-12-25_
+- Fixed: A message that failed to load is no longer lost if the server restarts before it is tried again.
+
 ## 0.8.188
 _2026-12-25_
 - Fixed: A licence you have revoked is no longer still accepted after the server wakes from a long sleep.

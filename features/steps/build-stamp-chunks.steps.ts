@@ -58,8 +58,9 @@ function bothBuilds(): Promise<[Built, Built]> {
   return builds;
 }
 
-// Two real builds outrun a step's 20 s: make them once, before any scenario.
-beforeAll(() => bothBuilds(), 280_000);
+// Two real builds outrun a step's 20 s: make them once, before any scenario. 600 s because they run one
+// after the other and on a loaded desktop (8 cores) one took over 2 minutes, so the pair outran 280 s.
+beforeAll(() => bothBuilds(), 600_000);
 
 const bytes = (b: Built, file: string) => readFileSync(path.join(b.dir, 'assets', file), 'utf-8');
 

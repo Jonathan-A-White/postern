@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.190",
+    "date": "2026-12-25",
+    "story": "mw-06ggew.97",
+    "kind": "fixed",
+    "text": "When the phone cannot save a setting, an archived channel or a draft, the app now says so instead of staying silent."
+  },
+  {
     "version": "0.8.189",
     "date": "2026-12-25",
     "story": "mw-ev7oyy.112",

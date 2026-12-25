@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.190
+_2026-12-25_
+- Fixed: When the phone cannot save a setting, an archived channel or a draft, the app now says so instead of staying silent.
+
 ## 0.8.189
 _2026-12-25_
 - Fixed: A message that failed to load is no longer lost if the server restarts before it is tried again.

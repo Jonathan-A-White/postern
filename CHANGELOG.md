@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.187
+_2026-12-25_
+- Fixed: on Issued licences, tapping a second licence no longer hides what happened to the first.
+
 ## 0.8.185
 _2026-12-25_
 - Fixed: After the server has been asleep, a revoked licence, an old sign-up code and the Mayor's "here" no longer last longer than they should.

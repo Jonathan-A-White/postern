@@ -53,8 +53,12 @@ type Poller struct {
 
 	// retry holds the transactions that failed in an earlier poll: the
 	// next poll's walk stops at a page it knows, which may lie past them.
-	retry    map[string]failedTx // by txid
-	failedSo int                 // how many have entered retry, ever
+	// retryFile, when set, keeps it over a restart (retryfile.go).
+	retry          map[string]failedTx // by txid
+	failedSo       int                 // the latest place given in retry
+	retryFile      string
+	retryChanged   bool      // retry differs from what retryFile holds
+	saveFailedSaid time.Time // when a failing write of retryFile was last said
 
 	mu       sync.Mutex
 	status   Status
@@ -96,6 +100,7 @@ func New(client chain.Reader, store *index.Store, anchor string, opts ...Option)
 	for _, opt := range opts {
 		opt(p)
 	}
+	p.loadRetries()
 	return p
 }
 
@@ -188,7 +193,7 @@ func (p *Poller) PollOnce() error {
 	var failures []error
 	for _, entry := range todo {
 		if p.store.SeenTx(entry.TxHash) {
-			delete(p.retry, entry.TxHash)
+			p.dropRetry(entry.TxHash)
 			continue
 		}
 
@@ -197,8 +202,9 @@ func (p *Poller) PollOnce() error {
 			failures = append(failures, fmt.Errorf("processing tx %s: %w", entry.TxHash, err))
 			continue
 		}
-		delete(p.retry, entry.TxHash)
+		p.dropRetry(entry.TxHash)
 	}
+	p.saveRetries()
 
 	if len(failures) > 3 {
 		return fmt.Errorf("%d transactions failed, the first: %w", len(failures), failures[0])
@@ -214,8 +220,19 @@ func (p *Poller) keepForRetry(entry chain.HistoryEntry) {
 		p.failedSo++
 		failed.place = p.failedSo
 	}
+	if !ok || failed.height != entry.Height {
+		p.retryChanged = true
+	}
 	failed.height = entry.Height
 	p.retry[entry.TxHash] = failed
+}
+
+// dropRetry forgets a transaction that has been dealt with.
+func (p *Poller) dropRetry(txid string) {
+	if _, ok := p.retry[txid]; ok {
+		delete(p.retry, txid)
+		p.retryChanged = true
+	}
 }
 
 // retriesOutside is the retries the walk did not meet, in the order they are
@@ -255,6 +272,10 @@ func (p *Poller) processTx(txid string, height int) error {
 		return fmt.Errorf("parsing tx: %w", err)
 	}
 	signer, _ := record.ExtractSignerPublicKey(rawTxHex) // "" if the scriptSig isn't pubkey-shaped
+
+	// What failed before this one is on disk before this one is stored: once
+	// stored, a restart's walk may stop at its page and never read back.
+	p.saveRetries()
 
 	found := false
 	for _, output := range outputs {

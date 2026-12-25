@@ -52,6 +52,10 @@ const (
 	// answer.
 	licenceTxDir       = "licence-txs"
 	licenceAnswersFile = "licence-answers.json"
+
+	// pollerRetriesFile is where the poller keeps, under POSTERN_DATA, the
+	// transactions it has yet to fetch or store.
+	pollerRetriesFile = "poller-retries.json"
 )
 
 func main() {
@@ -198,7 +202,8 @@ func newApp(cfg config.Config) (*app, error) {
 		return nil, err
 	}
 
-	chainPoller := poller.New(client, store, cfg.Anchor, poller.WithNotifier(fanout))
+	chainPoller := poller.New(client, store, cfg.Anchor, poller.WithNotifier(fanout),
+		poller.WithRetryFile(filepath.Join(cfg.DataDir, pollerRetriesFile)))
 
 	handler := api.NewHandler(store, client, vapidKeys.PublicKey, pushStore, blobStore, auth.NewNonceStore(nonceTTL, auth.WithKey(nonceKey)), licenceChecker,
 		api.WithNotifier(fanout),

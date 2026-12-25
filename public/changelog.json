@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.184",
+    "date": "2026-12-25",
+    "story": "mw-ev7oyy.107",
+    "kind": "fixed",
+    "text": "A Talk turn you retry now always reaches the Mayor before the turns you spoke after it."
+  },
+  {
     "version": "0.8.183",
     "date": "2026-12-25",
     "story": "mw-06ggew.98",

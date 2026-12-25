@@ -32,6 +32,7 @@ import { backendReachable, getLiveState, deliverOptions, subscribeLive } from '.
 import { getKey, onKeyChange } from './keySession';
 import { getActiveAccount, onAccountChange, onAccountLeaving } from './accounts';
 import { deliverTurn } from './talk';
+import { noteAfterBroadcast } from './noteAfterBroadcast';
 import { messageRecords, type Attachment, type ThreadedBody, type ThreadRef } from './threads';
 import { markSend } from './sendTiming';
 import { jpegName, prepareImage } from '../images/shrink';
@@ -143,6 +144,8 @@ interface Lane {
 }
 const lanes: Lane[] = (['turn', 'main'] as const).map((name) => ({ name, draining: undefined, again: undefined, timer: undefined }));
 let generation = 0;
+/** Rows (by client id) that have gone and are not yet marked sent, because the phone refused the mark: a later pass marks them and never sends them again (mw-06ggew.98). */
+const gone = new Map<string, Delivered>();
 /** Set while the app leaves an account: no row is started, the one being sent is let finish into its own account's outbox. */
 let paused = false;
 /** How long leaving an account waits for the row being sent before it goes on without it. */
@@ -193,6 +196,12 @@ async function deliverRow(row: OutboxRow, options: DeliverOptions, stillHere: ()
 async function keepProgress(stillHere: () => boolean, id: number, payload: Record<string, unknown>): Promise<void> {
   if (!stillHere()) throw new AccountLeft();
   await outboxRepo.update(id, { payload });
+}
+
+/** As keepProgress, for a part that has gone out: a refused write does not fail the row, which would send the part again (mw-06ggew.98). */
+async function keepSentParts(stillHere: () => boolean, id: number, payload: Record<string, unknown>): Promise<void> {
+  if (!stillHere()) throw new AccountLeft();
+  await noteAfterBroadcast(outboxRepo.update(id, { payload }), 'the parts that have gone');
 }
 
 /** Thrown in a row's try when the app has gone to another account: nothing more of it is written. */
@@ -258,7 +267,7 @@ async function deliverMessage(row: OutboxRow, options: DeliverOptions, stillHere
   for (const record of records.slice(sent.length)) {
     sent.push(await stage(deliverThreaded(record, { ...options, clientId: `${clientId}-${record.part}` }), true));
     payload = { ...payload, sentParts: sent };
-    await keepProgress(stillHere, row.id as number, payload);
+    await keepSentParts(stillHere, row.id as number, payload);
   }
   return sent[0];
 }
@@ -396,7 +405,7 @@ async function drain(lane: Lane, force: boolean): Promise<void> {
     };
     let delivered: Delivered;
     try {
-      delivered = await deliverRow(row, options, () => mine === generation && getActiveAccount().id === home.id);
+      delivered = gone.get(clientId) ?? (await deliverRow(row, options, () => mine === generation && getActiveAccount().id === home.id));
     } catch (err) {
       if (mine !== generation || err instanceof AccountLeft) return;
       const attempts = row.attempts + 1;
@@ -421,7 +430,10 @@ async function drain(lane: Lane, force: boolean): Promise<void> {
     }
     if (mine !== generation) return;
     await Promise.all(expected);
-    await outboxRepo.update(row.id as number, { state: 'sent', txid: delivered.txid, sentAt: Date.now(), attempts: row.attempts + 1, nextAt: undefined, note: undefined, error: undefined });
+    gone.set(clientId, delivered);
+    const marked = outboxRepo.update(row.id as number, { state: 'sent', txid: delivered.txid, sentAt: Date.now(), attempts: row.attempts + 1, nextAt: undefined, note: undefined, error: undefined });
+    await noteAfterBroadcast(marked.then(() => void gone.delete(clientId)), 'that it was sent');
+    if (gone.has(clientId)) look(Date.now() + retryDelay(row.attempts + 1));
     rememberDelivered(row, delivered);
     // The note outlives the outbox row: the record that comes back is found by its txid.
     if (row.recorded) writeBehind(settingsRepo.addRecordedNote(delivered.txid, row.recorded), 'that it was recorded for later');

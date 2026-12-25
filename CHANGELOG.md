@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.188
+_2026-12-25_
+- Fixed: A licence you have revoked is no longer still accepted after the server wakes from a long sleep.
+
 ## 0.8.187
 _2026-12-25_
 - Fixed: on Issued licences, tapping a second licence no longer hides what happened to the first.

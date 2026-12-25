@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.188",
+    "date": "2026-12-25",
+    "story": "mw-06ggew.105",
+    "kind": "fixed",
+    "text": "A licence you have revoked is no longer still accepted after the server wakes from a long sleep."
+  },
+  {
     "version": "0.8.187",
     "date": "2026-12-25",
     "story": "mw-06ggew.99",

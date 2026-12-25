@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.184
+_2026-12-25_
+- Fixed: A Talk turn you retry now always reaches the Mayor before the turns you spoke after it.
+
 ## 0.8.183
 _2026-12-25_
 - Fixed: a licence or message that has gone out is no longer called failed when your phone cannot save its own note of it.

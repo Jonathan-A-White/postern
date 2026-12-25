@@ -7,7 +7,7 @@ import { Button, Card, Chip, SectionTitle, useAlive } from '../ui';
 import { removeAccount, renameAccount, switchAccount, type Account } from '../services/accounts';
 import { addAccountByUrl, type AddedAccount, type KeyChoice } from '../services/accountSetup';
 import { useAccounts } from './useAccounts';
-import { sayWriteFailed } from './send';
+import { sayWriteFailed } from '../ui/writeFailed';
 
 const inputClass = 'h-9 w-full rounded-lg border border-line bg-transparent px-2 text-[14px]';
 const words = (err: unknown): string => (err instanceof Error ? err.message : String(err));

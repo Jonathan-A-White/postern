@@ -25,6 +25,7 @@ import { PosternPictureViewer } from './PosternPictureViewer';
 import { hasSave, openFile, saveFile } from './openFile';
 import { messageShareText } from '../model/shareText';
 import { sendAnswer } from './send';
+import { sayWriteFailed } from '../ui/writeFailed';
 import { useOneTap } from './oneTap';
 import { threadKey, type Attachment } from '../services/threads';
 import { markSend } from '../services/sendTiming';
@@ -150,7 +151,7 @@ function AttachmentBody({ attachment, direction, near }: { attachment: Attachmen
       toast(`Saved ${attachment.name ?? 'file'} to Downloads`);
     } catch (err) {
       failed.current = true;
-      if (alive()) setError(err instanceof Error ? err.message : String(err));
+      sayWriteFailed(alive(), err instanceof Error ? err.message : String(err), setError, `Saving ${attachment.name ?? 'file'} failed`);
     }
   }
 

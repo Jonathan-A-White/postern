@@ -19,6 +19,7 @@ import { COCKPIT_COLLECTION, LEGACY_LICENCE_COLLECTION } from '../services/colle
 import { plainMessage } from '../services/chainBusy';
 import { MyPublicKey } from './KeyQr';
 import { useAlive } from 'pwa-kit/alive';
+import { sayWriteFailed } from '../ui/writeFailed';
 
 type CopyStatus = 'idle' | 'copied' | 'unavailable';
 
@@ -248,7 +249,7 @@ export function KeyVault() {
       setMintOutcome({ name: 'success', txid: result.txid });
       setLicenceState({ name: 'mint-pending', txid: result.txid });
     } catch (err) {
-      if (alive()) setMintOutcome({ name: 'error', message: plainMessage(err) });
+      sayWriteFailed(alive(), plainMessage(err), (message) => setMintOutcome({ name: 'error', message }), 'Licence mint failed');
     }
   }
 
@@ -314,7 +315,7 @@ export function KeyVault() {
       if (!alive()) return;
       setScreen({ name: 'unlocked', key, prfFallbackReason: prfFallbackReason ?? undefined });
     } catch (err) {
-      if (alive()) setError((err as Error).message);
+      sayWriteFailed(alive(), (err as Error).message, setError, 'Saving the key failed');
     }
   }
 
@@ -337,7 +338,7 @@ export function KeyVault() {
       setPhraseInput('');
       setScreen({ name: 'unlocked', key, prfFallbackReason: prfFallbackReason ?? undefined });
     } catch (err) {
-      if (alive()) setError((err as Error).message);
+      sayWriteFailed(alive(), (err as Error).message, setError, 'Saving the key failed');
     }
   }
 

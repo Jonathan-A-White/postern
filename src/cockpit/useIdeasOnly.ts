@@ -10,7 +10,7 @@ import { getIdeasOnly, putIdeasOnly } from '../services/ideasOnly';
 import { publicKeyHexFromMasterKey } from '../services/vault';
 import { useLiveQuery, useUnlockedKey } from './hooks';
 import { recallRead, rememberRead } from './lastKnown';
-import { sayWriteFailed } from './send';
+import { sayWriteFailed } from '../ui/writeFailed';
 
 /** Whether the backend has been heard on this open: checking, answered, too old to have it, or not reached. */
 export type IdeasOnlyAvailability = 'checking' | 'ok' | 'older' | 'offline';

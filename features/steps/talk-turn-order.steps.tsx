@@ -8,7 +8,7 @@ import { sendTurn } from '../../src/cockpit/send';
 import { RefusedError } from '../../src/services/apiAuth';
 import { db } from '../../src/data/db';
 import { outboxRepo } from '../../src/data/repositories';
-import { discardRow, forgetOutboxState, kickOutbox, retryRow, startOutbox } from '../../src/services/outbox';
+import { discardRow, forgetOutboxState, kickOutbox, retryRow, settledOutbox, startOutbox } from '../../src/services/outbox';
 import { settlePhone } from '../../tests/support/empty-phone';
 import type { TalkTurn } from '../../src/model/talkLine';
 
@@ -99,6 +99,47 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
   });
 
+  Scenario('mw-ev7oyy.107 AC-3: Retry while the sender is looking at a later turn still sends the refused turn first', ({ Given, And, When, Then }) => {
+    Given('the backend is up', () => {});
+    And('the backend refuses the Talk turn {string} for good, saying {string}', (_c, text: string) => {
+      backend.fate.set(text, 'refuse');
+    });
+    When('he says {string}, {string} and {string} on the Talk line', async (_c, a: string, b: string, c: string) => {
+      await say(a, b, c);
+    });
+    Then('the Mayor has heard no turns', async () => {
+      await waitFor(async () => expect((await rowFor('turn four'))?.state).toBe('failed'));
+      expect(backend.heard).toEqual([]);
+    });
+    When('the backend lets {string} through and he taps Retry on it while the sender is looking at {string}', async (_c, text: string, later: string) => {
+      await settledOutbox();
+      const refused = (await rowFor(text))?.id as number;
+      const laterId = (await rowFor(later))?.id as number;
+      const turnsBefore = outboxRepo.turnsBefore;
+      let looking!: () => void;
+      let retried!: () => void;
+      const isLooking = new Promise<void>((resolve) => (looking = resolve));
+      const hasRetried = new Promise<void>((resolve) => (retried = resolve));
+      // A pass that listed the waiting turns while this one was refused, stopped as it looks ahead of the later one.
+      const spy = vi.spyOn(outboxRepo, 'turnsBefore').mockImplementationOnce(async (id) => {
+        expect(id).toBe(laterId);
+        looking();
+        await hasRetried;
+        return turnsBefore(id);
+      });
+      kickOutbox();
+      await isLooking;
+      backend.fate.delete(text);
+      await retryRow(refused);
+      retried();
+      await settledOutbox();
+      spy.mockRestore();
+    });
+    Then('the Mayor heard {string}, {string} and {string}, in that order, once each', async (_c, a: string, b: string, c: string) => {
+      await waitFor(() => expect(backend.heard).toEqual([a, b, c]));
+    });
+  });
+
   Scenario('mw-q6n8m0.12 AC-1: a turn that went on the chain holds back the turns after it until its record is seen', ({ Given, And, When, Then }) => {
     Given('the backend is up', () => {});
     And('the Talk turn {string} goes on the chain because the backend cannot be reached for it', (_c, text: string) => {
@@ -142,6 +183,27 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
     Then('the Mayor heard {string} and {string}, in that order, once each', async (_c, a: string, b: string) => {
       await waitFor(() => expect(backend.heard).toEqual([a, b]));
+    });
+  });
+
+  Scenario('mw-ev7oyy.107 AC-3: a turn that went, whose sent mark the phone refused, holds back nothing', ({ Given, And, When, Then }) => {
+    let refusal: { mockRestore: () => void } | undefined;
+    Given('the backend is up', () => {});
+    And('the phone refuses to mark the Talk turn {string} as sent', (_c, text: string) => {
+      const update = outboxRepo.update;
+      refusal = vi.spyOn(outboxRepo, 'update').mockImplementation(async (id, patch) => {
+        const turn = (await outboxRepo.get(id))?.payload.turn as TalkTurn | undefined;
+        if (patch.state === 'sent' && turn?.text === text) throw new Error('QuotaExceededError');
+        return update(id, patch);
+      });
+    });
+    When('he says {string}, {string} and {string} on the Talk line', async (_c, a: string, b: string, c: string) => {
+      await say(a, b, c);
+    });
+    Then('the Mayor heard {string}, {string} and {string}, in that order, once each', async (_c, a: string, b: string, c: string) => {
+      await waitFor(() => expect(backend.heard).toEqual([a, b, c]));
+      await settledOutbox();
+      refusal?.mockRestore();
     });
   });
 });

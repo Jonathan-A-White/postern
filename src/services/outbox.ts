@@ -375,7 +375,11 @@ async function drain(lane: Lane, force: boolean): Promise<void> {
     const waitingUntil = row.nextAt !== undefined && row.nextAt > now ? row.nextAt : undefined;
     if (row.kind === 'turn') {
       // Turns reach the Mayor in the order he spoke them (mw-q6n8m0.12): one refused for good, or one that went on the chain and has not been seen yet, holds the turns after it.
-      const held = turnHeldBy(await outboxRepo.turnsBefore(row.id as number), now);
+      const earlier = await outboxRepo.turnsBefore(row.id as number);
+      // One still waiting was put back (Retry) after this pass listed its rows: stop, and the pass Retry asked for sends it first
+      // (mw-ev7oyy.107). One that has gone, its mark refused by the phone, holds nothing.
+      if (earlier.some((turn) => turn.state === 'pending' && !gone.has(turn.clientId ?? ''))) break;
+      const held = turnHeldBy(earlier, now);
       if (held) {
         if (held.lookAt !== undefined) look(held.lookAt);
         break;

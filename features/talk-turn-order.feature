@@ -25,3 +25,17 @@ Feature: Talk turns reach the Mayor in the order he spoke them, each once (mw-q6
     Then the Mayor has heard no turns
     When he taps Discard on "turn four"
     Then the Mayor heard "turn five" and "turn six", in that order, once each
+
+  Scenario: mw-ev7oyy.107 AC-3: Retry while the sender is looking at a later turn still sends the refused turn first
+    Given the backend is up
+    And the backend refuses the Talk turn "turn four" for good, saying "not allowed"
+    When he says "turn four", "turn five" and "turn six" on the Talk line
+    Then the Mayor has heard no turns
+    When the backend lets "turn four" through and he taps Retry on it while the sender is looking at "turn five"
+    Then the Mayor heard "turn four", "turn five" and "turn six", in that order, once each
+
+  Scenario: mw-ev7oyy.107 AC-3: a turn that went, whose sent mark the phone refused, holds back nothing
+    Given the backend is up
+    And the phone refuses to mark the Talk turn "turn four" as sent
+    When he says "turn four", "turn five" and "turn six" on the Talk line
+    Then the Mayor heard "turn four", "turn five" and "turn six", in that order, once each

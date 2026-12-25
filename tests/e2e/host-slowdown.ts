@@ -87,7 +87,7 @@ export async function watchHostSlowdown(page: Page): Promise<HostWindow> {
   };
 }
 
-/** One stretch in which the host did not run the page's process: a worker with nothing to do answered this late (ms), ending at `end` (epoch ms). */
+/** One stretch in which the host did not run the page's process: a worker with nothing to do answered this late (ms, monotonic), ending at `end` (epoch ms). */
 export interface HostStall {
   end: number;
   ms: number;
@@ -112,12 +112,14 @@ export const STALL_MS = 150;
  */
 export async function watchHostStalls(page: Page): Promise<HostStalls> {
   await page.evaluate((stallMs) => {
+    // mw-ev7oyy.114: a stall's length is read from performance.now(), which the desktop's stepping wall clock does not move.
+    // Its end stays Date.now(): stalledWithin compares it with a window of epoch ms that the spec takes.
     const source = `
-      let last = Date.now();
+      let last = performance.now();
       const stalls = [];
       setInterval(() => {
-        const now = Date.now();
-        if (now - last - 10 > ${stallMs}) stalls.push({ end: now, ms: now - last - 10 });
+        const now = performance.now();
+        if (now - last - 10 > ${stallMs}) stalls.push({ end: Date.now(), ms: Math.round(now - last - 10) });
         last = now;
       }, 10);
       onmessage = () => postMessage(stalls);`;

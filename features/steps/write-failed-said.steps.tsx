@@ -1,5 +1,5 @@
-// features/steps/write-failed-said.steps.tsx — runs features/write-failed-said.feature (mw-06ggew.77): writes
-// whose failure comes back to a screen that may have closed. The real screens; the chain door, the billing
+// features/steps/write-failed-said.steps.tsx — runs features/write-failed-said.feature (mw-06ggew.77, .99): writes
+// whose failure comes back to a screen that may have closed, or to one of its rows while another is tapped. The real screens; the chain door, the billing
 // backend and the blob read are doubles the scenario holds and then fails.
 import '@testing-library/react/dont-cleanup-after-each';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -24,12 +24,14 @@ import { ISSUER_MASTER } from '../../tests/support/issue-burst';
 
 const doubles = vi.hoisted(() => ({
   billing: undefined as Promise<void> | undefined,
+  /** A held billing mark for one holder, where a scenario holds two at once. */
+  billingFor: new Map<string, Promise<void>>(),
   blob: undefined as Promise<string> | undefined,
 }));
 
 vi.mock('../../src/services/billing', () => ({
   readApiOnly: async () => new Set<string>(),
-  setApiOnly: () => doubles.billing,
+  setApiOnly: (_key: Uint8Array, holder: string) => doubles.billingFor.get(holder) ?? doubles.billing,
 }));
 vi.mock('../../src/services/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/services/me')>()),
@@ -42,13 +44,17 @@ const feature = await loadFeature('features/write-failed-said.feature');
 const HOLDER_KEY = PrivateKey.fromHex('22'.repeat(32)).toPublicKey().toString();
 const HOLDER_ADDRESS = 'mHolderOneAddress11111111111111111';
 const HOLDER_SHOWN = 'mHolde…111111';
+const SECOND_ADDRESS = 'mHolderTwoAddress22222222222222222';
+const SECOND_TXID = 'b'.repeat(64);
 const HOLDER_KEY_SHOWN = `${HOLDER_KEY.slice(0, 8)}…${HOLDER_KEY.slice(-6)}`;
 const ORIGIN_TXID = 'a'.repeat(64);
 
-/** A call the scenario holds, then fails. */
-function held<T = never>(): { promise: Promise<T>; fail: (message: string) => Promise<void> } {
+/** A call the scenario holds, then fails or lets through. */
+function held<T = never>(): { promise: Promise<T>; fail: (message: string) => Promise<void>; pass: (value: T) => Promise<void> } {
+  let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
-  const promise = new Promise<T>((_resolve, no) => {
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
     reject = no;
   });
   // A call never made (a red run) must not count as an unhandled rejection.
@@ -57,6 +63,10 @@ function held<T = never>(): { promise: Promise<T>; fail: (message: string) => Pr
     promise,
     fail: async (message) => {
       reject(new Error(message));
+      await settle();
+    },
+    pass: async (value) => {
+      resolve(value);
       await settle();
     },
   };
@@ -82,6 +92,7 @@ async function fresh(): Promise<void> {
   dismissAllToasts();
   lock();
   doubles.billing = undefined;
+  doubles.billingFor.clear();
   doubles.blob = undefined;
   await Promise.all([db.vault.clear(), db.settings.clear(), db.messages.clear()]);
 }
@@ -128,6 +139,23 @@ const confirmRevoke = async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm revoke' }));
   await settle();
+};
+
+const entry = (txid: string, holder: string) => ({ txid, origin: `${txid}:0`, collection: 'legend', holder, height: 100, revoked: false });
+const twoRows = { issuedLicences: async () => [entry(ORIGIN_TXID, HOLDER_ADDRESS), entry(SECOND_TXID, SECOND_ADDRESS)] };
+const row = (n: 0 | 1) => within(screen.getAllByTestId('issued-row')[n]!);
+const apiOnlySwitch = (n: 0 | 1) => row(n).getByRole('switch', { name: 'API only' });
+const tap = async (element: HTMLElement) => {
+  fireEvent.click(element);
+  await settle();
+};
+
+const twoBillingScreen = async () => {
+  await issuerScreen(twoRows);
+  const first = held<void>();
+  const second = held<void>();
+  doubles.billingFor.set(HOLDER_ADDRESS, first.promise).set(SECOND_ADDRESS, second.promise);
+  return { first, second };
 };
 
 const issueForm = async () => {
@@ -465,6 +493,80 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(screen.queryByText('the disk is full')).not.toBeInTheDocument();
       noToast();
+    });
+  });
+
+  Scenario("mw-06ggew.99 AC-1: while one row's revoke is in flight the other row's Revoke waits, and its failure is said on its own row", ({ Given, When, Then, And }) => {
+    const revoke = vi.fn<Chain['revokeLicence']>();
+    Given('two held licences on the Key screen and a backend that holds the revoke', async () => {
+      const call = held<{ txid: string }>();
+      fail = call.fail;
+      revoke.mockReturnValue(call.promise);
+      await issuerScreen({ ...twoRows, revokeLicence: revoke });
+    });
+    When('he confirms the revoke on the first row', async () => {
+      await tap(row(0).getByRole('button', { name: 'Revoke' }));
+      await tap(row(0).getByRole('button', { name: 'Confirm revoke' }));
+    });
+    Then("the second row's Revoke is disabled", () => {
+      expect(row(1).getByRole('button', { name: 'Revoke' })).toBeDisabled();
+    });
+    When("he taps Revoke on the second row and the first row's revoke fails", async () => {
+      await tap(row(1).getByRole('button', { name: 'Revoke' }));
+      await fail('the node said no');
+    });
+    Then('the first row says why the revoke failed', () => {
+      expect(row(0).getByRole('alert')).toHaveTextContent('the node said no');
+      expect(row(1).queryByRole('alert')).not.toBeInTheDocument();
+      expect(revoke).toHaveBeenCalledTimes(1);
+    });
+    And("the second row's Revoke can be tapped", () => {
+      expect(row(1).getByRole('button', { name: 'Revoke' })).toBeEnabled();
+    });
+    And('no toast is shown', noToast);
+  });
+
+  Scenario('mw-06ggew.99 AC-2: two billing marks run side by side, and each row says what is its own', ({ Given, When, Then, And }) => {
+    let marks: Awaited<ReturnType<typeof twoBillingScreen>>;
+    Given('two held licences on the Key screen and a backend that holds each billing mark', async () => {
+      marks = await twoBillingScreen();
+    });
+    When('he turns on API only on the first row and then on the second, and the first mark fails', async () => {
+      await tap(apiOnlySwitch(0));
+      await tap(apiOnlySwitch(1));
+      await marks.first.fail('the backend answered 500');
+    });
+    Then('the first row says the billing mark was not saved', () => {
+      expect(row(0).getByRole('alert')).toHaveTextContent('Could not save: the backend answered 500');
+      expect(apiOnlySwitch(0)).toBeEnabled();
+    });
+    And("the second row's switch is still disabled and says it is saving", () => {
+      expect(apiOnlySwitch(1)).toBeDisabled();
+      expect(row(1).getByText('Saving…')).toBeInTheDocument();
+    });
+    When("the second row's mark is saved", () => marks.second.pass());
+    Then("the second row's switch can be tapped again and shows API only", () => {
+      expect(apiOnlySwitch(1)).toBeEnabled();
+      expect(apiOnlySwitch(1)).toBeChecked();
+      expect(row(1).queryByRole('alert')).not.toBeInTheDocument();
+    });
+    And('the first row still says its billing mark was not saved', () => {
+      expect(row(0).getByRole('alert')).toHaveTextContent('Could not save: the backend answered 500');
+    });
+  });
+
+  Scenario("mw-06ggew.99 AC-2: a failed billing mark stays on its row when the other row's switch is tapped", ({ Given, When, Then }) => {
+    let marks: Awaited<ReturnType<typeof twoBillingScreen>>;
+    Given('two held licences on the Key screen and a backend that holds each billing mark', async () => {
+      marks = await twoBillingScreen();
+    });
+    When("the first row's mark fails and then he turns on API only on the second row", async () => {
+      await tap(apiOnlySwitch(0));
+      await marks.first.fail('the backend answered 500');
+      await tap(apiOnlySwitch(1));
+    });
+    Then('the first row still says its billing mark was not saved', () => {
+      expect(row(0).getByRole('alert')).toHaveTextContent('Could not save: the backend answered 500');
     });
   });
 });

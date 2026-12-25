@@ -102,6 +102,7 @@ function IssuedRow({
   billing,
   confirming,
   revoking,
+  waiting,
   busy,
   error,
   onAskRevoke,
@@ -113,6 +114,8 @@ function IssuedRow({
   billing: RowBilling;
   confirming: boolean;
   revoking: boolean;
+  /** Another row's revoke is in flight: they spend the same coins, so this one waits for it. */
+  waiting: boolean;
   /** WhatsOnChain was busy and the revoke is being tried again. */
   busy: boolean;
   error: string | null;
@@ -161,7 +164,7 @@ function IssuedRow({
         </div>
       )}
       {row.status === 'held' && !confirming && (
-        <button className={`${SMALL_BUTTON} self-start`} onClick={onAskRevoke}>
+        <button className={`${SMALL_BUTTON} self-start`} disabled={waiting} onClick={onAskRevoke}>
           Revoke
         </button>
       )}
@@ -203,8 +206,9 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
   const [times, setTimes] = useState<Record<string, number>>({});
   const [marks, setMarks] = useState<BillingMarks>({ name: 'loading' });
   const [marksToken, setMarksToken] = useState(0);
-  const [savingBilling, setSavingBilling] = useState<string | null>(null);
-  const [billingError, setBillingError] = useState<{ holder: string; message: string } | null>(null);
+  // By holder: the billing marks may be saved side by side, so each row has its own.
+  const [savingBilling, setSavingBilling] = useState<ReadonlySet<string>>(new Set());
+  const [billingErrors, setBillingErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [refreshToken, setRefreshToken] = useState(0);
   // What the list last read, and how many reads in a row failed since: a failed re-read keeps the rows.
   const knownEntries = useRef<IssuedLicenceEntry[]>([]);
@@ -219,6 +223,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
   const [outcome, setOutcome] = useState<IssueOutcome>({ name: 'idle' });
   const [justIssued, setJustIssued] = useState<IssuedLicence[]>([]);
   const [revokedHere, setRevokedHere] = useState<string[]>([]);
+  // One revoke at a time (the other rows' Revoke waits), so one of each of these is enough.
   const [confirming, setConfirming] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
@@ -422,8 +427,8 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
 
   async function handleBilling(holder: string, apiOnly: boolean) {
     if (marks.name !== 'loaded') return;
-    setSavingBilling(holder);
-    setBillingError(null);
+    setSavingBilling((previous) => new Set(previous).add(holder));
+    setBillingErrors((previous) => new Map([...previous].filter(([other]) => other !== holder)));
     try {
       await setApiOnly(issuerKey, holder, apiOnly);
       if (!alive()) return;
@@ -435,9 +440,9 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
         return { name: 'loaded', apiOnly: next };
       });
     } catch (error) {
-      sayWriteFailed(alive(), plainMessage(error), (message) => setBillingError({ holder, message }), namedFor('Billing mark for', shorten(holder, 6, 6)));
+      sayWriteFailed(alive(), plainMessage(error), (message) => setBillingErrors((previous) => new Map(previous).set(holder, message)), namedFor('Billing mark for', shorten(holder, 6, 6)));
     } finally {
-      if (alive()) setSavingBilling(null);
+      if (alive()) setSavingBilling((previous) => new Set([...previous].filter((other) => other !== holder)));
     }
   }
 
@@ -446,8 +451,8 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
       ? { state: 'unread' }
       : {
           state: marks.apiOnly.has(holder) ? 'api' : 'max',
-          saving: savingBilling === holder,
-          error: billingError?.holder === holder ? billingError.message : null,
+          saving: savingBilling.has(holder),
+          error: billingErrors.get(holder) ?? null,
           onChange: (apiOnly) => void handleBilling(holder, apiOnly),
         };
 
@@ -638,6 +643,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
                   billing={billingOf(row.holder)}
                   confirming={confirming === row.origin}
                   revoking={revoking === row.origin}
+                  waiting={revoking !== null && revoking !== row.origin}
                   busy={revokeBusy}
                   error={revokeError?.origin === row.origin ? revokeError.message : null}
                   onAskRevoke={() => {

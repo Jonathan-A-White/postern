@@ -95,3 +95,26 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     When he confirms the issue with the Key screen open
     Then the Key screen says the licence was issued and shows its txid
     And no failure is said
+
+  Scenario: mw-06ggew.99 AC-1: while one row's revoke is in flight the other row's Revoke waits, and its failure is said on its own row
+    Given two held licences on the Key screen and a backend that holds the revoke
+    When he confirms the revoke on the first row
+    Then the second row's Revoke is disabled
+    When he taps Revoke on the second row and the first row's revoke fails
+    Then the first row says why the revoke failed
+    And the second row's Revoke can be tapped
+    And no toast is shown
+
+  Scenario: mw-06ggew.99 AC-2: two billing marks run side by side, and each row says what is its own
+    Given two held licences on the Key screen and a backend that holds each billing mark
+    When he turns on API only on the first row and then on the second, and the first mark fails
+    Then the first row says the billing mark was not saved
+    And the second row's switch is still disabled and says it is saving
+    When the second row's mark is saved
+    Then the second row's switch can be tapped again and shows API only
+    And the first row still says its billing mark was not saved
+
+  Scenario: mw-06ggew.99 AC-2: a failed billing mark stays on its row when the other row's switch is tapped
+    Given two held licences on the Key screen and a backend that holds each billing mark
+    When the first row's mark fails and then he turns on API only on the second row
+    Then the first row still says its billing mark was not saved

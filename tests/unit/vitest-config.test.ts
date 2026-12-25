@@ -6,8 +6,10 @@
 // tests' longer timeouts by reading source rather than re-running vitest
 // inside vitest.
 import { describe, it, expect } from 'vitest';
+import { execFile } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 describe('vitest.config.ts worker cap', () => {
   const source = readFileSync(path.join(process.cwd(), 'vitest.config.ts'), 'utf-8');
@@ -85,6 +87,22 @@ describe('real-build test files run one at a time (mw-5zn0f3)', () => {
     const orderOf = (name: string) => projects.find((p) => p.test?.name === name)?.test?.sequence?.groupOrder ?? 0;
     expect(orderOf('builds')).toBeGreaterThan(orderOf('main'));
   });
+
+  // mw-ev7oyy.104: VITEST_MAX_WORKERS, set on the gate's hosts, beats a project's fileParallelism and
+  // maxWorkers, so two builds overlapped whatever the config object said. Ask vitest what it resolves, in a
+  // process of its own with that variable set.
+  it('resolves one worker for the builds project even where VITEST_MAX_WORKERS says four', async () => {
+    const script = `
+      const { createVitest } = await import('vitest/node');
+      const vitest = await createVitest('test', { watch: false });
+      process.stdout.write(JSON.stringify(vitest.projects.map((p) => [p.name, p.config.maxWorkers])));
+      await vitest.close();
+    `;
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, VITEST_MAX_WORKERS: '4' },
+    });
+    expect(Object.fromEntries(JSON.parse(stdout) as [string, number][])).toEqual({ main: 4, builds: 1 });
+  }, 120_000);
 
   it('puts every file that runs a real vite build in the builds project, and only those', async () => {
     const builds = (await loadProjects()).find((p) => p.test?.name === 'builds');

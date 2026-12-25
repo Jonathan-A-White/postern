@@ -23,6 +23,15 @@ const BUILD_FILES = [
 const buildsFilter = () =>
   process.env.MW_TIMING === 'only' ? { include: [] as string[] } : timingFilter({ include: BUILD_FILES });
 
+// VITEST_MAX_WORKERS (set on the gate's hosts) beats a project's fileParallelism and maxWorkers, so the builds
+// project ran four builds side by side there: this sets its one worker after vitest has resolved it (mw-ev7oyy.104).
+const oneWorker = {
+  name: 'postern:one-worker',
+  configureVitest({ project }: { project: { config: { maxWorkers: number } } }) {
+    project.config.maxWorkers = 1;
+  },
+};
+
 export default defineConfig({
   plugins: [react()],
   define: {
@@ -58,7 +67,11 @@ export default defineConfig({
       // A build file is never a timing test, so MW_TIMING=only gives this project nothing (no file runs twice).
       // groupOrder 1 starts it when the main project is done, not beside its four workers: at the gate's low
       // priority on a busy host a build starved there, 75 s alone and over 600 s beside them (mw-ev7oyy.104).
-      { extends: true, test: { name: 'builds', ...buildsFilter(), fileParallelism: false, sequence: { groupOrder: 1 } } },
+      {
+        extends: true,
+        plugins: [oneWorker],
+        test: { name: 'builds', ...buildsFilter(), fileParallelism: false, sequence: { groupOrder: 1 } },
+      },
     ],
   },
 });

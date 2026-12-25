@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.185
+_2026-12-25_
+- Fixed: After the server has been asleep, a revoked licence, an old sign-up code and the Mayor's "here" no longer last longer than they should.
+
 ## 0.8.184
 _2026-12-25_
 - Fixed: A Talk turn you retry now always reaches the Mayor before the turns you spoke after it.

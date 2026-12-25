@@ -3,7 +3,7 @@
 // `talk`, the pure Talk line state machine, and the real Talk screen, tab bar and
 // Needs screen against a Dexie holding a talk record.
 import '@testing-library/react/dont-cleanup-after-each';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { P2PKH, PrivateKey, Script, Transaction, Utils } from '@bsv/sdk';
 import { decodeRecordScript } from 'spell-forge-bsv';
 import { Fragment } from 'react';
@@ -15,6 +15,7 @@ import { SpeakingBar } from '../../src/cockpit/SpeakingBar';
 import { TalkLineScreen } from '../../src/cockpit/TalkLineScreen';
 import { TalkScreen } from '../../src/cockpit/TalkScreen';
 import { useActiveAccountId } from '../../src/cockpit/useAccounts';
+import { useRoute } from '../../src/router';
 import { accountDb, db, FIRST_ACCOUNT_ID, type MessageRow } from '../../src/data/db';
 import { addAccount, resetAccounts, switchAccount } from '../../src/services/accounts';
 import { getSpeech, stop as stopSpeaking, TALK_ANSWER_KEY } from '../../src/services/speech';
@@ -100,11 +101,12 @@ function row(txid: string, text: string, cls: MessageRow['class']): MessageRow {
 // the phone's voice, and the screens keyed by the active account as App keys them
 let speech: HonestSpeech | undefined;
 
-/** The Talk line under the first account; under another, the bar that steers what is still being read aloud. */
+/** The Talk line under the first account while he is on it; elsewhere, the bar that steers what is still being read aloud. */
 // eslint-disable-next-line react-refresh/only-export-components
 function AccountScreens() {
   const account = useActiveAccountId();
-  return <Fragment key={account}>{account === FIRST_ACCOUNT_ID ? <TalkLineScreen /> : <SpeakingBar />}</Fragment>;
+  const route = useRoute();
+  return <Fragment key={account}>{account === FIRST_ACCOUNT_ID && route.view === 'line' ? <TalkLineScreen /> : <SpeakingBar />}</Fragment>;
 }
 
 class SilentAudio {
@@ -714,35 +716,80 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
   });
 
-  Scenario('mw-06ggew.69 AC-1: an account switch while an answer is spoken still marks it heard in the account it came to', ({ Given, When, Then, And }) => {
-    const ANSWER_ROW = `${'2'.repeat(64)}:0`;
-
-    Given("an answer {string} he has not heard is being spoken on the first account's Talk line", async (_c, text: string) => {
-      vi.stubGlobal('fetch', vi.fn(async () => new Response('not found', { status: 404 })));
-      vi.stubGlobal('Audio', SilentAudio);
-      speech = installHonestSpeech();
-      const talk = { id: 'switched', turn: 1 };
-      await db.messages.put({ ...row('1'.repeat(64), encodeTurn({ talk, text: 'What landed?', role: 'turn' }), 'talk'), direction: 'sent' });
-      await db.messages.put({ ...row('2'.repeat(64), encodeTurn({ talk, text, role: 'answer' }), 'talk'), heard: false });
-      window.history.replaceState(null, '', '/?v=line');
-      render(<AccountScreens />);
-      await waitFor(() => expect(getSpeech()).toMatchObject({ key: TALK_ANSWER_KEY, status: 'playing' }));
-      await act(async () => speech!.advance(0)); // the engine begins the sentence
+  const ANSWER_ROW = `${'2'.repeat(64)}:0`;
+  const beingSpoken = async (_c: unknown, text: string) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('not found', { status: 404 })));
+    vi.stubGlobal('Audio', SilentAudio);
+    speech = installHonestSpeech();
+    const talk = { id: 'switched', turn: 1 };
+    await db.messages.put({ ...row('1'.repeat(64), encodeTurn({ talk, text: 'What landed?', role: 'turn' }), 'talk'), direction: 'sent' });
+    await db.messages.put({ ...row('2'.repeat(64), encodeTurn({ talk, text, role: 'answer' }), 'talk'), heard: false });
+    window.history.replaceState(null, '', '/?v=line');
+    render(<AccountScreens />);
+    await waitFor(() => expect(getSpeech()).toMatchObject({ key: TALK_ANSWER_KEY, status: 'playing' }));
+    await act(async () => speech!.advance(0)); // the engine begins the sentence
+  };
+  const switchToSecond = async () => {
+    await act(async () => {
+      await addAccount({ id: 'other', name: 'Other' });
+      await switchAccount('other');
     });
-    When('he switches to a second account', async () => {
-      await act(async () => {
-        await addAccount({ id: 'other', name: 'Other' });
-        await switchAccount('other');
-      });
-    });
-    And('he resumes the answer from the speaking bar and it is spoken to its end', async () => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
-      await act(async () => speech!.finishAll());
-      await waitFor(() => expect(getSpeech().status).toBe('idle'));
+  };
+  const nothingRead = async () => {
+    await waitFor(() => expect(getSpeech().status).toBe('idle'));
+    expect(speech!.waiting()).toEqual([]);
+    for (const name of ['Pause', 'Resume', 'Restart', 'Stop']) expect(screen.queryByRole('button', { name })).toBeNull();
+  };
+  const rowHeard = async () => {
+    await settledWrites();
+    await waitFor(async () => expect((await accountDb(FIRST_ACCOUNT_ID).messages.get(ANSWER_ROW))?.heard).toBe(true));
+  };
+  const switchBack = async () => {
+    await act(async () => switchAccount(FIRST_ACCOUNT_ID));
+  };
+  const onTheLineSilent = async () => {
+    await screen.findByText('Three things landed.');
+    // the stored rows are read and the line has had its chance to speak
+    await act(async () => {
       await settledWrites();
+      await new Promise((resolve) => setImmediate(resolve));
     });
-    Then("the answer's row reads heard in the first account", async () => {
-      await waitFor(async () => expect((await accountDb(FIRST_ACCOUNT_ID).messages.get(ANSWER_ROW))?.heard).toBe(true));
+    await act(async () => speech!.advance(0));
+    expect(getSpeech().status).toBe('idle');
+    expect(speech!.waiting()).toEqual([]);
+  };
+
+  Scenario('mw-06ggew.69 AC-1: an account switch while an answer is spoken still marks it heard in the account it came to', ({ Given, When, Then, And }) => {
+    Given("an answer {string} he has not heard is being spoken on the first account's Talk line", beingSpoken);
+    When('he switches to a second account', switchToSecond);
+    Then('nothing is being read aloud and there is no speaking bar', nothingRead);
+    And("the answer's row reads heard in the first account", rowHeard);
+  });
+
+  Scenario('mw-06ggew.85 AC-1: a playing answer stops at an account switch and the bar is gone', ({ Given, When, Then }) => {
+    Given("an answer {string} he has not heard is being spoken on the first account's Talk line", beingSpoken);
+    When('he switches to a second account', switchToSecond);
+    Then('nothing is being read aloud and there is no speaking bar', nothingRead);
+    When('he switches back to the first account', switchBack);
+    Then('the answer is on the Talk line and it does not start by itself', onTheLineSilent);
+  });
+
+  Scenario('mw-06ggew.85 AC-2: an answer left paused in the speaking bar stops at an account switch and counts as heard', ({ Given, When, Then, And }) => {
+    Given("an answer {string} he has not heard is being spoken on the first account's Talk line", beingSpoken);
+    And('he goes to another screen where the answer waits paused in the speaking bar', async () => {
+      await act(async () => window.history.pushState(null, '', '/?v=me'));
+      await act(async () => window.dispatchEvent(new PopStateEvent('popstate')));
+      await screen.findByRole('button', { name: 'Resume' });
+      expect(getSpeech()).toMatchObject({ key: TALK_ANSWER_KEY, status: 'paused' });
     });
+    When('he switches to a second account', switchToSecond);
+    Then('nothing is being read aloud and there is no speaking bar', nothingRead);
+    And("the answer's row reads heard in the first account", rowHeard);
+    When('he switches back to the first account', switchBack);
+    And('he opens the Talk line again', async () => {
+      await act(async () => window.history.pushState(null, '', '/?v=line'));
+      await act(async () => window.dispatchEvent(new PopStateEvent('popstate')));
+    });
+    Then('the answer is on the Talk line and it does not start by itself', onTheLineSilent);
   });
 });

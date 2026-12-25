@@ -9,6 +9,7 @@ import { initialTalkScreen, talkScreenReducer } from '../model/talkScreen';
 import { earlierTalks, openTalk } from '../model/talkLog';
 import { activeAccountDbId } from '../data/db';
 import { messagesRepo } from '../data/repositories';
+import { onAccountLeaving } from '../services/accounts';
 import { writeBehind } from '../services/deliver';
 import { isPausedOn, isSpeaking, isSupported as canSpeak, pause as pauseSpeaking, restart as restartSpeaking, resume as resumeSpeaking, speak, stop as stopSpeaking, TALK_ANSWER_KEY, whenDone } from '../services/speech';
 import { decodeTurn, newTalkId } from '../services/talk';
@@ -254,6 +255,16 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
     wasPlaying.current = playing;
     if (before !== undefined && before !== playing) writeBehind(messagesRepo.markHeard(before, accountId), 'that the answer was heard');
   }, [playingNow, accountId]);
+  // A switch of account stops the reading (services/speech.ts), which counts as his Stop (mw-06ggew.85). It is written as the
+  // account is left, since the switch takes this screen with it and the effect above never sees the answer end.
+  useEffect(
+    () =>
+      onAccountLeaving(() => {
+        const row = wasPlaying.current;
+        if (row !== undefined) writeBehind(messagesRepo.markHeard(row, accountId), 'that the answer was heard');
+      }),
+    [accountId],
+  );
 
   // An answer that came while he had left the app (Android suspends the voice of a page that is
   // not showing) is told by a notification with no words, and spoken the moment he returns.

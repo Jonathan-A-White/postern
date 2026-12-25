@@ -268,5 +268,22 @@ Feature: Talk line turns are records of their own, and the line is a small state
   Scenario: mw-06ggew.69 AC-1: an account switch while an answer is spoken still marks it heard in the account it came to
     Given an answer "Three things landed." he has not heard is being spoken on the first account's Talk line
     When he switches to a second account
-    And he resumes the answer from the speaking bar and it is spoken to its end
-    Then the answer's row reads heard in the first account
+    Then nothing is being read aloud and there is no speaking bar
+    And the answer's row reads heard in the first account
+
+  Scenario: mw-06ggew.85 AC-1: a playing answer stops at an account switch and the bar is gone
+    Given an answer "Three things landed." he has not heard is being spoken on the first account's Talk line
+    When he switches to a second account
+    Then nothing is being read aloud and there is no speaking bar
+    When he switches back to the first account
+    Then the answer is on the Talk line and it does not start by itself
+
+  Scenario: mw-06ggew.85 AC-2: an answer left paused in the speaking bar stops at an account switch and counts as heard
+    Given an answer "Three things landed." he has not heard is being spoken on the first account's Talk line
+    And he goes to another screen where the answer waits paused in the speaking bar
+    When he switches to a second account
+    Then nothing is being read aloud and there is no speaking bar
+    And the answer's row reads heard in the first account
+    When he switches back to the first account
+    And he opens the Talk line again
+    Then the answer is on the Talk line and it does not start by itself

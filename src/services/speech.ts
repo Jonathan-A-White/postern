@@ -3,8 +3,9 @@
 // each utterance) is voice-kit's packages/speech (mw-m7v5kc.2); this file is what is Postern's own: the Talk line's key and
 // a bead id said as its title. Nothing here reaches the network — the text is only ever spoken locally.
 import { useSyncExternalStore } from 'react';
-import { isSupported, speak as speakAloud, type SpeakOptions as KitSpeakOptions } from 'voice-kit/speech';
+import { isSupported, speak as speakAloud, stop, type SpeakOptions as KitSpeakOptions } from 'voice-kit/speech';
 import { BEAD_ID, WORD_CHAR } from '../markdown/beadLinks';
+import { getActiveAccount, onAccountChange, onAccountLeaving } from './accounts';
 
 export {
   getSpeech,
@@ -138,10 +139,20 @@ export function useSpeechFailure(key: string): string | null {
   );
 }
 
+// One account's words are never read out, or offered by the reading bar, under another (mw-06ggew.85): a switch stops the
+// reading, playing or paused, as his Stop does. Stopped again once the account has changed, for what began to be read while
+// the switch still waited for the old account's other work.
+let readFor = getActiveAccount().id;
+onAccountLeaving(() => stop());
+onAccountChange(() => {
+  if (getActiveAccount().id !== readFor) stop();
+});
+
 /** Cancels any speech, then speaks `text` in the phone's language, its bead ids and links changed into what is said. A voice that fails shows under `options.key` (useSpeechFailure). */
 export function speak(text: string, options: SpeakOptions = {}): void {
   const { titles, ...rest } = options;
   startedKey = rest.key ?? null;
+  readFor = getActiveAccount().id;
   setFailure(null);
   if (isSupported()) watchErrors(window.speechSynthesis);
   speakAloud(text, { ...rest, prepare: (shown) => speechText(shown, titles) });

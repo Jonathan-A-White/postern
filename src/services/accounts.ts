@@ -31,8 +31,8 @@ export function accountsVersion(): number {
 const leavers = new Set<() => void | Promise<void>>();
 
 /** Called when the active account is about to change, before it does: stop what the old account runs and let what it has begun to
- * write finish into its own store (src/services/live.ts, outbox.ts), so nothing of it lands in the next account's. The switch
- * waits for each; one that throws does not hold it. */
+ * write finish into its own store (src/services/live.ts, outbox.ts), so nothing of it lands in the next account's; what is being
+ * read aloud stops (speech.ts). The switch waits for each; one that throws does not hold it. */
 export function onAccountLeaving(listener: () => void | Promise<void>): () => void {
   leavers.add(listener);
   return () => leavers.delete(listener);

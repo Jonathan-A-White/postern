@@ -7,6 +7,7 @@ import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { startAppUpdates, TAKE_OVER_PATIENCE_MS, UPDATE_CHECK_EVERY_MS } from 'pwa-kit/app-update';
 import { UpdateBanner } from '../../src/cockpit/UpdateBanner';
+import { updateOptions } from '../../src/services/whatsNew';
 import { fakeSetup, fakeWorker, type FakeSetup, type FakeWorker } from '../../tests/support/fake-registration';
 
 const feature = await loadFeature('features/app-update.feature');
@@ -24,11 +25,33 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario, AfterEachScenario }) =
     render(<UpdateBanner />);
   }
 
+  /** Opens with Postern's own judge (updateOptions) over a `fetch` that answers as `answer` says. */
+  function openJudged(answer: (signal?: AbortSignal | null) => Promise<Response>) {
+    cleanup();
+    vi.stubGlobal('fetch', (_url: unknown, init?: RequestInit) => answer(init?.signal));
+    waiting = fakeWorker();
+    setup = fakeSetup({ waiting });
+    stop = startAppUpdates({ container: setup.container, registration: setup.registration, reload: setup.reload }, updateOptions()).stop;
+    render(<UpdateBanner />);
+  }
+
+  /** A server that says nothing: the request ends only if the app aborts it, as a browser's does. */
+  const silent = (signal?: AbortSignal | null) =>
+    new Promise<Response>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+
+  /** Headers come at once and the body never does. */
+  const stalled = async () => new Response(new ReadableStream());
+
+  async function pass(ms: number) {
+    await act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  }
+
   BeforeEachScenario(() => void vi.useFakeTimers());
   AfterEachScenario(() => {
     stop?.();
     cleanup();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     // A tap an earlier scenario left is not the next one's.
     sessionStorage.clear();
   });
@@ -135,6 +158,30 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario, AfterEachScenario }) =
     Then('the page reloads once more and there is no update banner', () => {
       expect(setup.reload).toHaveBeenCalledTimes(1);
       expect(screen.queryByText('Close the app and open it again to finish the update.')).toBeNull();
+    });
+  });
+
+  Scenario('mw-wn2cic4 AC-1: a server that never answers for the changelog still gets Update ready', ({ Given, When, Then }) => {
+    Given('a newer build is waiting and the server never answers for its changelog', () => openJudged(silent));
+    Then('there is no update banner yet', async () => {
+      await pass(0);
+      expect(screen.queryByText('Update ready, tap to reload')).toBeNull();
+    });
+    When('10 seconds pass', () => pass(10_000));
+    Then('the update banner reads "Update ready, tap to reload"', () => {
+      expect(screen.getByRole('button', { name: 'Update ready, tap to reload' })).toBeEnabled();
+    });
+  });
+
+  Scenario('mw-wn2cic4 AC-2: a changelog that begins to arrive and then stalls still gets Update ready', ({ Given, When, Then }) => {
+    Given('a newer build is waiting and its changelog begins to arrive and then stalls', () => openJudged(stalled));
+    Then('there is no update banner yet', async () => {
+      await pass(0);
+      expect(screen.queryByText('Update ready, tap to reload')).toBeNull();
+    });
+    When('30 seconds pass', () => pass(30_000));
+    Then('the update banner reads "Update ready, tap to reload"', () => {
+      expect(screen.getByRole('button', { name: 'Update ready, tap to reload' })).toBeEnabled();
     });
   });
 });

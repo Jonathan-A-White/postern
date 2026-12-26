@@ -36,3 +36,15 @@ Feature: A new build waits for his tap and then loads once (mw-yxwtth.1)
     And the update banner has no button
     When the new worker takes control at last
     Then the page reloads once more and there is no update banner
+
+  Scenario: mw-wn2cic4 AC-1: a server that never answers for the changelog still gets Update ready
+    Given a newer build is waiting and the server never answers for its changelog
+    Then there is no update banner yet
+    When 10 seconds pass
+    Then the update banner reads "Update ready, tap to reload"
+
+  Scenario: mw-wn2cic4 AC-2: a changelog that begins to arrive and then stalls still gets Update ready
+    Given a newer build is waiting and its changelog begins to arrive and then stalls
+    Then there is no update banner yet
+    When 30 seconds pass
+    Then the update banner reads "Update ready, tap to reload"

@@ -176,7 +176,7 @@ describeFeature(feature, ({ Scenario }) => {
       await startOnStore(backend, 'exit 0');
     });
     Then('the on-message hook runs once, with no new message', async () => {
-      await expect.poll(() => runs(backend), { timeout: 10_000, message: backend.output }).toBe(1);
+      await expect.poll(() => runs(backend), { message: backend.output }).toBe(1);
       await pause(1500); // a real-time wait: past one more debounce, no second run may come
       expect(runs(backend)).toBe(1);
     });

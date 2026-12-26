@@ -174,7 +174,7 @@ interface SendTimes {
   shown: number;
   /** The longest the main thread was busy at a stretch since the tap (ms). */
   longest: number;
-  /** The tap as an epoch time (ms), to set the host's stalls against. */
+  /** The tap on the page's performance.now() (ms), to set the host's stalls against. */
   tapAt: number;
   /** The app's own marks, ms after its tap mark. */
   marks: Record<string, number>;
@@ -226,7 +226,7 @@ async function sendTimes(page: Page): Promise<SendTimes> {
       free: times.free - times.tap,
       shown: times.shown - times.tap,
       longest: times.longest,
-      tapAt: performance.timeOrigin + times.tap,
+      tapAt: times.tap,
       marks: Object.fromEntries(marks.map((mark) => [mark.name.replace('postern:send:', ''), Math.round(mark.startTime - tap)])),
     };
   });
@@ -289,7 +289,7 @@ test('a text and a 2 MB photo each show in the thread at once and leave the comp
   // (the median of three spins hides one stall): the worker in the page, idle, was as late as the page's main thread, so it was the host's.
   // A long task of the page's own work leaves the worker on time and still fails. The promises themselves (300, 1000, 1000 ms) are as they were.
   const stalls = await hostStalls.read();
-  const now = Date.now();
+  const now = await page.evaluate(() => performance.now());
   const stalled = (send: SendTimes, until: number) => stalledWithin(stalls, send.tapAt, until);
   const [freeWithin, shownWithin, busyAtMost] = [FREE_WITHIN_MS * host, SHOWN_WITHIN_MS * host, BUSY_AT_MOST_MS * host];
   console.log(`mw-8xe671n host ${hostBefore.toFixed(1)}x before the sends, ${hostAfter.toFixed(1)}x after, ${hostWorst.toFixed(1)}x at its worst between: the promise is scaled by ${host.toFixed(1)}x; stalls of the page's process ${JSON.stringify(stalls)}`);

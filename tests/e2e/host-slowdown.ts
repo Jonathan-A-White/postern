@@ -87,7 +87,7 @@ export async function watchHostSlowdown(page: Page): Promise<HostWindow> {
   };
 }
 
-/** One stretch in which the host did not run the page's process: a worker with nothing to do answered this late (ms, monotonic), ending at `end` (epoch ms). */
+/** One stretch in which the host did not run the page's process: a worker with nothing to do answered this late (ms, monotonic), ending at `end` (ms, the page's performance.now()). */
 export interface HostStall {
   end: number;
   ms: number;
@@ -102,6 +102,15 @@ export interface HostStalls {
 /** A gap of this much past a worker's own tick (ms) is a stall: a calm tick is 10 ms and a loaded host's lateness is what hostSlowdown scales by. */
 export const STALL_MS = 150;
 
+/** How many messages there and back set the worker's clock against the page's: the shortest one is kept. */
+const CLOCK_ROUND_TRIPS = 20;
+
+/** What watchHostStalls leaves on the page's window: its worker, and what to add to the worker's performance.now() to make the page's. */
+interface HostStallWatch {
+  worker: Worker;
+  offset: number;
+}
+
 /**
  * mw-6ww.175.67: what the median-of-three readings cannot show. hostSlowdown and watchHostSlowdown scale a promise by how much slower the
  * host ran a fixed spin, and the median of three hides one stall: a send that met a single 2.8 s task (the host's: nothing the page was
@@ -111,35 +120,55 @@ export const STALL_MS = 150;
  * page's own work (its main thread busy, the worker idle) is not. A spec adds the stalls that fell inside its timed window to its promise.
  */
 export async function watchHostStalls(page: Page): Promise<HostStalls> {
-  await page.evaluate((stallMs) => {
-    // mw-ev7oyy.114: a stall's length is read from performance.now(), which the desktop's stepping wall clock does not move.
-    // Its end stays Date.now(): stalledWithin compares it with a window of epoch ms that the spec takes.
-    const source = `
-      let last = performance.now();
-      const stalls = [];
-      setInterval(() => {
-        const now = performance.now();
-        if (now - last - 10 > ${stallMs}) stalls.push({ end: Date.now(), ms: Math.round(now - last - 10) });
-        last = now;
-      }, 10);
-      onmessage = () => postMessage(stalls);`;
-    const worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
-    (window as unknown as { hostStallWorker: Worker }).hostStallWorker = worker;
-  }, STALL_MS);
+  await page.evaluate(
+    async ({ stallMs, roundTrips }) => {
+      // mw-ev7oyy.114, .125: a stall's length and end are read from performance.now(), which the desktop's stepping wall clock does not move.
+      const source = `
+        let last = performance.now();
+        const stalls = [];
+        setInterval(() => {
+          const now = performance.now();
+          if (now - last - 10 > ${stallMs}) stalls.push({ end: now, ms: Math.round(now - last - 10) });
+          last = now;
+        }, 10);
+        onmessage = (event) => postMessage(event.data === 'clock' ? performance.now() : stalls);`;
+      const worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+      // mw-ev7oyy.125: the worker's performance.now() counts from its own start. It answered somewhere between the send and the
+      // reply, taken as the middle, so the offset is out by at most half the round trip; the shortest of several leaves out the
+      // worker's own start and a busy host's late answers. Both clocks are monotonic, so once is enough. (Not got from the two
+      // clocks' time origins: each is read off the wall clock at its own start, and a step between the two would be in it.)
+      let shortest = Infinity;
+      let offset = 0;
+      for (let i = 0; i < roundTrips; i++) {
+        const sent = performance.now();
+        const answered = await new Promise<number>((resolve) => {
+          worker.onmessage = (event) => resolve(event.data);
+          worker.postMessage('clock');
+        });
+        const back = performance.now();
+        if (back - sent < shortest) {
+          shortest = back - sent;
+          offset = (sent + back) / 2 - answered;
+        }
+      }
+      (window as unknown as { hostStallWatch: HostStallWatch }).hostStallWatch = { worker, offset };
+    },
+    { stallMs: STALL_MS, roundTrips: CLOCK_ROUND_TRIPS },
+  );
   return {
     read: () =>
       page.evaluate(
         () =>
           new Promise<{ end: number; ms: number }[]>((resolve) => {
-            const worker = (window as unknown as { hostStallWorker: Worker }).hostStallWorker;
-            worker.onmessage = (event) => resolve(event.data);
+            const { worker, offset } = (window as unknown as { hostStallWatch: HostStallWatch }).hostStallWatch;
+            worker.onmessage = (event: MessageEvent<{ end: number; ms: number }[]>) => resolve(event.data.map((stall) => ({ end: stall.end + offset, ms: stall.ms })));
             worker.postMessage('read');
           }),
       ),
   };
 }
 
-/** The stalls that ended inside a window (epoch ms), added up: what the host took from a timed step that no ratio of spins shows. */
+/** The stalls that ended inside a window (ms, the page's performance.now()), added up: what the host took from a timed step that no ratio of spins shows. */
 export function stalledWithin(stalls: HostStall[], from: number, to: number): number {
   return stalls.filter((stall) => stall.end > from && stall.end - stall.ms < to).reduce((sum, stall) => sum + stall.ms, 0);
 }

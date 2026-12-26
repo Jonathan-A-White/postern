@@ -2,7 +2,7 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
-## 0.8.212
+## 0.8.213
 _2026-12-26_
 - Fixed: when the phone cannot save a tap on Retry, Retry now or Discard, the app now says so instead of doing nothing.
 

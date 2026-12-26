@@ -27,7 +27,7 @@
     "audible-kit": "github:Jonathan-A-White/audible-kit#273fadf8733ab4c99fbbfcde618a8eeb6d5fb0d4",
     "dexie": "^4.3.0",
     "mermaid": "^12.0.0",
-    "pwa-kit": "github:Jonathan-A-White/pwa-kit#4e52f65332ab57161fb1acc06fb186a55d1fa5e3",
+    "pwa-kit": "github:Jonathan-A-White/pwa-kit#026bb449a310f4ebf4764acfd226faa2ee8ee74c",
     "qrcode": "^1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
@@ -66,7 +66,7 @@
   },
   "allowScripts": {
     "github:Jonathan-A-White/audible-kit#273fadf8733ab4c99fbbfcde618a8eeb6d5fb0d4": true,
-    "github:Jonathan-A-White/pwa-kit#4e52f65332ab57161fb1acc06fb186a55d1fa5e3": true,
+    "github:Jonathan-A-White/pwa-kit#026bb449a310f4ebf4764acfd226faa2ee8ee74c": true,
     "github:Jonathan-A-White/voice-kit#eb2239cef5d73da0d777de0f39d7195e5deb5b45": true
   }
 }

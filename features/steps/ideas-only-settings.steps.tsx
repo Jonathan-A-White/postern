@@ -13,6 +13,7 @@ import { publicKeyHexFromMasterKey } from '../../src/services/vault';
 import { db } from '../../src/data/db';
 import { currentToasts, dismissAllToasts } from '../../src/ui/toastStore';
 import { settingsRepo } from '../../src/data/repositories';
+import { forgetHeardIdeasOnly } from '../../src/services/ideasOnly';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 import { freezeClock, thawClock } from '../../tests/support/freeze-clock';
 import type { IdeasOnlyKept, IdeasOnlySetting, IdeasOnlyState } from '../../src/model/ideasOnly';
@@ -71,6 +72,7 @@ async function open(clock: string, setup: Partial<Backend> = {}, kept?: IdeasOnl
   nowMs = Date.now();
   backend = { mode: 'up', setting: { until: 0, reaches: {} }, scheduleOnUntil: 0, puts: [], ...setup };
   await Promise.all([db.settings.clear(), db.messages.clear(), db.view.clear(), db.outbox.clear()]);
+  forgetHeardIdeasOnly(); // a cleared phone has heard nothing either
   if (kept) await settingsRepo.setIdeasOnly(kept);
   setKey(HIM_KEY);
   stubBackend();

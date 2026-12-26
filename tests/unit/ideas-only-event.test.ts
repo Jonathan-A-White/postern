@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../src/data/db';
 import { settingsRepo } from '../../src/data/repositories';
-import { applyIdeasOnlyEvent } from '../../src/services/ideasOnly';
+import { applyIdeasOnlyEvent, forgetHeardIdeasOnly } from '../../src/services/ideasOnly';
 import type { IdeasOnlyKept } from '../../src/model/ideasOnly';
 
 const ME = '02' + '11'.repeat(32);
@@ -22,6 +22,7 @@ const event = (key: string, on: boolean, until: number): string => JSON.stringif
 
 beforeEach(async () => {
   await db.settings.clear();
+  forgetHeardIdeasOnly();
 });
 
 describe('applyIdeasOnlyEvent', () => {

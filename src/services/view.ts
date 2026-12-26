@@ -2,7 +2,9 @@
 // §11) current: a conditional GET /api/view, decrypted and checked against the
 // pinned Mayor, stored in Dexie so the cockpit opens instantly and offline. An old
 // backend without /api/view gets its §7 snapshot read and converted instead.
+import { activeBackendUrl } from './accounts';
 import { API_TIMEOUT_MS, apiFetch, withTimeout } from './apiAuth';
+import { activeAccountDbId } from '../data/db';
 import { openDocument } from './documents';
 import { decryptSnapshotCiphertext } from './messages';
 import { decodeSnapshot } from './questions';
@@ -38,10 +40,13 @@ export interface RefreshViewOptions {
   within?: number;
   /** A tap on a Refresh button: fetched now whatever the throttle says. The fetch still asks with the held ETag. */
   force?: boolean;
+  /** The account the view is kept for: the active one when the call is made, unless named. A call for an account since
+   * left asks for nothing and leaves the throttle alone (mw-06ggew.125). */
+  accountId?: string;
 }
 
 async function refreshLive(options: RefreshViewOptions): Promise<ViewRefresh> {
-  const stored = await viewRepo.get();
+  const stored = await viewRepo.get(options.accountId);
   const headers: Record<string, string> = {};
   if (stored?.source === 'live' && stored.etag) headers['If-None-Match'] = stored.etag;
   const response = await apiFetch(`/view?why=${options.why}`, { headers }, { unlockedKey: options.key, apiBase: options.apiBase, fetchImpl: options.fetchImpl });
@@ -57,7 +62,7 @@ async function refreshLive(options: RefreshViewOptions): Promise<ViewRefresh> {
     etag: response.headers.get('ETag') ?? undefined,
     source: 'live',
     fetchedAt: Date.now(),
-  });
+  }, options.accountId);
   return 'updated';
 }
 
@@ -80,9 +85,9 @@ async function refreshFromSnapshot(options: RefreshViewOptions): Promise<ViewRef
   if (!looksLikeBase64Ciphertext(sealed)) return 'absent';
   const snapshotPlaintext = decryptSnapshotCiphertext(sealed, Utils.toHex(Array.from(options.key)));
   const view = viewFromSnapshot(decodeSnapshot(snapshotPlaintext));
-  const stored = await viewRepo.get();
+  const stored = await viewRepo.get(options.accountId);
   if (stored?.source === 'snapshot' && stored.written_at === view.written_at) return 'unchanged';
-  await viewRepo.save({ plaintext: JSON.stringify(view), written_at: view.written_at, source: 'snapshot', fetchedAt: Date.now() });
+  await viewRepo.save({ plaintext: JSON.stringify(view), written_at: view.written_at, source: 'snapshot', fetchedAt: Date.now() }, options.accountId);
   return 'updated';
 }
 
@@ -104,12 +109,19 @@ async function fetchNow(options: RefreshViewOptions): Promise<ViewRefresh> {
   return fetched;
 }
 
+/** `options` with the account and its backend named, as they are now. */
+function pinned(options: RefreshViewOptions): RefreshViewOptions {
+  return { ...options, accountId: options.accountId ?? activeAccountDbId(), apiBase: options.apiBase ?? activeBackendUrl() };
+}
+
 /** Brings the stored view up to date from whichever source the backend has. The whole view is large, so every
  * caller shares one throttle (mw-7dige5.4): a call fetches at once when the last full fetch is `within` (a minute
  * unless given) behind it; otherwise it is one fetch when that window ends, and resolves 'unchanged' without waiting
  * for it (the view it wants arrives through Dexie's live queries). Only the soonest waiting fetch is kept, since it
  * brings what a later one would. `force` goes through the window. */
-export async function refreshView(options: RefreshViewOptions): Promise<ViewRefresh> {
+export async function refreshView(asked: RefreshViewOptions): Promise<ViewRefresh> {
+  const options = pinned(asked);
+  if (options.accountId !== activeAccountDbId()) return 'unchanged';
   if (options.force) return fetchNow(options);
   const due = viewThrottle.lastFetchAt + (options.within ?? VIEW_MIN_INTERVAL_MS);
   const wait = due - performance.now();
@@ -137,7 +149,9 @@ export async function storedView(): Promise<{ view: View; fetchedAt: number; sou
  * home's): the view is asked for, through the one-a-minute throttle, when the home next publishes it (its `view` event, see
  * homeViewPublished) or HOME_PUBLISH_WAIT_MS on, whichever is first. Further such events while it waits ask for nothing more,
  * so a burst costs one fetch (mw-ev7oyy.39). */
-export function expectHomeView(options: RefreshViewOptions): void {
+export function expectHomeView(asked: RefreshViewOptions): void {
+  const options = pinned(asked);
+  if (options.accountId !== activeAccountDbId()) return;
   if (viewThrottle.expected) {
     viewThrottle.expected.options = options;
     return;

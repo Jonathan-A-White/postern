@@ -33,6 +33,7 @@ import { toast } from '../ui/toastStore';
 import { NOT_SAVED, sayWriteFailed } from '../ui/writeFailed';
 import { noteAfterBroadcast } from '../services/noteAfterBroadcast';
 import { APP_VERSION_STRING } from '../version';
+import { getActiveAccount } from '../services/accounts';
 
 const CLASS_LABELS: Record<PushClass, string> = {
   'decision-needed': 'Decisions',
@@ -84,9 +85,10 @@ function Notifications() {
     if (!key) return;
     setBusy(true);
     try {
+      const accountId = getActiveAccount().id;
       await subscribeToPush({ publicKeyHex: publicKeyHexFromMasterKey(key), unlockedKey: key });
       // The phone is subscribed now: a refused note of it must not tell him it failed.
-      await noteAfterBroadcast(rememberPushSubscribed(), 'that notifications are on');
+      await noteAfterBroadcast(rememberPushSubscribed(accountId), 'that notifications are on');
       if (alive()) setSubscribed(true);
       toast('Notifications are on');
     } catch (err) {

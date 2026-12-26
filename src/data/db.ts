@@ -508,6 +508,10 @@ export function closeOtherAccountDbs(): void {
   }
 }
 
+/** The named account's store, or the active one's when none is named. What outlives a switch of account (a sync, a send)
+ * names the account it began for on every read and write (mw-06ggew.125). */
+export const storeOf = (accountId?: string): PosternDB => (accountId === undefined ? db : accountDb(accountId));
+
 /** The active account's store. Every repository reads and writes through this, so switching the account switches
  * what the cockpit shows without a line of the screens knowing; the target is looked up at each use. */
 export const db: PosternDB = new Proxy(defaultDb, {

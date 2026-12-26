@@ -1,4 +1,4 @@
-import { db, type AnswerRow } from '../db';
+import { db, storeOf, type AnswerRow } from '../db';
 
 export const answersRepo = {
   async get(bead: string): Promise<AnswerRow | undefined> {
@@ -7,12 +7,12 @@ export const answersRepo = {
 
   /** Stamps `ts` at write time — the moment the reply's txid is known, not when
    * the component that called this happened to render. */
-  async save(row: Omit<AnswerRow, 'ts'>): Promise<void> {
-    await db.answers.put({ ...row, ts: Math.floor(Date.now() / 1000) });
+  async save(row: Omit<AnswerRow, 'ts'>, accountId?: string): Promise<void> {
+    await storeOf(accountId).answers.put({ ...row, ts: Math.floor(Date.now() / 1000) });
   },
 
-  async getAll(): Promise<AnswerRow[]> {
-    return db.answers.toArray();
+  async getAll(accountId?: string): Promise<AnswerRow[]> {
+    return storeOf(accountId).answers.toArray();
   },
 
   /** Every bead id already answered — Needs you filters these out at once,

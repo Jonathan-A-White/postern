@@ -4,7 +4,8 @@
 // re-fetches what's already indexed.
 import { Utils } from '@bsv/sdk';
 import { messagesRepo, settingsRepo } from '../data/repositories';
-import type { MessageRow } from '../data/db';
+import { activeAccountDbId, type MessageRow } from '../data/db';
+import { activeBackendUrl } from './accounts';
 import { apiFetch } from './apiAuth';
 import { decryptMessage, decryptMessageAsSender, type MessagePayload } from './messages';
 import { threadKey, threadOf } from './threads';
@@ -68,21 +69,21 @@ function tryDecrypt(
 /** Retries decrypting every stored, not-yet-decrypted message (received or sent)
  * with the given unlocked key — for the case the key is unlocked after messages
  * were already synced while it was locked. */
-export async function decryptPendingMessages(unlockedKey: Uint8Array): Promise<void> {
+export async function decryptPendingMessages(unlockedKey: Uint8Array, accountId = activeAccountDbId()): Promise<void> {
   const unlockedKeyHex = keyToHex(unlockedKey);
-  const rows = await messagesRepo.getAllStored();
+  const rows = await messagesRepo.getAllStored(accountId);
   for (const row of rows) {
     if (row.plaintext !== undefined || row.decryptFailed) continue;
     const payload: MessagePayload = { v: 1, kind: 'msg', class: row.class, to: row.to, from: row.from, ts: row.ts, ct: row.ciphertext };
     const decrypted = tryDecrypt(payload, unlockedKeyHex, row.direction);
     // the row is read again inside the write, so a mark made since the list was read (heard, read) is kept (mw-gq6.912)
     const opened = await messagesRepo.atomically(async () => {
-      const latest = (await messagesRepo.get(row.id)) ?? row;
+      const latest = (await messagesRepo.get(row.id, accountId)) ?? row;
       const merged = { ...latest, ...decrypted, thread: threadKey(threadOf(row.class, decrypted.plaintext)) };
-      await messagesRepo.put(merged);
+      await messagesRepo.put(merged, accountId);
       return merged;
-    });
-    await applyCardRow(opened);
+    }, accountId);
+    await applyCardRow(opened, accountId);
   }
 }
 
@@ -98,9 +99,10 @@ export interface RecordToStore {
  * unlocked, under its outpoint (`txid:vout`). A row already kept is updated in place, never
  * duplicated. Resolves with the row, or `undefined` for a record that names neither side.
  * Shared by the backend's feed (syncMessages) and the phone's own read of the chain
- * (docs/protocol.md §21).
+ * (docs/protocol.md §21). Everything is read and written in the store of `accountId`, the account the caller began for:
+ * the active one may change while this waits (mw-06ggew.125).
  */
-export async function storeRecord(record: RecordToStore, publicKeyHex: string, unlockedKeyHex?: string): Promise<MessageRow | undefined> {
+export async function storeRecord(record: RecordToStore, publicKeyHex: string, unlockedKeyHex?: string, accountId = activeAccountDbId()): Promise<MessageRow | undefined> {
   const payload = record.payload;
   // An events batch (§22) is no message: syncMessages hands it to the projector instead.
   if (payload.class === 'events') return undefined;
@@ -112,14 +114,14 @@ export async function storeRecord(record: RecordToStore, publicKeyHex: string, u
   // heard, a message marked read) is not put over with the copy read before it (mw-gq6.912).
   const kept = await messagesRepo.atomically(async () => {
     const id = `${record.txid}:${record.vout}`;
-    let existing = await messagesRepo.get(id);
+    let existing = await messagesRepo.get(id, accountId);
     // The same message already kept under another id (the Mayor's reply comes direct and on chain,
     // mw-f758y.40): one row, the direct one, which carries the channel and the bead.
-    const twin = existing ? undefined : await messagesRepo.findTwin({ id, ciphertext: payload.ct, from: payload.from, to: payload.to, ts: payload.ts });
+    const twin = existing ? undefined : await messagesRepo.findTwin({ id, ciphertext: payload.ct, from: payload.from, to: payload.to, ts: payload.ts }, accountId);
     if (twin) {
       if (isDirect(twin) || !isDirect(record)) return undefined;
       // The direct copy arrives after its chain copy: it replaces the row, keeping what the phone already knows of it.
-      await messagesRepo.remove(twin.id);
+      await messagesRepo.remove(twin.id, accountId);
       existing = { ...twin, id };
     }
     const direction: MessageRow['direction'] = isFromMe ? 'sent' : 'received';
@@ -146,13 +148,14 @@ export async function storeRecord(record: RecordToStore, publicKeyHex: string, u
       // What the Mayor says on the Talk line is unheard until it has been played or stopped (mw-am3yjh.1).
       ...(payload.class === 'talk' && direction === 'received' ? { heard: existing?.heard ?? false } : {}),
     };
-    await messagesRepo.put(row);
+    await messagesRepo.put(row, accountId);
     return { row, existing };
-  });
+  }, accountId);
   if (!kept) return undefined;
   const { row, existing } = kept;
-  await applyCardRow(row);
-  if (!existing) noteArrivedAnswer(row, Date.now() / 1000);
+  await applyCardRow(row, accountId);
+  // The screen is the active account's: a record of an account since left says nothing on it.
+  if (!existing && accountId === activeAccountDbId()) noteArrivedAnswer(row, Date.now() / 1000);
   return row;
 }
 
@@ -167,6 +170,8 @@ export interface SyncMessagesParams {
   fetchImpl?: typeof fetch;
   /** Aborted when the sync is cut off: the page in flight is dropped and the cursor is not moved. */
   signal?: AbortSignal;
+  /** The account the sync is for: the active one when the call is made, unless named. */
+  accountId?: string;
 }
 
 export interface SyncMessagesResult {
@@ -198,13 +203,16 @@ export function eventBatchOf(payload: MessagePayload, params: Pick<SyncMessagesP
 export async function syncMessages(params: SyncMessagesParams): Promise<SyncMessagesResult> {
   const unlockedKeyHex = params.unlockedKey ? keyToHex(params.unlockedKey) : undefined;
   const events: EventBatch[] = [];
+  // The store and the backend are fixed here: every page, record and cursor is this account's, though the app switch meanwhile.
+  const accountId = params.accountId ?? activeAccountDbId();
+  const apiBase = params.apiBase ?? activeBackendUrl();
 
-  let since = ((await settingsRepo.get(CURSOR_SETTING_KEY)) as number | undefined) ?? 0;
+  let since = ((await settingsRepo.get(CURSOR_SETTING_KEY, accountId)) as number | undefined) ?? 0;
   for (;;) {
     params.signal?.throwIfAborted();
     const response = await apiFetch(`/messages?since=${since}&limit=${PAGE_LIMIT}`, params.signal ? { signal: params.signal } : undefined, {
       unlockedKey: params.unlockedKey,
-      apiBase: params.apiBase,
+      apiBase,
       fetchImpl: params.fetchImpl,
     });
     if (!response.ok) throw new Error(`Could not fetch messages (${response.status}).`);
@@ -217,18 +225,18 @@ export async function syncMessages(params: SyncMessagesParams): Promise<SyncMess
         if (batch) events.push(batch);
         continue;
       }
-      await storeRecord({ seq: record.seq, txid: record.txid, vout: record.vout, payload: record.payload }, params.publicKeyHex, unlockedKeyHex);
+      await storeRecord({ seq: record.seq, txid: record.txid, vout: record.vout, payload: record.payload }, params.publicKeyHex, unlockedKeyHex, accountId);
     }
 
     params.signal?.throwIfAborted();
-    await settingsRepo.set(CURSOR_SETTING_KEY, body.next);
+    await settingsRepo.set(CURSOR_SETTING_KEY, body.next, accountId);
     // A page that claims more but does not move the cursor on would be fetched again for ever.
     if (body.more !== true || body.next <= since) break;
     since = body.next;
   }
 
   if (params.unlockedKey) {
-    await decryptPendingMessages(params.unlockedKey);
+    await decryptPendingMessages(params.unlockedKey, accountId);
   }
   return { events };
 }
@@ -247,6 +255,7 @@ export interface FetchRecordParams {
  * and does not wait for the sync (mw-8oshb2.1). Throws if the fetch fails. Resolves with the rows kept.
  */
 export async function fetchRecordByTxid(params: FetchRecordParams): Promise<MessageRow[]> {
+  const accountId = activeAccountDbId();
   const response = await apiFetch(`/messages?txid=${encodeURIComponent(params.txid)}`, undefined, {
     unlockedKey: params.unlockedKey,
     apiBase: params.apiBase,
@@ -257,7 +266,7 @@ export async function fetchRecordByTxid(params: FetchRecordParams): Promise<Mess
   const kept: MessageRow[] = [];
   for (const record of body.records ?? []) {
     if (!isMessagePayload(record.payload) || record.payload.class === 'events') continue;
-    const row = await storeRecord({ seq: record.seq, txid: record.txid, vout: record.vout, payload: record.payload }, params.publicKeyHex, keyToHex(params.unlockedKey));
+    const row = await storeRecord({ seq: record.seq, txid: record.txid, vout: record.vout, payload: record.payload }, params.publicKeyHex, keyToHex(params.unlockedKey), accountId);
     if (row) kept.push(row);
   }
   return kept;

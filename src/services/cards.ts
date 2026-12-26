@@ -7,14 +7,14 @@ import { cardThread, decodeCard, decodeCardUpdate, ticksFrom, type LiveCard } fr
 
 /** Folds one decrypted card or card-update row into the cards table. Anything else, a locked
  * row, a card this phone sent itself or a plaintext that is not that shape is left alone; a repeat changes nothing. */
-export async function applyCardRow(row: MessageRow): Promise<void> {
+export async function applyCardRow(row: MessageRow, accountId?: string): Promise<void> {
   if (row.plaintext === undefined || row.direction !== 'received') return;
   if (row.class === 'card') {
     const card = decodeCard(row.plaintext, row.ts);
-    if (card) await cardsRepo.putCard(row.txid, card, cardThread(row.plaintext));
+    if (card) await cardsRepo.putCard(row.txid, card, cardThread(row.plaintext), accountId);
   } else if (row.class === 'card-update') {
     const update = decodeCardUpdate(row.plaintext);
-    if (update) await cardsRepo.putUpdate(update.re, { txid: row.txid, seq: row.seq, ts: row.ts, items: update.items, links: update.links, tick: update.tick });
+    if (update) await cardsRepo.putUpdate(update.re, { txid: row.txid, seq: row.seq, ts: row.ts, items: update.items, links: update.links, tick: update.tick }, accountId);
   }
 }
 

@@ -126,17 +126,17 @@ export interface MintPending {
 
 /** Recorded the moment a mint broadcasts, so the gate can say a licence is on its way
  * rather than "No licence found" while WhatsOnChain is still indexing it (mw-1589l.24). */
-export async function setMintPending(txid: string): Promise<void> {
+export async function setMintPending(txid: string, accountId?: string): Promise<void> {
   const pending: MintPending = { txid, broadcastAt: new Date().toISOString() };
-  await settingsRepo.set(LICENCE_MINT_PENDING_SETTING_KEY, pending);
+  await settingsRepo.set(LICENCE_MINT_PENDING_SETTING_KEY, pending, accountId);
 }
 
 export async function getMintPending(): Promise<MintPending | undefined> {
   return (await settingsRepo.get(LICENCE_MINT_PENDING_SETTING_KEY)) as MintPending | undefined;
 }
 
-async function clearMintPending(): Promise<void> {
-  await settingsRepo.set(LICENCE_MINT_PENDING_SETTING_KEY, undefined);
+async function clearMintPending(accountId: string): Promise<void> {
+  await settingsRepo.set(LICENCE_MINT_PENDING_SETTING_KEY, undefined, accountId);
 }
 
 /** Checks the chain and caches the answer (with the time it was checked). Clears any
@@ -151,6 +151,6 @@ export async function checkLicence(publicKeyHex: string, provider?: ChainProvide
     : { held: false, checkedAt };
   await accountsRepo.update(accountId, { licence: status });
   // Only a licence in this collection ends the wait: a held licence in the old one is not the mint just sent.
-  if (status.held && status.collection === COCKPIT_COLLECTION) await clearMintPending();
+  if (status.held && status.collection === COCKPIT_COLLECTION) await clearMintPending(accountId);
   return status;
 }

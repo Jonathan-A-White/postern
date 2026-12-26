@@ -31,6 +31,7 @@ import { navigate } from '../router';
 import { toast } from '../ui/toastStore';
 import { noteAfterBroadcast } from '../services/noteAfterBroadcast';
 import { NOT_SAVED, sayWriteFailed } from '../ui/writeFailed';
+import { getActiveAccount } from '../services/accounts';
 
 function UnreadThreads({ index }: { index?: ViewIndex }) {
   const messages = useMessages();
@@ -132,9 +133,10 @@ function NotifyPrompt() {
     if (!key) return;
     setState('busy');
     try {
+      const accountId = getActiveAccount().id;
       await subscribeToPush({ publicKeyHex: publicKeyHexFromMasterKey(key), unlockedKey: key });
       // The phone is subscribed now: a refused note of it must not tell him it failed.
-      await noteAfterBroadcast(rememberPushSubscribed(), 'that notifications are on');
+      await noteAfterBroadcast(rememberPushSubscribed(accountId), 'that notifications are on');
       if (alive()) setState('on');
       toast('Notifications are on');
     } catch (err) {

@@ -1,4 +1,4 @@
-import { db, type EventRow } from '../db';
+import { db, storeOf, type EventRow } from '../db';
 
 /** The last event seq projected onto the view, in the settings table. */
 const CURSOR_SETTING_KEY = 'events-cursor';
@@ -40,7 +40,7 @@ export function bannerMsLeft(event: EventRow, now: number = Date.now()): number 
 }
 
 /** The held events of emergency records, by the lane index (mw-gq6.712): never a walk of the whole history. */
-const emergencies = () => db.events.where('lane').equals('emergency');
+const emergencies = (accountId?: string) => storeOf(accountId).events.where('lane').equals('emergency');
 
 /** mw-jrx0s.7: the factory's events (docs/protocol.md §22), kept once each by seq. */
 export const eventsRepo = {
@@ -48,22 +48,23 @@ export const eventsRepo = {
    * An event already held is dropped, whichever record, lane or txid brought it. A new event
    * that clears an emergency (`clears`, docs/events.md) clears it as his tap does, in the same
    * setting, so the banner goes by itself and stays gone after a reload. */
-  async addNew(events: EventRow[]): Promise<EventRow[]> {
-    return db.transaction('rw', db.events, db.settings, async () => {
+  async addNew(events: EventRow[], accountId?: string): Promise<EventRow[]> {
+    const store = storeOf(accountId);
+    return store.transaction('rw', store.events, store.settings, async () => {
       const bySeq = new Map(events.map((event) => [event.seq, event]));
       const seqs = [...bySeq.keys()];
-      const held = await db.events.bulkGet(seqs);
+      const held = await store.events.bulkGet(seqs);
       const fresh = seqs.filter((_, i) => held[i] === undefined).map((seq) => bySeq.get(seq) as EventRow);
-      await db.events.bulkAdd(fresh);
+      await store.events.bulkAdd(fresh);
       const clears = Math.max(0, ...fresh.map((event) => event.clears ?? 0));
-      if (clears > 0) await eventsRepo.clearEmergency(clears);
+      if (clears > 0) await eventsRepo.clearEmergency(clears, accountId);
       return fresh.sort((a, b) => a.seq - b.seq);
     });
   },
 
   /** Every held event with a seq above `seq`, in seq order. */
-  async after(seq: number): Promise<EventRow[]> {
-    return db.events.where('seq').above(seq).sortBy('seq');
+  async after(seq: number, accountId?: string): Promise<EventRow[]> {
+    return storeOf(accountId).events.where('seq').above(seq).sortBy('seq');
   },
 
   /** Every held event about any of `beads`, in seq order. */
@@ -72,8 +73,8 @@ export const eventsRepo = {
   },
 
   /** Whether an event naming `txid` (a card_answered's answer record, say) is held. */
-  async hasDetail(txid: string): Promise<boolean> {
-    return (await db.events.where('detail').equals(txid).first()) !== undefined;
+  async hasDetail(txid: string, accountId?: string): Promise<boolean> {
+    return (await storeOf(accountId).events.where('detail').equals(txid).first()) !== undefined;
   },
 
   /** The seq of the event naming `txid`, the echo of a tap applied by the host (docs/protocol.md §13); undefined while none is held. */
@@ -85,36 +86,37 @@ export const eventsRepo = {
    * Emergency screen read them all), never one above the cursor (not applied to the view yet). Reads and deletes
    * by the seq index: one step past `keep` finds the cut, the keys below it come back in one call. Resolves with
    * how many it dropped. */
-  async trim(keep: number): Promise<number> {
-    return db.transaction('rw', db.events, db.settings, async () => {
-      const oldestKept = await db.events.orderBy('seq').reverse().offset(keep - 1).first();
+  async trim(keep: number, accountId?: string): Promise<number> {
+    const store = storeOf(accountId);
+    return store.transaction('rw', store.events, store.settings, async () => {
+      const oldestKept = await store.events.orderBy('seq').reverse().offset(keep - 1).first();
       if (!oldestKept) return 0;
-      const cut = Math.min(oldestKept.seq, (await eventsRepo.cursor()) + 1);
-      const [old, emergency] = await Promise.all([db.events.where('seq').below(cut).primaryKeys(), emergencies().primaryKeys()]);
+      const cut = Math.min(oldestKept.seq, (await eventsRepo.cursor(accountId)) + 1);
+      const [old, emergency] = await Promise.all([store.events.where('seq').below(cut).primaryKeys(), emergencies(accountId).primaryKeys()]);
       const spared = new Set(emergency);
       const drop = old.filter((seq) => !spared.has(seq));
-      await db.events.bulkDelete(drop);
+      await store.events.bulkDelete(drop);
       return drop.length;
     });
   },
 
-  async cursor(): Promise<number> {
-    const row = await db.settings.get(CURSOR_SETTING_KEY);
+  async cursor(accountId?: string): Promise<number> {
+    const row = await storeOf(accountId).settings.get(CURSOR_SETTING_KEY);
     return typeof row?.value === 'number' ? row.value : 0;
   },
 
-  async setCursor(seq: number): Promise<void> {
-    await db.settings.put({ key: CURSOR_SETTING_KEY, value: seq });
+  async setCursor(seq: number, accountId?: string): Promise<void> {
+    await storeOf(accountId).settings.put({ key: CURSOR_SETTING_KEY, value: seq });
   },
 
   /** The seqs applied ahead of the cursor by an emergency record and not yet passed by it. */
-  async early(): Promise<Set<number>> {
-    const row = await db.settings.get(EARLY_SETTING_KEY);
+  async early(accountId?: string): Promise<Set<number>> {
+    const row = await storeOf(accountId).settings.get(EARLY_SETTING_KEY);
     return new Set(Array.isArray(row?.value) ? row.value.filter((seq): seq is number => typeof seq === 'number') : []);
   },
 
-  async setEarly(seqs: Iterable<number>): Promise<void> {
-    await db.settings.put({ key: EARLY_SETTING_KEY, value: [...seqs] });
+  async setEarly(seqs: Iterable<number>, accountId?: string): Promise<void> {
+    await storeOf(accountId).settings.put({ key: EARLY_SETTING_KEY, value: [...seqs] });
   },
 
   /** The newest held event of an emergency record (§22) that he has not tapped away and that is not over:
@@ -141,13 +143,14 @@ export const eventsRepo = {
     return (await emergencies().toArray()).filter((event) => event.seq > cleared).length;
   },
 
-  async emergencyCleared(): Promise<number> {
-    const row = await db.settings.get(CLEARED_SETTING_KEY);
+  async emergencyCleared(accountId?: string): Promise<number> {
+    const row = await storeOf(accountId).settings.get(CLEARED_SETTING_KEY);
     return typeof row?.value === 'number' ? row.value : 0;
   },
 
   /** His tap, or an event that says the alarm is over: every emergency up to `seq` is dealt with. */
-  async clearEmergency(seq: number): Promise<void> {
-    if (seq > (await eventsRepo.emergencyCleared())) await db.settings.put({ key: CLEARED_SETTING_KEY, value: seq });
+  async clearEmergency(seq: number, accountId?: string): Promise<void> {
+    const store = storeOf(accountId);
+    if (seq > (await eventsRepo.emergencyCleared(accountId))) await store.settings.put({ key: CLEARED_SETTING_KEY, value: seq });
   },
 };

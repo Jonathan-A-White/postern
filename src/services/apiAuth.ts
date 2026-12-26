@@ -12,7 +12,7 @@
 // (an older backend). A nonce refusal is retried once with a fresh challenge; a
 // failed challenge says the backend could not be reached (mw-t64a3.25).
 import { Hash, PrivateKey, Utils } from '@bsv/sdk';
-import { activeBackendUrl } from './accounts';
+import { activeBackendUrl, getActiveAccount } from './accounts';
 import { noteApiResponse } from './standby';
 import { ApiTimeoutError, API_TIMEOUT_MS, fetchWithin, withTimeout } from './timedFetch';
 
@@ -137,6 +137,7 @@ export async function apiFetch(
   options: ApiFetchOptions,
 ): Promise<Response> {
   const apiBase = options.apiBase ?? activeBackendUrl();
+  const askedBy = getActiveAccount().id;
   const fetchImpl = options.fetchImpl ?? fetch;
   const method = (init?.method ?? 'GET').toUpperCase();
   const sent = method !== 'GET' && method !== 'HEAD';
@@ -160,6 +161,7 @@ export async function apiFetch(
     }
     if (response.status === 401) throw refusalError(reason, options.unlockedKey !== undefined);
   }
-  await noteApiResponse(path, response);
+  // 'Home is down' is about the account on screen: an answer that comes after a switch says nothing of it (mw-06ggew.125).
+  if (getActiveAccount().id === askedBy) await noteApiResponse(path, response);
   return response;
 }

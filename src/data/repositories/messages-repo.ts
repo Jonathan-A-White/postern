@@ -1,4 +1,4 @@
-import { accountDb, activeAccountDbId, db, type MessageClass, type MessageRow } from '../db';
+import { accountDb, activeAccountDbId, db, storeOf, type MessageClass, type MessageRow } from '../db';
 import { sameMessage } from '../../model/twins';
 
 /** The Talk line's turns (docs/protocol.md §20) and call records (§21) are records of their own:
@@ -22,7 +22,7 @@ const inThreadKey = (row: MessageRow, key: string | undefined) => (key === undef
 /** Every stored row, oldest first (by ts, then id). Dexie reads a table in one call when nothing filters it; a
  * `.filter()` makes it walk a cursor, a round trip to Chrome's database process for every message held, which holds
  * the screen on his phone (mw-gq6.718, the class of mw-gq6.712). So the rows come whole and the callers pick in memory. */
-const heldOldestFirst = (): Promise<MessageRow[]> => db.messages.orderBy('ts').toArray();
+const heldOldestFirst = (accountId?: string): Promise<MessageRow[]> => storeOf(accountId).messages.orderBy('ts').toArray();
 
 /** The rows of one class, from the class index (schema v13), oldest first. */
 const ofClass = async (cls: MessageClass): Promise<MessageRow[]> => (await db.messages.where('class').equals(cls).toArray()).sort(byTime);
@@ -34,8 +34,9 @@ const unreadMessage = (row: MessageRow) => listed(row) && notTalk(row) && row.di
 
 export const messagesRepo = {
   /** Runs `work` (reads and writes of the messages table alone) as one transaction: a write that comes meanwhile waits for it, so it is not written over. */
-  atomically<T>(work: () => Promise<T>): Promise<T> {
-    return db.transaction('rw', db.messages, work);
+  atomically<T>(work: () => Promise<T>, accountId?: string): Promise<T> {
+    const store = storeOf(accountId);
+    return store.transaction('rw', store.messages, work);
   },
 
   async getAll(): Promise<MessageRow[]> {
@@ -43,8 +44,8 @@ export const messagesRepo = {
   },
 
   /** Every stored row that can be decrypted, cards included: what a later unlock reads again. */
-  async getAllStored(): Promise<MessageRow[]> {
-    return (await heldOldestFirst()).filter(isMessage).reverse();
+  async getAllStored(accountId?: string): Promise<MessageRow[]> {
+    return (await heldOldestFirst(accountId)).filter(isMessage).reverse();
   },
 
   /** Every message but the Talk line's turns, oldest first — the order a conversation reads in. */
@@ -73,28 +74,28 @@ export const messagesRepo = {
     return rows.filter((row) => listed(row) && notTalk(row) && inThreadKey(row, key));
   },
 
-  async get(id: string): Promise<MessageRow | undefined> {
-    return db.messages.get(id);
+  async get(id: string, accountId?: string): Promise<MessageRow | undefined> {
+    return storeOf(accountId).messages.get(id);
   },
 
   /** The message a record's txid names (its outpoints are `${txid}:${vout}`). */
-  async getByTxid(txid: string): Promise<MessageRow | undefined> {
-    return db.messages.where('id').startsWith(`${txid}:`).first();
+  async getByTxid(txid: string, accountId?: string): Promise<MessageRow | undefined> {
+    return storeOf(accountId).messages.where('id').startsWith(`${txid}:`).first();
   },
 
   /** The stored row, under another id, that is the same message as `row` (same ciphertext, from, to and ts), if any. */
-  async findTwin(row: Pick<MessageRow, 'id' | 'ciphertext' | 'from' | 'to' | 'ts'>): Promise<MessageRow | undefined> {
+  async findTwin(row: Pick<MessageRow, 'id' | 'ciphertext' | 'from' | 'to' | 'ts'>, accountId?: string): Promise<MessageRow | undefined> {
     if (!row.ciphertext) return undefined;
-    return db.messages.where('ts').equals(row.ts).filter((other) => other.id !== row.id && sameMessage(other, row)).first();
+    return storeOf(accountId).messages.where('ts').equals(row.ts).filter((other) => other.id !== row.id && sameMessage(other, row)).first();
   },
 
-  async remove(id: string): Promise<void> {
-    await db.messages.delete(id);
+  async remove(id: string, accountId?: string): Promise<void> {
+    await storeOf(accountId).messages.delete(id);
   },
 
-  async put(row: MessageRow): Promise<void> {
+  async put(row: MessageRow, accountId?: string): Promise<void> {
     if (!isMessage(row)) return;
-    await db.messages.put(row);
+    await storeOf(accountId).messages.put(row);
   },
 
   /** Says the Mayor's Talk answer was played to its end or stopped by him: on the row in the named account's store,

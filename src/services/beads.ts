@@ -5,17 +5,21 @@ import { apiFetch } from './apiAuth';
 import { openDocument } from './documents';
 import { decodeBeadDetail, type BeadDetail } from '../model/view';
 import { beadDetailsRepo } from '../data/repositories';
+import { activeAccountDbId } from '../data/db';
 
 export interface FetchBeadOptions {
   key: Uint8Array;
   mayorKey?: string;
   apiBase?: string;
   fetchImpl?: typeof fetch;
+  /** The account the detail is kept for: the active one when the call is made, unless named. */
+  accountId?: string;
 }
 
 export type BeadFetch = { status: 'ok'; detail: BeadDetail } | { status: 'missing' } | { status: 'unsupported' };
 
 export async function fetchBeadDetail(id: string, options: FetchBeadOptions): Promise<BeadFetch> {
+  const accountId = options.accountId ?? activeAccountDbId();
   const response = await apiFetch(`/beads/${encodeURIComponent(id)}`, undefined, {
     unlockedKey: options.key,
     apiBase: options.apiBase,
@@ -31,7 +35,7 @@ export async function fetchBeadDetail(id: string, options: FetchBeadOptions): Pr
   if (!response.ok) throw new Error(`The backend answered ${response.status} for ${id}.`);
   const plaintext = await openDocument(await response.text(), { key: options.key, mayorKey: options.mayorKey });
   const detail = decodeBeadDetail(plaintext);
-  await beadDetailsRepo.save({ id, plaintext, fetchedAt: Date.now() });
+  await beadDetailsRepo.save({ id, plaintext, fetchedAt: Date.now() }, accountId);
   return { status: 'ok', detail };
 }
 

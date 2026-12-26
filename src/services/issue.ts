@@ -27,6 +27,7 @@ import { ANCHOR_ADDRESS } from './messages';
 import { mintCostSatoshis } from './mint';
 import { broadcastThroughBackend, inSpendTurn, loadSpendableUtxos } from './spendable';
 import { noteAfterBroadcast } from './noteAfterBroadcast';
+import { activeAccountDbId } from '../data/db';
 
 const TESTNET_WIF_PREFIX = [0xef];
 const ANCHOR_OUTPUT_SATOSHIS = 1;
@@ -196,6 +197,7 @@ export async function fetchIssuerBalance(context: IssueContext): Promise<number>
  * (the first two before anything is fetched). Resolves once the backend has broadcast it.
  */
 export async function issueLicence(params: IssueLicenceParams): Promise<IssuedLicence> {
+  const accountId = activeAccountDbId(); // the spend is noted there, though the app switch while it is sent
   const holderPublicKeyHex = params.holderPublicKeyHex.trim().toLowerCase();
   if (!isValidCompressedPublicKeyHex(holderPublicKeyHex)) {
     throw new IssueError('invalid-key', 'That is not a public key: it should be 66 hex characters starting 02 or 03.');
@@ -259,7 +261,7 @@ export async function issueLicence(params: IssueLicenceParams): Promise<IssuedLi
         outpoints: built.spentOutpoints.map(outpointKey),
         createdAt: now,
         changeOutpoint: change?.satoshis === undefined ? undefined : { txid, vout: MINT_CHANGE_VOUT, satoshis: change.satoshis },
-      }),
+      }, accountId),
       'the coins the licence spent',
     );
 
@@ -282,6 +284,7 @@ export async function issueLicence(params: IssueLicenceParams): Promise<IssuedLi
  * this key's own mints (it would cost a fee and revoke nothing).
  */
 export async function revokeLicence(params: RevokeLicenceParams): Promise<{ txid: string }> {
+  const accountId = activeAccountDbId(); // the spend is noted there, though the app switch while it is sent
   const origin = params.origin.trim();
   if (!ORIGIN_SHAPE.test(origin)) {
     throw new IssueError('invalid-key', 'A licence origin looks like a transaction id, a colon, and an output number.');
@@ -351,7 +354,7 @@ export async function revokeLicence(params: RevokeLicenceParams): Promise<{ txid
         outpoints: eligible.map(outpointKey),
         createdAt: now,
         changeOutpoint: { txid, vout: REVOKE_CHANGE_VOUT, satoshis: change.satoshis },
-      }),
+      }, accountId),
       'the coins the revoke spent',
     );
     return { txid };

@@ -7,6 +7,7 @@ import { Hash, Utils } from '@bsv/sdk';
 import { apiFetch } from './apiAuth';
 import { getMayorPublicKey, setMayorPublicKey } from './messages';
 import { settingsRepo } from '../data/repositories';
+import { activeAccountDbId } from '../data/db';
 
 export type Feature = 'direct' | 'events' | 'view' | 'beads' | 'me';
 
@@ -81,28 +82,29 @@ export interface MayorKeyState {
 
 /** Pins `announced` when nothing is pinned yet; when it differs from the pinned
  * key, records it as offered and keeps the pinned one. */
-export async function reconcileMayorKey(announced: string): Promise<MayorKeyState> {
-  const pinned = await getMayorPublicKey();
-  if (!announced) return { pinned, offered: (await settingsRepo.get(PENDING_MAYOR_KEY)) as string | undefined };
+export async function reconcileMayorKey(announced: string, accountId = activeAccountDbId()): Promise<MayorKeyState> {
+  const pinned = await getMayorPublicKey(accountId);
+  if (!announced) return { pinned, offered: (await settingsRepo.get(PENDING_MAYOR_KEY, accountId)) as string | undefined };
   if (!pinned) {
-    await setMayorPublicKey(announced);
-    await settingsRepo.set(PENDING_MAYOR_KEY, undefined);
+    await setMayorPublicKey(announced, accountId);
+    await settingsRepo.set(PENDING_MAYOR_KEY, undefined, accountId);
     return { pinned: announced };
   }
   if (pinned === announced) {
-    await settingsRepo.set(PENDING_MAYOR_KEY, undefined);
+    await settingsRepo.set(PENDING_MAYOR_KEY, undefined, accountId);
     return { pinned };
   }
-  await settingsRepo.set(PENDING_MAYOR_KEY, announced);
+  await settingsRepo.set(PENDING_MAYOR_KEY, announced, accountId);
   return { pinned, offered: announced };
 }
 
 /** The Governor accepts the offered key: it becomes the pinned one. */
 export async function acceptOfferedMayorKey(): Promise<string | undefined> {
-  const offered = (await settingsRepo.get(PENDING_MAYOR_KEY)) as string | undefined;
+  const accountId = activeAccountDbId();
+  const offered = (await settingsRepo.get(PENDING_MAYOR_KEY, accountId)) as string | undefined;
   if (!offered) return undefined;
-  await setMayorPublicKey(offered);
-  await settingsRepo.set(PENDING_MAYOR_KEY, undefined);
+  await setMayorPublicKey(offered, accountId);
+  await settingsRepo.set(PENDING_MAYOR_KEY, undefined, accountId);
   return offered;
 }
 

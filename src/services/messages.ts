@@ -193,10 +193,10 @@ const MAYOR_PUBLIC_KEY_SETTING_KEY = 'mayor-public-key';
 
 /** The Mayor's public key, pasted once and kept in Dexie — the recipient every
  * message from this phone is encrypted to. */
-export async function getMayorPublicKey(): Promise<string | undefined> {
-  return (await settingsRepo.get(MAYOR_PUBLIC_KEY_SETTING_KEY)) as string | undefined;
+export async function getMayorPublicKey(accountId?: string): Promise<string | undefined> {
+  return (await settingsRepo.get(MAYOR_PUBLIC_KEY_SETTING_KEY, accountId)) as string | undefined;
 }
 
-export async function setMayorPublicKey(publicKeyHex: string): Promise<void> {
-  await settingsRepo.set(MAYOR_PUBLIC_KEY_SETTING_KEY, publicKeyHex);
+export async function setMayorPublicKey(publicKeyHex: string, accountId?: string): Promise<void> {
+  await settingsRepo.set(MAYOR_PUBLIC_KEY_SETTING_KEY, publicKeyHex, accountId);
 }

@@ -15,6 +15,7 @@ import { Scanner } from './Scanner';
 import { useAlive } from 'pwa-kit/alive';
 import { sayWriteFailed } from '../ui/writeFailed';
 import { noteAfterBroadcast } from '../services/noteAfterBroadcast';
+import { getActiveAccount } from '../services/accounts';
 
 const WHATSONCHAIN_TESTNET_TX_URL = 'https://test.whatsonchain.com/tx/';
 
@@ -380,6 +381,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
     if (!beginIssue(issuerPublicKeyHex)) return;
     setOutcome({ name: 'issuing' });
     let issued: Awaited<ReturnType<typeof chain.issueLicence>> | undefined;
+    const accountId = getActiveAccount().id;
     try {
       issued = await chain.issueLicence({
         issuerKey,
@@ -389,7 +391,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
           if (alive()) setOutcome({ name: 'issuing', busy: true });
         },
       });
-      await noteAfterBroadcast(rememberIssuedAt(issued.txid), 'the date of the issue');
+      await noteAfterBroadcast(rememberIssuedAt(issued.txid, accountId), 'the date of the issue');
       if (!alive()) return;
       setOutcome({ name: 'issued', txid: issued.txid });
       setHolder('');

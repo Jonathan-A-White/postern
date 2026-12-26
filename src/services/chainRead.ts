@@ -6,7 +6,7 @@
 // its batch is handed back, decrypted, for the same projector the backend's feed goes through.
 import { Transaction, Utils } from '@bsv/sdk';
 import { chainConfig, decodeRecordScript } from 'spell-forge-bsv';
-import type { MessageRow } from '../data/db';
+import { activeAccountDbId, type MessageRow } from '../data/db';
 import type { EventBatch } from '../model/events';
 import { eventBatchOf, isMessagePayload, storeRecord } from './inbox';
 import { fetchWithin } from './timedFetch';
@@ -115,6 +115,8 @@ export interface ReadChainParams {
   hexGapMs?: number;
   /** Stops the read between two transactions. */
   signal?: AbortSignal;
+  /** The account the read is for: the active one when the call is made, unless named. */
+  accountId?: string;
 }
 
 export interface ChainRead {
@@ -149,6 +151,7 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
  * of this read; a 429 ends the read there.
  */
 export async function readChain(params: ReadChainParams): Promise<ChainRead> {
+  const accountId = params.accountId ?? activeAccountDbId();
   const fetchImpl = params.fetchImpl ?? fetch;
   const gap = params.hexGapMs ?? HEX_GAP_MS;
   const unlockedKeyHex = Utils.toHex(Array.from(params.unlockedKey));
@@ -168,8 +171,8 @@ export async function readChain(params: ReadChainParams): Promise<ChainRead> {
           if (batch) read.events.push(batch);
           continue;
         }
-        if (await messagesRepo.get(`${txid}:${record.vout}`)) continue;
-        const row = await storeRecord({ seq: NO_SEQ, txid, vout: record.vout, payload: record.payload }, params.publicKeyHex, unlockedKeyHex);
+        if (await messagesRepo.get(`${txid}:${record.vout}`, accountId)) continue;
+        const row = await storeRecord({ seq: NO_SEQ, txid, vout: record.vout, payload: record.payload }, params.publicKeyHex, unlockedKeyHex, accountId);
         if (row) read.rows.push(row);
       }
       params.seen.add(txid);

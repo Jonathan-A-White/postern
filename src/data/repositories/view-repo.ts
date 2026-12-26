@@ -1,30 +1,28 @@
-import { accountDb, db, type PosternDB, type ViewRow, type BeadDetailRow, type SessionRow, type ShareRow } from '../db';
-
-/** The active account's store, or the named account's. */
-const storeOf = (accountId?: string): PosternDB => (accountId === undefined ? db : accountDb(accountId));
+import { db, storeOf, type ViewRow, type BeadDetailRow, type SessionRow, type ShareRow } from '../db';
 
 const CURRENT = 'current';
 
 /** plans/0021: the last decrypted live view (docs/protocol.md §11). */
 export const viewRepo = {
-  async get(): Promise<ViewRow | undefined> {
-    return db.view.get(CURRENT);
+  async get(accountId?: string): Promise<ViewRow | undefined> {
+    return storeOf(accountId).view.get(CURRENT);
   },
 
-  async save(row: Omit<ViewRow, 'id'>): Promise<void> {
-    await db.view.put({ id: CURRENT, ...row });
+  async save(row: Omit<ViewRow, 'id'>, accountId?: string): Promise<void> {
+    await storeOf(accountId).view.put({ id: CURRENT, ...row });
   },
 
   /** mw-jrx0s.7: the projector's write. Hands the stored plaintext to `change` and keeps
    * what it returns in its place, in one transaction; the row's written time, fetch time,
    * ETag and source stay as they were, since nothing was fetched. `change` returning
    * undefined, or the same text, writes nothing. Resolves whether a view was there. */
-  async update(change: (plaintext: string) => string | undefined): Promise<boolean> {
-    return db.transaction('rw', db.view, async () => {
-      const row = await db.view.get(CURRENT);
+  async update(change: (plaintext: string) => string | undefined, accountId?: string): Promise<boolean> {
+    const store = storeOf(accountId);
+    return store.transaction('rw', store.view, async () => {
+      const row = await store.view.get(CURRENT);
       if (!row) return false;
       const next = change(row.plaintext);
-      if (next !== undefined && next !== row.plaintext) await db.view.put({ ...row, plaintext: next });
+      if (next !== undefined && next !== row.plaintext) await store.view.put({ ...row, plaintext: next });
       return true;
     });
   },
@@ -40,8 +38,8 @@ export const beadDetailsRepo = {
     return db.beadDetails.toArray();
   },
 
-  async save(row: BeadDetailRow): Promise<void> {
-    await db.beadDetails.put(row);
+  async save(row: BeadDetailRow, accountId?: string): Promise<void> {
+    await storeOf(accountId).beadDetails.put(row);
   },
 };
 

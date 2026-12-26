@@ -18,6 +18,7 @@ import { broadcastThroughWhatsOnChain } from './whatsonchain';
 import { ANCHOR_ADDRESS, encryptMessage, type MessageClass } from './messages';
 import { pendingSpendsRepo } from '../data/repositories';
 import { noteAfterBroadcast } from './noteAfterBroadcast';
+import { activeAccountDbId } from '../data/db';
 
 const ANCHOR_OUTPUT_SATOSHIS = 1;
 
@@ -29,6 +30,8 @@ export interface SendMessageParams {
   recipientPublicKeyHex: string;
   apiBase?: string;
   fetchImpl?: typeof fetch;
+  /** The account the spend is noted in: the active one when the send begins, unless named. */
+  accountId?: string;
   /** Who lists the coins and takes the broadcast; the backend unless it cannot be reached. */
   via?: ChainVia;
 }
@@ -40,6 +43,7 @@ export interface SendMessageParams {
  * its turn behind another spend of this key (spendable.ts inSpendTurn).
  */
 export async function sendTextMessage(params: SendMessageParams): Promise<string> {
+  const accountId = params.accountId ?? activeAccountDbId(); // noted there, though the app switch while it is sent
   const apiOptions = { unlockedKey: params.senderKey, apiBase: params.apiBase, fetchImpl: params.fetchImpl };
 
   const senderPrivateKeyHex = Utils.toHex(Array.from(params.senderKey));
@@ -97,7 +101,7 @@ export async function sendTextMessage(params: SendMessageParams): Promise<string
         outpoints: eligibleUtxos.map(outpointKey),
         createdAt: now,
         changeOutpoint: { txid, vout: 2, satoshis: transaction.outputs[2].satoshis as number },
-      }),
+      }, accountId),
       'the coins the message spent',
     );
 

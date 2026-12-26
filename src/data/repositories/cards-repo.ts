@@ -1,4 +1,4 @@
-import { db, type CardRow, type StoredCardUpdate } from '../db';
+import { db, storeOf, type CardRow, type StoredCardUpdate } from '../db';
 import type { CardRecord } from '../../model/cards';
 
 /** mw-nqur1n.11: live cards (docs/protocol.md §24), one row per card record, kept by its txid. */
@@ -12,18 +12,20 @@ export const cardsRepo = {
   },
 
   /** Keeps the card record; its updates and own ticks, held already, stay. A repeat is a no-op. */
-  async putCard(id: string, card: CardRecord, thread: string | undefined): Promise<void> {
-    await db.transaction('rw', db.cards, async () => {
-      const row = (await db.cards.get(id)) ?? { id, updates: [], ticks: {} };
-      await db.cards.put({ ...row, card, ...(thread ? { thread } : {}) });
+  async putCard(id: string, card: CardRecord, thread: string | undefined, accountId?: string): Promise<void> {
+    const store = storeOf(accountId);
+    await store.transaction('rw', store.cards, async () => {
+      const row = (await store.cards.get(id)) ?? { id, updates: [], ticks: {} };
+      await store.cards.put({ ...row, card, ...(thread ? { thread } : {}) });
     });
   },
 
   /** Keeps one update by its txid (a repeat replaces itself), whether or not its card has paged in yet. */
-  async putUpdate(re: string, update: StoredCardUpdate): Promise<void> {
-    await db.transaction('rw', db.cards, async () => {
-      const row = (await db.cards.get(re)) ?? { id: re, updates: [], ticks: {} };
-      await db.cards.put({ ...row, updates: [...row.updates.filter((held) => held.txid !== update.txid), update] });
+  async putUpdate(re: string, update: StoredCardUpdate, accountId?: string): Promise<void> {
+    const store = storeOf(accountId);
+    await store.transaction('rw', store.cards, async () => {
+      const row = (await store.cards.get(re)) ?? { id: re, updates: [], ticks: {} };
+      await store.cards.put({ ...row, updates: [...row.updates.filter((held) => held.txid !== update.txid), update] });
     });
   },
 

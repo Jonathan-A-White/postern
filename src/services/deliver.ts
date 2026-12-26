@@ -18,6 +18,7 @@ import { encodeReply } from './questions';
 import { encodeThreadedMessage, threadKey, threadOf, type ThreadedBody } from './threads';
 import { RECORD_PAYLOAD_MAX_BYTES } from './recordCap';
 import { messagesRepo } from '../data/repositories';
+import { activeAccountDbId } from '../data/db';
 import type { GovernorAction } from '../model/conversation';
 import type { HomeHost } from './standby';
 import { markSend } from './sendTiming';
@@ -37,6 +38,8 @@ export interface DeliverOptions {
   onUnreachable?: () => void;
   apiBase?: string;
   fetchImpl?: typeof fetch;
+  /** The account the message is sent from, where its copy is kept: the active one when the send begins, unless named. */
+  accountId?: string;
 }
 
 export interface Delivered {
@@ -89,8 +92,9 @@ async function rememberSent(
   messageClass: MessageClass,
   payload: ReturnType<typeof encryptMessage>,
   senderPrivateKeyHex: string,
+  accountId: string,
 ): Promise<void> {
-  const existing = await messagesRepo.get(`${txid}:0`);
+  const existing = await messagesRepo.get(`${txid}:0`, accountId);
   await messagesRepo.put({
     id: `${txid}:0`,
     txid,
@@ -105,13 +109,15 @@ async function rememberSent(
     direction: 'sent',
     read: true,
     thread: threadKey(threadOf(messageClass, plaintext)),
-  });
+  }, accountId);
 }
 
 /** Encrypts `plaintext` to the Mayor and delivers it; resolves with its id. A post that carries
  * a picture or other file passes `carriesFiles`: it is never put on chain from the phone (§21), it waits. */
 export async function deliver(plaintext: string, messageClass: MessageClass, options: DeliverOptions, carriesFiles = false): Promise<Delivered> {
   if (!options.mayorKey) throw new Error("The Mayor's key is not known yet — connect to the backend once first.");
+  // Fixed before anything is awaited: a send that outlives a switch of account keeps its copy in its own store (mw-06ggew.125).
+  const accountId = options.accountId ?? activeAccountDbId();
   const senderPrivateKeyHex = Utils.toHex(Array.from(options.key));
   const payload = encryptMessage({ text: plaintext, class: messageClass, senderPrivateKeyHex, recipientPublicKeyHex: options.mayorKey });
   // A record over the cap is never tried (mw-fjpe9tx): encodeRecordScript would throw on every road, every try, for ever. It is
@@ -150,13 +156,14 @@ export async function deliver(plaintext: string, messageClass: MessageClass, opt
       apiBase: options.apiBase,
       fetchImpl: options.fetchImpl,
       via,
+      accountId,
     });
     delivered = { txid, channel: 'chain' };
   }
 
   // The server has answered: the message has gone. Keeping a local copy is not
   // part of sending, so a write that fails or hangs is logged and never awaited.
-  writeBehind(rememberSent(delivered.txid, plaintext, messageClass, payload, senderPrivateKeyHex), 'the sent message');
+  writeBehind(rememberSent(delivered.txid, plaintext, messageClass, payload, senderPrivateKeyHex, accountId), 'the sent message');
   return delivered;
 }
 

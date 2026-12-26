@@ -1,4 +1,4 @@
-import { accountDb, db, type ArchiveChoices, type PromptsCache } from '../db';
+import { db, storeOf, type ArchiveChoices, type PromptsCache } from '../db';
 import { accountsRepo } from './accounts-repo';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../push/classOptions';
 import type { NotificationSettingsMap } from '../../push/classOptions';
@@ -18,13 +18,13 @@ const RECORDED_NOTES_KEPT = 500;
 // (src/cockpit/ShareScreen.tsx, mw-dw0i6.2); a string, never cleared.
 
 export const settingsRepo = {
-  async get(key: string): Promise<unknown> {
-    const row = await db.settings.get(key);
+  async get(key: string, accountId?: string): Promise<unknown> {
+    const row = await storeOf(accountId).settings.get(key);
     return row?.value;
   },
 
-  async set(key: string, value: unknown): Promise<void> {
-    await db.settings.put({ key, value });
+  async set(key: string, value: unknown, accountId?: string): Promise<void> {
+    await storeOf(accountId).settings.put({ key, value });
   },
 
   /** The stored per-class notification switches, or mw-f758y.5's decided
@@ -76,7 +76,7 @@ export const settingsRepo = {
   /** A Later tap with no open window to send it: kept for the next open (src/sw.ts), once per ring. It is kept in the
    * account's own store when one is named (a tap for an account that is not the one on screen), else in the active one's. */
   async addPendingLater(ringTxid: string, accountId?: string): Promise<void> {
-    const store = accountId === undefined ? db : accountDb(accountId);
+    const store = storeOf(accountId);
     await store.transaction('rw', store.settings, async () => {
       const row = await store.settings.get(PENDING_LATERS_KEY);
       const waiting = (row?.value as string[] | undefined) ?? [];
@@ -94,13 +94,13 @@ export const settingsRepo = {
   },
 
   /** The saved prompts as the backend last answered, with the time (src/services/prompts.ts). */
-  async getPromptsCache(): Promise<PromptsCache | undefined> {
-    const row = await db.settings.get(PROMPTS_KEY);
+  async getPromptsCache(accountId?: string): Promise<PromptsCache | undefined> {
+    const row = await storeOf(accountId).settings.get(PROMPTS_KEY);
     return row?.value as PromptsCache | undefined;
   },
 
-  async setPromptsCache(cache: PromptsCache): Promise<void> {
-    await db.settings.put({ key: PROMPTS_KEY, value: cache });
+  async setPromptsCache(cache: PromptsCache, accountId?: string): Promise<void> {
+    await storeOf(accountId).settings.put({ key: PROMPTS_KEY, value: cache });
   },
 
   /** Ideas only as the backend last answered for the active account's key, with the time (src/services/ideasOnly.ts); kept on the account (accounts-repo.ts). */
@@ -118,12 +118,13 @@ export const settingsRepo = {
     return (row?.value as Record<string, string> | undefined) ?? {};
   },
 
-  async addRecordedNote(txid: string, note: string): Promise<void> {
-    await db.transaction('rw', db.settings, async () => {
-      const row = await db.settings.get(RECORDED_NOTES_KEY);
+  async addRecordedNote(txid: string, note: string, accountId?: string): Promise<void> {
+    const store = storeOf(accountId);
+    await store.transaction('rw', store.settings, async () => {
+      const row = await store.settings.get(RECORDED_NOTES_KEY);
       const notes = { ...((row?.value as Record<string, string> | undefined) ?? {}), [txid]: note };
       const keep = Object.entries(notes).slice(-RECORDED_NOTES_KEPT);
-      await db.settings.put({ key: RECORDED_NOTES_KEY, value: Object.fromEntries(keep) });
+      await store.settings.put({ key: RECORDED_NOTES_KEY, value: Object.fromEntries(keep) });
     });
   },
 

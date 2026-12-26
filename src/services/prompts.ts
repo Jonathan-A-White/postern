@@ -3,6 +3,7 @@
 // sorted by name with an ETag; the last answer is kept in the settings table so the
 // list still shows with no network, stamped with when it was fetched.
 import { settingsRepo } from '../data/repositories';
+import { activeAccountDbId } from '../data/db';
 import type { Prompt, PromptOption, PromptsCache } from '../data/db';
 import { apiFetch } from './apiAuth';
 
@@ -42,21 +43,22 @@ export function optionChip(option: PromptOption): string {
  * older backend without the route: the caller shows the stored list, if any.
  */
 export async function fetchPrompts(key: Uint8Array, options: PromptsOptions = {}): Promise<PromptsCache | undefined> {
-  const stored = await settingsRepo.getPromptsCache();
+  const accountId = activeAccountDbId();
+  const stored = await settingsRepo.getPromptsCache(accountId);
   try {
     const headers: Record<string, string> = {};
     if (stored?.etag) headers['If-None-Match'] = stored.etag;
     const response = await apiFetch('/prompts', { headers }, { unlockedKey: key, ...options });
     if (response.status === 304 && stored) {
       const fresh = { ...stored, at: Date.now() };
-      await settingsRepo.setPromptsCache(fresh);
+      await settingsRepo.setPromptsCache(fresh, accountId);
       return fresh;
     }
     if (!response.ok) return undefined;
     const body: unknown = await response.json();
     if (!Array.isArray(body)) return undefined;
     const fresh: PromptsCache = { etag: response.headers.get('ETag') ?? undefined, prompts: body.filter(isPrompt), at: Date.now() };
-    await settingsRepo.setPromptsCache(fresh);
+    await settingsRepo.setPromptsCache(fresh, accountId);
     return fresh;
   } catch {
     return undefined;

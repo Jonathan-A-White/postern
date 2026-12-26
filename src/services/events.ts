@@ -6,10 +6,11 @@
 // when an event names something only the home builds (mw-7dige5.5), or at the home's next `view` event when that something is a card (mw-ev7oyy.39), adds a new bead from its own detail (mw-ev7oyy.37), and tells each
 // useEvents subscriber of the events it asked for.
 import { useMemo, useSyncExternalStore } from 'react';
-import type { AnswerRow } from '../data/db';
+import { activeAccountDbId, type AnswerRow } from '../data/db';
 import { answersRepo, eventsRepo, messagesRepo, viewRepo } from '../data/repositories';
 import { addBead, applyBeadDetail, projectEvents, type AddedBead, type EventBatch, type FactoryEvent, type Projection } from '../model/events';
 import { decodeView } from '../model/view';
+import { activeBackendUrl } from './accounts';
 import { fetchBeadDetail } from './beads';
 import { syncMessages } from './inbox';
 import { decodeQuestion, decodeReply, type QuestionBody } from './questions';
@@ -34,21 +35,21 @@ export interface ProjectedBatches {
   fresh: string[];
 }
 
-async function questionsAndAnswers(events: FactoryEvent[]): Promise<{ questions: Map<string, QuestionBody>; answers: Map<string, string> }> {
+async function questionsAndAnswers(events: FactoryEvent[], accountId: string): Promise<{ questions: Map<string, QuestionBody>; answers: Map<string, string> }> {
   const questions = new Map<string, QuestionBody>();
   const answers = new Map<string, string>();
   // The answers he sent, by txid (the first of any txid wins): one look per answered-card event, not a walk of every answer sent (mw-gq6.719).
   const sent = new Map<string, AnswerRow>();
-  if (events.some((e) => e.kind === 'card_answered')) for (const row of await answersRepo.getAll()) if (!sent.has(row.txid)) sent.set(row.txid, row);
+  if (events.some((e) => e.kind === 'card_answered')) for (const row of await answersRepo.getAll(accountId)) if (!sent.has(row.txid)) sent.set(row.txid, row);
   for (const event of events) {
     if (!event.detail) continue;
     if (event.kind === 'card_asked') {
-      const row = await messagesRepo.getByTxid(event.detail);
+      const row = await messagesRepo.getByTxid(event.detail, accountId);
       const body = row?.plaintext ? decodeQuestion(row.plaintext) : undefined;
       if (body) questions.set(event.detail, body);
     } else if (event.kind === 'card_answered') {
       const mine = sent.get(event.detail);
-      const row = mine ? undefined : await messagesRepo.getByTxid(event.detail);
+      const row = mine ? undefined : await messagesRepo.getByTxid(event.detail, accountId);
       const answer = mine?.answer ?? (row?.plaintext ? decodeReply(row.plaintext)?.answer : undefined);
       if (answer !== undefined) answers.set(event.detail, answer);
     }
@@ -57,8 +58,8 @@ async function questionsAndAnswers(events: FactoryEvent[]): Promise<{ questions:
 }
 
 /** Applies `events` (in the order given) to the stored view; `refetch` and `details` as projectEvents says. */
-async function applyToView(events: FactoryEvent[]): Promise<{ held: boolean; projection: Projection | undefined }> {
-  const { questions, answers } = await questionsAndAnswers(events);
+async function applyToView(events: FactoryEvent[], accountId: string): Promise<{ held: boolean; projection: Projection | undefined }> {
+  const { questions, answers } = await questionsAndAnswers(events, accountId);
   let projection: Projection | undefined;
   const held = await viewRepo.update((plaintext) => {
     try {
@@ -67,7 +68,7 @@ async function applyToView(events: FactoryEvent[]): Promise<{ held: boolean; pro
       return undefined;
     }
     return JSON.stringify(projection.view);
-  });
+  }, accountId);
   return { held: Boolean(held), projection: projection as Projection | undefined };
 }
 
@@ -76,10 +77,14 @@ async function applyToView(events: FactoryEvent[]): Promise<{ held: boolean; pro
  * An emergency batch (§22) goes first: it is kept and applied, and heard, before any other
  * batch, out of seq order if need be; its seqs are recorded so the ordinary pass, which
  * still moves the cursor over them, does not apply them a second time. */
-export async function projectBatches(batches: EventBatch[]): Promise<ProjectedBatches> {
+export async function projectBatches(batches: EventBatch[], accountId = activeAccountDbId()): Promise<ProjectedBatches> {
+  // What the screens hear is the active account's: the batches of one since left are kept and applied, and told to no one.
+  const publish = (events: FactoryEvent[]) => {
+    if (accountId === activeAccountDbId()) publishEvents(events);
+  };
   const none: ProjectedBatches = { applied: [], refetch: false, gap: false, behind: false, cards: false, details: [], fresh: [] };
   if (batches.length === 0) return none;
-  const cursor = await eventsRepo.cursor();
+  const cursor = await eventsRepo.cursor(accountId);
   const result: ProjectedBatches = { applied: [], refetch: false, gap: false, behind: false, cards: false, details: [], fresh: [] };
   const merge = (applied: FactoryEvent[], held: boolean, projection: Projection | undefined) => {
     result.applied.push(...applied);
@@ -91,20 +96,20 @@ export async function projectBatches(batches: EventBatch[]): Promise<ProjectedBa
   };
 
   const emergency = batches.filter((batch) => batch.lane === 'emergency');
-  const early = await eventsRepo.early();
+  const early = await eventsRepo.early(accountId);
   if (emergency.length > 0) {
-    const fresh = await eventsRepo.addNew(emergency.flatMap((batch) => batch.events));
+    const fresh = await eventsRepo.addNew(emergency.flatMap((batch) => batch.events), accountId);
     if (fresh.length > 0) {
-      const { held, projection } = await applyToView(fresh);
+      const { held, projection } = await applyToView(fresh, accountId);
       for (const event of fresh) if (event.seq > cursor) early.add(event.seq);
-      await eventsRepo.setEarly(early);
-      publishEvents(fresh);
+      await eventsRepo.setEarly(early, accountId);
+      publish(fresh);
       merge(fresh, held, projection);
     }
   }
 
-  for (const batch of [...batches].filter((b) => b.lane !== 'emergency').sort((a, b) => a.from - b.from)) await eventsRepo.addNew(batch.events);
-  const pending = await eventsRepo.after(cursor);
+  for (const batch of [...batches].filter((b) => b.lane !== 'emergency').sort((a, b) => a.from - b.from)) await eventsRepo.addNew(batch.events, accountId);
+  const pending = await eventsRepo.after(cursor, accountId);
   if (pending.length === 0) return result.applied.length > 0 ? result : none;
 
   // A gap: the next event held is not the one after the cursor, or the seqs jump. The
@@ -112,13 +117,13 @@ export async function projectBatches(batches: EventBatch[]): Promise<ProjectedBa
   const gap = pending.some((event, i) => event.seq !== (i === 0 ? cursor : pending[i - 1].seq) + 1);
   const ordinary = pending.filter((event) => !early.has(event.seq));
   if (ordinary.length > 0) {
-    const { held, projection } = await applyToView(ordinary);
-    publishEvents(ordinary);
+    const { held, projection } = await applyToView(ordinary, accountId);
+    publish(ordinary);
     merge(ordinary, held, projection);
   }
   const last = pending[pending.length - 1].seq;
-  await eventsRepo.setCursor(last);
-  if (early.size > 0) await eventsRepo.setEarly([...early].filter((seq) => seq > last));
+  await eventsRepo.setCursor(last, accountId);
+  if (early.size > 0) await eventsRepo.setEarly([...early].filter((seq) => seq > last), accountId);
   result.refetch = result.refetch || gap;
   result.gap = gap;
   return result;
@@ -136,6 +141,8 @@ export interface SyncEventsOptions {
   forceView?: boolean;
   /** Aborted when the sync is cut off (src/services/live.ts): its requests stop, and it projects nothing more. */
   signal?: AbortSignal;
+  /** The account the sync is for: the active one when the call is made, unless named. */
+  accountId?: string;
 }
 
 /** The message sync with its events projected: pages the records past the cursor,
@@ -144,17 +151,19 @@ export interface SyncEventsOptions {
  * VIEW_BEHIND_INTERVAL_MS of the last fetch when they name something only the home
  * builds, a new bead could not be placed or a detail could not be had. Resolves whether the view was fetched now. */
 export async function syncMessagesAndEvents(options: SyncEventsOptions): Promise<{ applied: number; refetched: boolean }> {
-  const { publicKeyHex, unlockedKey: key, mayorKey, live, apiBase, fetchImpl, forceView, signal } = options;
-  const { events } = await syncMessages({ publicKeyHex, unlockedKey: key, mayorKey, apiBase, fetchImpl, signal });
+  const { publicKeyHex, unlockedKey: key, mayorKey, live, fetchImpl, forceView, signal } = options;
+  const accountId = options.accountId ?? activeAccountDbId();
+  const apiBase = options.apiBase ?? activeBackendUrl();
+  const { events } = await syncMessages({ publicKeyHex, unlockedKey: key, mayorKey, apiBase, fetchImpl, signal, accountId });
   signal?.throwIfAborted();
-  const projected = await projectBatches(events);
+  const projected = await projectBatches(events, accountId);
   const refetch = projected.refetch;
   let behind = projected.behind;
   let cards = projected.cards;
   for (const id of projected.details) {
     try {
-      const fetched = await fetchBeadDetail(id, { key, mayorKey, apiBase, fetchImpl });
-      if (fetched.status === 'ok') await viewRepo.update((plaintext) => JSON.stringify(applyBeadDetail(decodeView(plaintext), fetched.detail)));
+      const fetched = await fetchBeadDetail(id, { key, mayorKey, apiBase, fetchImpl, accountId });
+      if (fetched.status === 'ok') await viewRepo.update((plaintext) => JSON.stringify(applyBeadDetail(decodeView(plaintext), fetched.detail)), accountId);
       else behind = true;
     } catch {
       behind = true;
@@ -164,7 +173,7 @@ export async function syncMessagesAndEvents(options: SyncEventsOptions): Promise
   // rather than when the 15-minute window ends; one the copy cannot place, or cannot fetch, is left for that window.
   for (const id of projected.fresh) {
     try {
-      const fetched = await fetchBeadDetail(id, { key, mayorKey, apiBase, fetchImpl });
+      const fetched = await fetchBeadDetail(id, { key, mayorKey, apiBase, fetchImpl, accountId });
       if (fetched.status !== 'ok') {
         behind = true;
         continue;
@@ -173,14 +182,14 @@ export async function syncMessagesAndEvents(options: SyncEventsOptions): Promise
       await viewRepo.update((plaintext) => {
         result.added = addBead(decodeView(plaintext), fetched.detail);
         return result.added.added ? JSON.stringify(result.added.view) : undefined;
-      });
+      }, accountId);
       if (!result.added?.added || result.added.behind) behind = true;
       if (result.added?.behind) cards = true;
     } catch {
       behind = true;
     }
   }
-  const view = { key, mayorKey, live, apiBase, fetchImpl };
+  const view = { key, mayorKey, live, apiBase, fetchImpl, accountId };
   if (forceView) await refreshView({ ...view, why: 'refresh', force: true });
   else if (refetch) await refreshView({ ...view, why: projected.gap ? 'gap' : 'unapplied' });
   else {

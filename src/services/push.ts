@@ -138,9 +138,9 @@ onAccountRemoved((id) => {
   void unsubscribeFromPush(id).catch(() => undefined);
 });
 
-export async function rememberPushSubscribed(): Promise<void> {
+export async function rememberPushSubscribed(accountId?: string): Promise<void> {
   const { settingsRepo } = await import('../data/repositories');
-  await settingsRepo.set(SUBSCRIBED_SETTING, Date.now());
+  await settingsRepo.set(SUBSCRIBED_SETTING, Date.now(), accountId);
 }
 
 export function pushSupported(): boolean {

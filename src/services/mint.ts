@@ -15,6 +15,7 @@ import { COCKPIT_COLLECTION } from './collections';
 import { addressForPublicKey, setMintPending } from './licence';
 import { sharedChainReads } from './sharedChainReads';
 import { noteAfterBroadcast } from './noteAfterBroadcast';
+import { activeAccountDbId } from '../data/db';
 
 const TESTNET_WIF_PREFIX = [0xef];
 const LICENSE_TOKEN_SATOSHIS = 1;
@@ -70,6 +71,7 @@ export async function fetchBalanceSatoshis(
  * error surfaces.
  */
 export async function mintMyLicence(key: Uint8Array, provider: ChainProvider = createChainProvider()): Promise<MintResult> {
+  const accountId = activeAccountDbId(); // the pending mint is noted there, though the app switch while it is sent
   const privateKey = PrivateKey.fromHex(Utils.toHex(Array.from(key)));
   const publicKeyHex = privateKey.toPublicKey().toString();
   const address = addressForPublicKey(publicKeyHex);
@@ -85,6 +87,6 @@ export async function mintMyLicence(key: Uint8Array, provider: ChainProvider = c
   });
 
   const txid = await provider.broadcast(built.hex);
-  await noteAfterBroadcast(setMintPending(txid), 'the pending mint');
+  await noteAfterBroadcast(setMintPending(txid, accountId), 'the pending mint');
   return { txid };
 }

@@ -118,7 +118,7 @@ function setState(patch: Partial<LiveState>): void {
 
 /** The chain read that runs while the backend is out of reach, and the transactions it has read this session. */
 let chainWatch: AbortController | null = null;
-const chainSeen = new Set<string>();
+let chainSeen = new Set<string>();
 
 /** Whether the backend cannot be reached right now: the stream dropped, or it never came up. */
 function backendOutOfReach(): boolean {
@@ -140,11 +140,12 @@ function watchChainWhileDown(): void {
 }
 
 /** The events the chain read found (§22), projected like the backend's: a gap is tolerated until the backend returns, whose view then fills it in. */
-async function applyChainEvents(batches: EventBatch[]): Promise<void> {
+async function applyChainEvents(batches: EventBatch[], session: NonNullable<typeof current>): Promise<void> {
   await queue(async () => {
+    if (current !== session) return; // the session that read them has ended: its account's backend brings them again
     try {
-      const projected = await projectBatches(batches);
-      if (projected.applied.length > 0) lastProjected = Date.now();
+      const projected = await projectBatches(batches, session.accountId);
+      if (projected.applied.length > 0 && current === session) lastProjected = Date.now();
     } catch {
       // the backend's own feed brings the batch again when it is back
     }
@@ -160,7 +161,7 @@ async function pollChain(signal: AbortSignal): Promise<void> {
     if (typeof document !== 'undefined' && document.hidden) continue; // a page nobody is looking at reads nothing; the wait stays as it was
     let read;
     try {
-      read = await chain.read({ publicKeyHex: publicKeyHexFromMasterKey(session.key), unlockedKey: session.key, mayorKey: state.mayorKey, seen: chainSeen, signal });
+      read = await chain.read({ publicKeyHex: publicKeyHexFromMasterKey(session.key), unlockedKey: session.key, mayorKey: state.mayorKey, seen: chainSeen, signal, accountId: session.accountId });
     } catch {
       if (!signal.aborted && state.chainLive) setState({ chainLive: false });
       delay = chain.nextDelay(delay, false, false);
@@ -170,9 +171,12 @@ async function pollChain(signal: AbortSignal): Promise<void> {
     // A transaction that failed is a WhatsOnChain in trouble: back off, and ask for it again. A read that found nothing new backs off too: an empty chain is asked for less and less often until a record arrives.
     delay = chain.nextDelay(delay, read.failed === 0, read.rows.length > 0 || read.events.length > 0);
     if (!state.chainLive) setState({ chainLive: true });
-    if (read.events.length > 0) await applyChainEvents(read.events);
+    if (read.events.length > 0) await applyChainEvents(read.events, session);
     if (read.rows.length === 0) continue; // events alone are no reason to hammer the backend: its own backoff finds it
-    for (const ring of freshRings(read.rows, Date.now() / 1000)) await ringInApp(ring);
+    for (const ring of freshRings(read.rows, Date.now() / 1000)) {
+      if (signal.aborted) return; // an account since left does not ring this screen
+      await ringInApp(ring);
+    }
     // A message or a ring is on chain, so the backend may be back: cut the backoff short and try it now.
     if (!signal.aborted) session.interrupt?.abort();
   }
@@ -280,7 +284,12 @@ export function hasFeature(feature: Me['features'][number]): boolean {
 /** What deliver() needs, once the Mayor is known; null before then. */
 export function deliverOptions(key: Uint8Array | null): DeliverOptions | null {
   if (!key || !state.mayorKey) return null;
-  return { key, mayorKey: state.mayorKey, direct: hasFeature('direct'), offline: state.status === 'offline', onUnreachable: noteBackendUnreachable };
+  const accountId = getActiveAccount().id;
+  // A send that outlives a switch of account says nothing of the next account's line.
+  const onUnreachable = () => {
+    if (getActiveAccount().id === accountId) noteBackendUnreachable();
+  };
+  return { key, mayorKey: state.mayorKey, direct: hasFeature('direct'), offline: state.status === 'offline', onUnreachable };
 }
 
 /** A call to the backend got no answer (it timed out, or the connection failed): whatever the stream last said, the
@@ -365,31 +374,44 @@ function syncMessagesKeepingView(key: Uint8Array): Promise<boolean> {
   return syncAll(key, { messages: true, view: !eventsKeepTheView() ? 'poll' : !viewFresh ? 'start' : undefined });
 }
 
-/** Resolves true when every part of the sync succeeded. `view` says why the view is wanted, when it is. */
+/** Resolves true when every part of the sync succeeded. `view` says why the view is wanted, when it is.
+ * A sync is the session's that asked for it: every read and write it makes names that session's account, and once the
+ * session has ended (a switch of account, which waits only QUIET_LIMIT_MS) it says nothing on screen and starts nothing
+ * more (mw-06ggew.125). */
 async function syncAll(key: Uint8Array, what: { messages?: boolean; view?: ViewWhy; force?: boolean }): Promise<boolean> {
   const session = current;
+  if (!session) return false;
+  const { accountId } = session;
   let ok = false;
   const finished = await queue(async (signal) => {
+    if (current !== session) return; // ended while it waited its turn
+    // Read once, now: by the time a later step runs, the state may be another account's.
+    const mayorKey = state.mayorKey;
+    const live = hasFeature('view');
+    const apiBase = activeBackendUrl();
     const errors: string[] = [];
     let viewFetched = false;
     if (what.messages) {
       try {
-        const synced = await syncMessagesAndEvents({ publicKeyHex: publicKeyHexFromMasterKey(key), unlockedKey: key, mayorKey: state.mayorKey, live: hasFeature('view'), forceView: what.force, signal });
-        if (synced.applied > 0) lastProjected = Date.now();
+        const synced = await syncMessagesAndEvents({ publicKeyHex: publicKeyHexFromMasterKey(key), unlockedKey: key, mayorKey, live, forceView: what.force, signal, accountId, apiBase });
         viewFetched = synced.refetched;
-        if (viewFetched) viewFresh = true;
+        if (current === session) {
+          if (synced.applied > 0) lastProjected = Date.now();
+          if (viewFetched) viewFresh = true;
+        }
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err));
       }
     }
-    if (what.view && !viewFetched) {
+    if (what.view && !viewFetched && current === session) {
       try {
-        if ((await refreshView({ key, mayorKey: state.mayorKey, live: hasFeature('view'), why: what.view, force: what.force })) !== 'absent') viewFresh = true;
+        const refreshed = await refreshView({ key, mayorKey, live, why: what.view, force: what.force, accountId, apiBase });
+        if (refreshed !== 'absent' && current === session) viewFresh = true;
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err));
       }
     }
-    if (signal.aborted) return; // cut off: the queue has gone on, and said so
+    if (signal.aborted || current !== session) return; // cut off (the queue has gone on, and said so), or ended
     ok = errors.length === 0;
     const syncs = what.messages ? state.syncs + 1 : state.syncs;
     if (ok) noteAnswered({ error: undefined, syncs });
@@ -422,6 +444,8 @@ function helloViewEtag(data: string): string | undefined {
  * another asks for the view, through the throttle (a `reconnect` when it is not the session's first); one naming none is
  * as it was before. */
 async function onHello(key: Uint8Array, data: string): Promise<void> {
+  const session = current;
+  if (!session) return;
   const reconnect = hellos > 0;
   hellos += 1;
   const etag = helloViewEtag(data);
@@ -429,7 +453,8 @@ async function onHello(key: Uint8Array, data: string): Promise<void> {
     await syncMessagesKeepingView(key);
     return;
   }
-  const held = (await withinSyncLimit(viewRepo.get()).catch(() => undefined))?.etag;
+  const held = (await withinSyncLimit(viewRepo.get(session.accountId)).catch(() => undefined))?.etag;
+  if (current !== session) return;
   if (held === etag) viewFresh = true;
   await syncAll(key, { messages: true, view: held === etag ? undefined : reconnect ? 'reconnect' : 'hello' });
 }
@@ -452,6 +477,7 @@ export function parseEventBlock(block: string): { event: string; data: string } 
 async function listen(key: Uint8Array, signal: AbortSignal): Promise<void> {
   const response = await apiFetch('/events', { headers: { Accept: 'text/event-stream' }, signal }, { unlockedKey: key });
   if (!response.ok || !response.body) throw new Error(`The event stream answered ${response.status}.`);
+  signal.throwIfAborted(); // answered as the session ended: the line is not this one's to say Live
   const recovered = state.status === 'reconnecting' || state.status === 'offline';
   setState({ status: 'live', lastHeard: Date.now(), error: undefined, reached: true });
   if (recovered) noteReconnect();
@@ -541,7 +567,7 @@ async function run(key: Uint8Array, signal: AbortSignal): Promise<void> {
     if (signal.aborted) return false;
     let keys: Awaited<ReturnType<typeof reconcileMayorKey>>;
     try {
-      keys = await withinSyncLimit(reconcileMayorKey(me.mayor));
+      keys = await withinSyncLimit(reconcileMayorKey(me.mayor, session?.accountId));
     } catch {
       if (signal.aborted) return false;
       // The pinned key could not be read: asked again on the next turn of the loop, as an unanswered /api/me is.
@@ -630,7 +656,7 @@ export function stopLive(): void {
   current = null;
   running?.cut.abort(); // the ended session's sync must not hold back the next session's
   hiddenAt = 0;
-  chainSeen.clear();
+  chainSeen = new Set(); // a read still under way adds to the old session's set
   lastForeground = 0;
   lastProjected = 0;
   viewFresh = false;
@@ -648,6 +674,7 @@ onAccountLeaving(async () => {
   state = { status: 'idle', me: null, reconnects: 0, syncs: 0 };
   for (const listener of listeners) listener();
   await whenQuiet(QUIET_LIMIT_MS);
+  resetViewThrottle(); // a sync that finished meanwhile may have asked for the view: the next account's start is not held by it
 });
 
 function onVisibilityChange(): void {
@@ -682,11 +709,12 @@ function onForeground(): void {
  * 503), never the 300 KB body, so apiFetch can raise or end 'Home is down' (src/services/standby.ts). */
 async function probeHome(key: Uint8Array): Promise<void> {
   if (!eventsKeepTheView()) return; // the sync fetches the view itself
+  const session = current;
   try {
     const response = await apiFetch('/view?why=probe', { headers: { 'If-None-Match': '*' } }, { unlockedKey: key });
     void response.body?.cancel().catch(() => undefined);
     // An answered probe is the backend reached, though the stream may be down: what he sent goes now (mw-j4usch0).
-    if ((response.ok || response.status === 304) && current?.key === key) noteAnswered();
+    if ((response.ok || response.status === 304) && current === session && session?.key === key) noteAnswered();
   } catch {
     // the sync reports an unreachable backend
   }

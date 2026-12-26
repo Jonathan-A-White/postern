@@ -17,7 +17,7 @@
 // is free and the message shows, pending, at once. Talk turns are a lane of their own, so no upload or failing message holds one back; within the lane a turn never
 // goes ahead of an earlier one that was refused or went on the chain and has not been seen (mw-q6n8m0.12).
 import { answersRepo, eventsRepo, messagesRepo, newClientId, outboxRepo, settingsRepo, viewRepo } from '../data/repositories';
-import type { OutboxKind, OutboxRow } from '../data/db';
+import { activeAccountDbId, type OutboxKind, type OutboxRow } from '../data/db';
 import type { GovernorAction } from '../model/conversation';
 import { retryDelay, shouldReportFailure, turnHeldBy } from '../model/outbox';
 import { decodeView } from '../model/view';
@@ -152,9 +152,9 @@ let paused = false;
 const LEAVE_WAIT_MS = 5_000;
 
 /** The seq of the view the phone holds now (the one on screen), when it has one. */
-async function shownViewSeq(): Promise<number | undefined> {
+async function shownViewSeq(accountId: string): Promise<number | undefined> {
   try {
-    const stored = await viewRepo.get();
+    const stored = await viewRepo.get(accountId);
     return stored ? decodeView(stored.plaintext).seq : undefined;
   } catch {
     return undefined;
@@ -169,8 +169,10 @@ function viewSeqOf(row: OutboxRow): number | undefined {
 /** Writes one thing he did to the outbox and wakes the sender; resolves once it is written, not once it is sent. */
 export async function enqueue(row: { kind: OutboxKind; bead?: string; payload: Record<string, unknown>; thread?: string; label?: string; recorded?: string }): Promise<number> {
   // What he taps is judged against the view he was shown: its seq travels with the row (docs/protocol.md §13).
-  const viewSeq = row.kind === 'action' || row.kind === 'answer' || (row.kind === 'message' && typeof row.payload.settles === 'string') ? await shownViewSeq() : undefined;
-  const id = await outboxRepo.add({ kind: row.kind, bead: row.bead ?? '', payload: viewSeq !== undefined ? { ...row.payload, viewSeq } : row.payload, ...(row.thread !== undefined ? { thread: row.thread } : {}), ...(row.label !== undefined ? { label: row.label } : {}), ...(row.recorded !== undefined ? { recorded: row.recorded } : {}) });
+  // The row is the account's he tapped in, whichever is active when the view has been read (mw-06ggew.125).
+  const accountId = activeAccountDbId();
+  const viewSeq = row.kind === 'action' || row.kind === 'answer' || (row.kind === 'message' && typeof row.payload.settles === 'string') ? await shownViewSeq(accountId) : undefined;
+  const id = await outboxRepo.add({ kind: row.kind, bead: row.bead ?? '', payload: viewSeq !== undefined ? { ...row.payload, viewSeq } : row.payload, ...(row.thread !== undefined ? { thread: row.thread } : {}), ...(row.label !== undefined ? { label: row.label } : {}), ...(row.recorded !== undefined ? { recorded: row.recorded } : {}) }, accountId);
   markSend('queued');
   kickOutbox();
   return id;
@@ -194,6 +196,7 @@ async function deliverRow(row: OutboxRow, options: DeliverOptions, stillHere: ()
 
 /** Keeps what a row has done so far on the row, unless the app has left the account the row is in (the row is then tried again, by its client id, when the account is back). */
 async function keepProgress(stillHere: () => boolean, id: number, payload: Record<string, unknown>): Promise<void> {
+  // Nothing is awaited between the check and the write, so the active account's store is the row's (so too in keepSentParts).
   if (!stillHere()) throw new AccountLeft();
   await outboxRepo.update(id, { payload });
 }
@@ -273,28 +276,29 @@ async function deliverMessage(row: OutboxRow, options: DeliverOptions, stillHere
 }
 
 /** What the phone remembers of a delivered answer, action or message that settles one: the card it settles leaves the queue at once. */
-function rememberDelivered(row: OutboxRow, delivered: Delivered): void {
+function rememberDelivered(row: OutboxRow, delivered: Delivered, accountId: string): void {
   const viewSeq = viewSeqOf(row);
   const seq = viewSeq !== undefined ? { viewSeq } : {};
-  if (row.kind === 'answer') writeBehind(answersRepo.save({ bead: row.bead, answer: String(row.payload.answer ?? ''), txid: delivered.txid, ...(typeof row.payload.re === 'string' ? { re: row.payload.re } : {}), ...seq }), 'your answer');
+  if (row.kind === 'answer') writeBehind(answersRepo.save({ bead: row.bead, answer: String(row.payload.answer ?? ''), txid: delivered.txid, ...(typeof row.payload.re === 'string' ? { re: row.payload.re } : {}), ...seq }, accountId), 'your answer');
   else if (row.kind === 'action') {
     const action = row.payload.action as GovernorAction;
     // A To do card's hand edit (§13 todo_*) is judged by its own outbox row (src/todo/edits.ts): a todo_add has no bead and several edits may be on one.
-    if (action.bead && !action.action.startsWith('todo_')) writeBehind(answersRepo.save({ bead: action.bead, answer: action.action, txid: delivered.txid, ...seq }), 'your action');
+    if (action.bead && !action.action.startsWith('todo_')) writeBehind(answersRepo.save({ bead: action.bead, answer: action.action, txid: delivered.txid, ...seq }, accountId), 'your action');
   } else if (row.kind === 'message' && typeof row.payload.settles === 'string') {
-    writeBehind(answersRepo.save({ bead: row.bead, answer: row.payload.settles, txid: delivered.txid, ...seq }), 'your action');
+    writeBehind(answersRepo.save({ bead: row.bead, answer: row.payload.settles, txid: delivered.txid, ...seq }, accountId), 'your action');
   }
 }
 
 /** Acks every sent row whose own record is kept (by since-paging) or whose event has been heard; forgets old acked rows. */
-export async function ackSent(): Promise<void> {
-  for (const row of await outboxRepo.sent()) {
+export async function ackSent(accountId = activeAccountDbId()): Promise<void> {
+  // Row ids count from 1 in every account's store: each read and write names the store, or a switch meanwhile marks another account's row (mw-06ggew.125).
+  for (const row of await outboxRepo.sent(accountId)) {
     if (!row.txid) continue;
-    const record = await messagesRepo.getByTxid(row.txid);
+    const record = await messagesRepo.getByTxid(row.txid, accountId);
     const paged = record !== undefined && record.seq !== OWN_WRITE_SEQ;
-    if (paged || (await eventsRepo.hasDetail(row.txid))) await outboxRepo.update(row.id as number, { state: 'acked' });
+    if (paged || (await eventsRepo.hasDetail(row.txid, accountId))) await outboxRepo.update(row.id as number, { state: 'acked' }, accountId);
   }
-  await outboxRepo.pruneAcked(Date.now() - KEEP_ACKED_MS);
+  await outboxRepo.pruneAcked(Date.now() - KEEP_ACKED_MS, accountId);
 }
 
 function wakeAt(lane: Lane, at: number): void {
@@ -353,15 +357,17 @@ async function reportFailure(kind: OutboxKind, err: unknown, key: Uint8Array): P
 
 async function drain(lane: Lane, force: boolean): Promise<void> {
   const mine = generation;
-  await ackSent();
+  // The pass is this account's: every row it reads and marks is in this store.
+  const accountId = activeAccountDbId();
+  await ackSent(accountId);
   // Every pending row of the lane, oldest first: a row that fails on the phone's side no longer holds the rows behind it (mw-o14xubc).
-  const rows = await outboxRepo.pending(lane.name);
+  const rows = await outboxRepo.pending(lane.name, accountId);
   let lookAt: number | undefined;
   const look = (at: number) => {
     lookAt = lookAt === undefined ? at : Math.min(lookAt, at);
   };
   for (const row of rows) {
-    if (mine !== generation || paused) return;
+    if (mine !== generation || paused || accountId !== activeAccountDbId()) return;
     const now = Date.now();
     if (!force && row.nextAt !== undefined && row.nextAt > now) {
       look(row.nextAt);
@@ -375,7 +381,7 @@ async function drain(lane: Lane, force: boolean): Promise<void> {
     const waitingUntil = row.nextAt !== undefined && row.nextAt > now ? row.nextAt : undefined;
     if (row.kind === 'turn') {
       // Turns reach the Mayor in the order he spoke them (mw-q6n8m0.12): one refused for good, or one that went on the chain and has not been seen yet, holds the turns after it.
-      const earlier = await outboxRepo.turnsBefore(row.id as number);
+      const earlier = await outboxRepo.turnsBefore(row.id as number, accountId);
       // One still waiting was put back (Retry) after this pass listed its rows: stop, and the pass Retry asked for sends it first
       // (mw-ev7oyy.107). One that has gone, its mark refused by the phone, holds nothing.
       if (earlier.some((turn) => turn.state === 'pending' && !gone.has(turn.clientId ?? ''))) break;
@@ -385,6 +391,7 @@ async function drain(lane: Lane, force: boolean): Promise<void> {
         break;
       }
     }
+    if (accountId !== activeAccountDbId()) return; // switched while the turns before were read: the row is not this account's to send now
     const home = getActiveAccount();
     const live = deliverOptions(getKey());
     // The row goes to the backend of the account it was written in, whatever account is active by the time a later step of it runs.
@@ -392,20 +399,21 @@ async function drain(lane: Lane, force: boolean): Promise<void> {
     if (!base) {
       // Locked, or the Mayor not yet known: the next live state or key change wakes the sender; this is the fallback.
       // The row has now waited, so the status line says so.
-      if (row.attempts === 0) await outboxRepo.update(row.id as number, { attempts: 1 });
+      if (row.attempts === 0) await outboxRepo.update(row.id as number, { attempts: 1 }, accountId);
       look(now + retryDelay(row.attempts + 1));
       break;
     }
     // The row's id goes with every try; a row an older build wrote is given one now.
     const clientId = row.clientId ?? newClientId();
-    if (row.clientId === undefined) await outboxRepo.update(row.id as number, { clientId });
+    if (row.clientId === undefined) await outboxRepo.update(row.id as number, { clientId }, accountId);
     // A message's txid is known before it is posted: kept on the row at once, so its own record, streamed back before the
     // reply to the post, is never shown beside its pending bubble (mw-pz7275r).
     const expected: Promise<void>[] = [];
     const options: DeliverOptions = {
       ...base,
       clientId,
-      ...(row.kind === 'message' ? { onPosting: (txid: string) => void expected.push(outboxRepo.expectTxid(row.id as number, txid).catch((err: unknown) => console.warn('Could not keep the id of the post on this phone:', err))) } : {}),
+      accountId,
+      ...(row.kind === 'message' ? { onPosting: (txid: string) => void expected.push(outboxRepo.expectTxid(row.id as number, txid, accountId).catch((err: unknown) => console.warn('Could not keep the id of the post on this phone:', err))) } : {}),
     };
     let delivered: Delivered;
     try {
@@ -417,14 +425,14 @@ async function drain(lane: Lane, force: boolean): Promise<void> {
       const error = { message: thrownWords(err), at: failedAt, attempt: attempts };
       if (isPermanentRefusal(err)) {
         // Refused for good (a 4xx): it is marked failed with the backend's words, waits for Retry or Discard, and the rows behind it go on.
-        await outboxRepo.update(row.id as number, { state: 'failed', failure: plainMessage(err), attempts, nextAt: undefined, error });
+        await outboxRepo.update(row.id as number, { state: 'failed', failure: plainMessage(err), attempts, nextAt: undefined, error }, accountId);
         continue;
       }
       // A passing trouble, or one that is not: the row keeps its place and every try's failure is kept on it and shown, in one plain
       // line (mw-o14xubc), so a row that fails the same way every time is never a bare countdown.
       const nextAt = Math.min(failedAt + retryDelay(attempts), waitingUntil ?? Infinity);
       const report = shouldReportFailure({ attempts, reportedAt: row.reportedAt }, failedAt);
-      await outboxRepo.update(row.id as number, { attempts, nextAt, note: failureWords(err), error, ...(report ? { reportedAt: failedAt } : {}) });
+      await outboxRepo.update(row.id as number, { attempts, nextAt, note: failureWords(err), error, ...(report ? { reportedAt: failedAt } : {}) }, accountId);
       if (report) void reportFailure(row.kind, err, options.key);
       look(nextAt);
       // Out of reach, nothing behind it would go either and his order is kept. While the backend answers, the failure is this row's
@@ -435,12 +443,12 @@ async function drain(lane: Lane, force: boolean): Promise<void> {
     if (mine !== generation) return;
     await Promise.all(expected);
     gone.set(clientId, delivered);
-    const marked = outboxRepo.update(row.id as number, { state: 'sent', txid: delivered.txid, sentAt: Date.now(), attempts: row.attempts + 1, nextAt: undefined, note: undefined, error: undefined });
+    const marked = outboxRepo.update(row.id as number, { state: 'sent', txid: delivered.txid, sentAt: Date.now(), attempts: row.attempts + 1, nextAt: undefined, note: undefined, error: undefined }, accountId);
     await noteAfterBroadcast(marked.then(() => void gone.delete(clientId)), 'that it was sent');
     if (gone.has(clientId)) look(Date.now() + retryDelay(row.attempts + 1));
-    rememberDelivered(row, delivered);
+    rememberDelivered(row, delivered, accountId);
     // The note outlives the outbox row: the record that comes back is found by its txid.
-    if (row.recorded) writeBehind(settingsRepo.addRecordedNote(delivered.txid, row.recorded), 'that it was recorded for later');
+    if (row.recorded) writeBehind(settingsRepo.addRecordedNote(delivered.txid, row.recorded, accountId), 'that it was recorded for later');
   }
   if (lookAt !== undefined && mine === generation) wakeAt(lane, lookAt);
 }
@@ -476,8 +484,9 @@ export async function retryRow(id: number): Promise<void> {
 
 /** Discard on a refused row: forgotten, so the card or bubble it was on is as it was before. */
 export async function discardRow(id: number): Promise<void> {
-  const kind = (await outboxRepo.get(id))?.kind;
-  await outboxRepo.remove(id);
+  const accountId = activeAccountDbId();
+  const kind = (await outboxRepo.get(id, accountId))?.kind;
+  await outboxRepo.remove(id, accountId);
   // A refused Talk turn held back the turns after it: they go on now.
   if (kind === 'turn') kickOutbox(true);
 }

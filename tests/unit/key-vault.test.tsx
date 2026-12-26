@@ -193,7 +193,9 @@ describe('KeyVault', () => {
     const user = userEvent.setup();
     render(<KeyVault />);
     await user.click(await screen.findByRole('button', { name: 'Restore from a phrase' }));
-    await user.type(screen.getByLabelText('Recovery phrase'), mnemonic);
+    // Pasted, not typed: typing is a re-render a key, and the typed restore has its own case above (mw-06ggew.92).
+    await user.click(screen.getByLabelText('Recovery phrase'));
+    await user.paste(mnemonic);
     await user.click(screen.getByRole('button', { name: 'Restore' }));
     await screen.findByText('Key unlocked');
   }

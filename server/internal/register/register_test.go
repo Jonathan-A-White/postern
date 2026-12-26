@@ -777,3 +777,25 @@ func TestSeenStampsADevicesLastUse(t *testing.T) {
 		t.Fatalf("lastSeen after a reopen = %v, want %v", got, c.Now())
 	}
 }
+
+// mw-06ggew.122: a sleep cannot be faked in a time.Time, so this asks for the
+// cause. A stamp with a monotonic reading is aged on a clock that stops while
+// the host sleeps, so under the real clock the one held has none.
+func TestADevicesLastUseIsNotedAfterASuspend(t *testing.T) {
+	s, err := Open(t.TempDir(), WithVerifier(&fakeVerifier{}), WithIssuer(&stubIssuer{}))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := register(t, s, email1, phone1, deviceKey(0)); err != nil {
+		t.Fatal(err)
+	}
+	s.Seen(deviceKey(0))
+	view, ok := s.Person(deviceKey(0))
+	if !ok || view.Devices[0].LastSeen == nil {
+		t.Fatalf("person = %+v, %v; want a lastSeen", view, ok)
+	}
+	// == and not Equal: Equal does not see the monotonic reading.
+	if last := *view.Devices[0].LastSeen; last != last.Round(0) {
+		t.Fatalf("lastSeen %v holds a monotonic reading, so its age leaves out a sleep", last)
+	}
+}

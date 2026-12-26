@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.208",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.117",
+    "kind": "fixed",
+    "text": "minting your own licence and sending a message close together no longer try to spend the same coin."
+  },
+  {
     "version": "0.8.207",
     "date": "2026-12-26",
     "story": "mw-06ggew.122",

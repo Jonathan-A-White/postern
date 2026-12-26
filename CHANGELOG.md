@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.208
+_2026-12-26_
+- Fixed: minting your own licence and sending a message close together no longer try to spend the same coin.
+
 ## 0.8.207
 _2026-12-26_
 - Fixed: A device's last use is now noted even when it comes just after the computer wakes from sleep.

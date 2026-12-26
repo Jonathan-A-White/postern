@@ -138,8 +138,9 @@ type Option func(*Service)
 func WithVerifier(v Verifier) Option { return func(s *Service) { s.verifier = v } }
 
 // WithClock sets the clock, for tests. Every step of now is a step of a
-// pending registration's ten minutes too; without it they are counted by
-// hostclock.Elapsed, which a step of the wall clock does not move.
+// pending registration's ten minutes and of the limits' windows too; without
+// it they are counted by hostclock.Elapsed, which a step of the wall clock does
+// not move.
 func WithClock(now func() time.Time) Option {
 	return func(s *Service) {
 		began := now()
@@ -183,9 +184,10 @@ func WithSendLimits(perDestinationHour, perDestinationDay, perHour int) Option {
 type Service struct {
 	verifier Verifier
 	issuer   LicenceIssuer
-	now      func() time.Time // the wall clock: the people's stamps and the limits
-	// elapsed is what a pending registration's age is counted by: it includes
-	// the time the host was asleep and no wall step moves it.
+	now      func() time.Time // the wall clock: the people's stamps
+	// elapsed is what a pending registration's age, and a request's in a limit's
+	// window, is counted by: it includes the time the host was asleep and no
+	// wall step moves it.
 	elapsed func() time.Duration
 	key     []byte
 
@@ -261,8 +263,8 @@ func (s *Service) Issuing() bool { return s.issuer != nil }
 
 // AllowStart and AllowConfirm count one request from ip against its hourly
 // limit and say whether it may go on.
-func (s *Service) AllowStart(ip string) bool   { return s.starts.allow(ip, s.now()) }
-func (s *Service) AllowConfirm(ip string) bool { return s.confirms.allow(ip, s.now()) }
+func (s *Service) AllowStart(ip string) bool   { return s.starts.allow(ip, s.elapsed()) }
+func (s *Service) AllowConfirm(ip string) bool { return s.confirms.allow(ip, s.elapsed()) }
 
 var phonePattern = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
 
@@ -339,13 +341,13 @@ func (s *Service) Start(ctx context.Context, email, phone, deviceKey string) (st
 	// Start answers it, so the registration cannot be confirmed before its
 	// codes are sent.
 	s.mu.Lock()
-	now, elapsed := s.now(), s.elapsed()
+	elapsed := s.elapsed()
 	for k, p := range s.pending {
 		if elapsed > p.expires {
 			delete(s.pending, k)
 		}
 	}
-	if err := s.admit(destinations, now); err != nil {
+	if err := s.admit(destinations, elapsed); err != nil {
 		s.mu.Unlock()
 		return "", err
 	}
@@ -369,16 +371,16 @@ func (s *Service) Start(ctx context.Context, email, phone, deviceKey string) (st
 // to each of destinations, and one in all, against the send limits: all of
 // them, or, with the reason, none. Called with mu held. A start Twilio then
 // fails still counts, since Twilio may have sent its code.
-func (s *Service) admit(destinations []string, now time.Time) error {
+func (s *Service) admit(destinations []string, at time.Duration) error {
 	if len(s.pending) >= s.maxPending {
 		return ErrBusy
 	}
 	for _, d := range destinations {
-		if !s.destHour.room(d, now) || !s.destDay.room(d, now) {
+		if !s.destHour.room(d, at) || !s.destDay.room(d, at) {
 			return ErrTooMany
 		}
 	}
-	if !s.sends.room("", now) {
+	if !s.sends.room("", at) {
 		if !s.capped {
 			// Said once, until the cap allows again, and with no address.
 			log.Printf("register: the send cap of %d starts an hour (POSTERN_REGISTER_SENDS_PER_HOUR) is reached; starts are refused until the hour frees one", s.sends.limit)
@@ -388,10 +390,10 @@ func (s *Service) admit(destinations []string, now time.Time) error {
 	}
 	s.capped = false
 	for _, d := range destinations {
-		s.destHour.take(d, now)
-		s.destDay.take(d, now)
+		s.destHour.take(d, at)
+		s.destDay.take(d, at)
 	}
-	s.sends.take("", now)
+	s.sends.take("", at)
 	return nil
 }
 
@@ -873,24 +875,25 @@ func deviceName(userAgent string, n int) string {
 }
 
 // limiter allows limit requests a window (an hour, unless said) per key (an
-// IP, or a destination's fingerprint), by a sliding window.
+// IP, or a destination's fingerprint), by a sliding window. A request's time is
+// a reading of Service.elapsed, so the window counts the time the host slept.
 type limiter struct {
 	limit  int
 	window time.Duration
 
 	mu   sync.Mutex
-	seen map[string][]time.Time
+	seen map[string][]time.Duration
 }
 
 func newLimiter(limit int) *limiter { return newWindowLimiter(limit, time.Hour) }
 
 func newWindowLimiter(limit int, window time.Duration) *limiter {
-	return &limiter{limit: limit, window: window, seen: map[string][]time.Time{}}
+	return &limiter{limit: limit, window: window, seen: map[string][]time.Duration{}}
 }
 
 // allow counts one request by key and says whether it is within the limit; a
 // request over it is not counted.
-func (l *limiter) allow(key string, now time.Time) bool {
+func (l *limiter) allow(key string, now time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	kept := l.recent(key, now)
@@ -902,14 +905,14 @@ func (l *limiter) allow(key string, now time.Time) bool {
 }
 
 // room says whether key may make one more request, counting nothing.
-func (l *limiter) room(key string, now time.Time) bool {
+func (l *limiter) room(key string, now time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return len(l.recent(key, now)) < l.limit
 }
 
 // take counts one request by key, whatever the limit.
-func (l *limiter) take(key string, now time.Time) {
+func (l *limiter) take(key string, now time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seen[key] = append(l.recent(key, now), now)
@@ -917,17 +920,17 @@ func (l *limiter) take(key string, now time.Time) {
 
 // recent drops key's requests older than the window and answers those left;
 // a key with none is forgotten. Called with mu held.
-func (l *limiter) recent(key string, now time.Time) []time.Time {
+func (l *limiter) recent(key string, now time.Duration) []time.Duration {
 	if len(l.seen) > 4096 {
 		for k, stamps := range l.seen {
-			if len(stamps) == 0 || now.Sub(stamps[len(stamps)-1]) >= l.window {
+			if len(stamps) == 0 || now-stamps[len(stamps)-1] >= l.window {
 				delete(l.seen, k)
 			}
 		}
 	}
 	kept := l.seen[key][:0]
 	for _, at := range l.seen[key] {
-		if now.Sub(at) < l.window {
+		if now-at < l.window {
 			kept = append(kept, at)
 		}
 	}

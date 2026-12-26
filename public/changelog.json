@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.202",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.125",
+    "kind": "fixed",
+    "text": "switching accounts while one is still loading no longer puts its messages, channels or cards into the other."
+  },
+  {
     "version": "0.8.201",
     "date": "2026-12-26",
     "story": "mw-ev7oyy.118",

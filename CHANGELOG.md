@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.202
+_2026-12-26_
+- Fixed: switching accounts while one is still loading no longer puts its messages, channels or cards into the other.
+
 ## 0.8.201
 _2026-12-26_
 - Fixed: A message sent just as Postern's server is being updated is no longer left waiting to be acted on, and a notification being sent at that moment is given time to go.

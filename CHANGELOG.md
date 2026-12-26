@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.210
+_2026-12-26_
+- Fixed: a bead you look up by its id in Search no longer opens over what you are doing if you have since left Search or asked for another one.
+
 ## 0.8.208
 _2026-12-26_
 - Fixed: minting your own licence and sending a message close together no longer try to spend the same coin.

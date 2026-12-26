@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.210",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.118",
+    "kind": "fixed",
+    "text": "a bead you look up by its id in Search no longer opens over what you are doing if you have since left Search or asked for another one."
+  },
+  {
     "version": "0.8.208",
     "date": "2026-12-26",
     "story": "mw-06ggew.117",

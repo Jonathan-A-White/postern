@@ -332,3 +332,64 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     When the held mark fails
     Then the first holder's switch shows the old value and can be tapped
     And one toast says the billing mark failed for the first holder
+
+  Scenario: mw-06ggew.127 AC-1: a refused "Retry" on a refused row is said under the mark, and the buttons stay
+    Given a refused row on the screen and a phone that cannot write the outbox
+    When he taps Retry
+    Then the mark says it was not saved, with none of the error's words
+    And the buttons Retry and Discard are still there
+    And no toast is shown
+
+  Scenario: mw-06ggew.127 AC-1: a refused "Discard" on a refused row is said under the mark, and the buttons stay
+    Given a refused row on the screen and a phone that cannot write the outbox
+    When he taps Discard
+    Then the mark says it was not saved, with none of the error's words
+    And the buttons Retry and Discard are still there
+    And no toast is shown
+
+  Scenario: mw-06ggew.127 AC-1: a refused "Retry now" on a pending row is said under the mark, and the buttons stay
+    Given a pending row on the screen with its why open and a phone that cannot write the outbox
+    When he taps Retry now
+    Then the mark says it was not saved, with none of the error's words
+    And the buttons Retry now and Discard are still there
+    And no toast is shown
+
+  Scenario: mw-06ggew.127 AC-1: a refused "Discard" on a pending row is said under the mark, and the buttons stay
+    Given a pending row on the screen with its why open and a phone that cannot write the outbox
+    When he taps Discard
+    Then the mark says it was not saved, with none of the error's words
+    And the buttons Retry now and Discard are still there
+    And no toast is shown
+
+  Scenario: mw-06ggew.127 AC-2: a second "Retry" on a refused row that is written takes the words away
+    Given a refused row on the screen and a phone that cannot write the outbox once
+    When he taps Retry
+    And he taps Retry again
+    Then the mark no longer says it was not saved
+    And the row waits to be sent again
+
+  Scenario: mw-06ggew.127 AC-2: a second "Discard" on a refused row that is written takes the words away
+    Given a refused row on the screen and a phone that cannot write the outbox once
+    When he taps Discard
+    And he taps Discard again
+    Then the mark no longer says it was not saved
+    And the row is forgotten
+
+  Scenario: mw-06ggew.127 AC-2: a second "Retry now" on a pending row that is written takes the words away
+    Given a pending row on the screen with its why open and a phone that cannot write the outbox once
+    When he taps Retry now
+    And he taps Retry now again
+    Then the mark no longer says it was not saved
+    And the row is put back as untried
+
+  Scenario: mw-06ggew.127 AC-2: a second "Discard" on a pending row that is written takes the words away
+    Given a pending row on the screen with its why open and a phone that cannot write the outbox once
+    When he taps Discard
+    And he taps Discard again
+    Then the mark no longer says it was not saved
+    And the row is forgotten
+
+  Scenario: mw-06ggew.127 sweep: a "Discard" refused after the mark is gone is said in a toast
+    Given a refused row on the screen and a phone that holds the outbox remove
+    When he taps Discard, the mark goes and the write fails
+    Then one toast says the unsent item was not saved

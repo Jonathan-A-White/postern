@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.204",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.132",
+    "kind": "fixed",
+    "text": "Switching account now clears the old account's answer and calling bars, and a file or Later tap still on its way stays with the account it came from."
+  },
+  {
     "version": "0.8.203",
     "date": "2026-12-26",
     "story": "mw-06ggew.110",

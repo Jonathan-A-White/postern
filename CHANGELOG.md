@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.204
+_2026-12-26_
+- Fixed: Switching account now clears the old account's answer and calling bars, and a file or Later tap still on its way stays with the account it came from.
+
 ## 0.8.203
 _2026-12-26_
 - Fixed: While a licence is being issued, the holder's key and the collection are now locked, so nothing you type there is thrown away.

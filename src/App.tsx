@@ -8,7 +8,7 @@ import { navigate, useRoute, useScreenSearch } from './router';
 import { vaultRepo } from './data/repositories';
 import type { VaultRow } from './data/db';
 import { resumeSession } from './services/keySession';
-import { accountsLaunched, accountsVersion, isOtherAccount, landOnAccount, onAccountChange } from './services/accounts';
+import { accountsLaunched, accountsVersion, getActiveAccount, isOtherAccount, landOnAccount, onAccountChange } from './services/accounts';
 import { startLive, stopLive } from './services/live';
 import { startOutbox } from './services/outbox';
 import { useUnlockedKey } from './cockpit/hooks';
@@ -194,17 +194,20 @@ export function App() {
   // tap made with no window, waits in IndexedDB until the app is unlocked and the Mayor's key is known.
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-    const putOff = async (ringTxid: string) => {
+    // `accountId` is the account the tap was taken in: what is not sent waits in its store, and nothing is sent once the
+    // app has left it (mw-06ggew.132). Nothing is awaited between that check and the send, so it goes as that account.
+    const putOff = async (ringTxid: string, accountId = getActiveAccount().id) => {
       try {
-        if (!key) throw new Error('locked');
+        if (!key || getActiveAccount().id !== accountId) throw new Error('locked');
         await sendCallLater(ringTxid);
       } catch {
-        await settingsRepo.addPendingLater(ringTxid);
+        await settingsRepo.addPendingLater(ringTxid, accountId);
       }
     };
     const drain = async () => {
       if (!key) return;
-      for (const ringTxid of await settingsRepo.takePendingLaters()) await putOff(ringTxid);
+      const accountId = getActiveAccount().id;
+      for (const ringTxid of await settingsRepo.takePendingLaters(accountId)) await putOff(ringTxid, accountId);
     };
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; ring_txid?: string; account?: string } | undefined;

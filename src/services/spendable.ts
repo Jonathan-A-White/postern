@@ -8,6 +8,7 @@ import { apiFetch, RefusedError, type ApiFetchOptions } from './apiAuth';
 import { readErrorMessage } from './errorMessage';
 import { fetchUtxosFromWhatsOnChain } from './whatsonchain';
 import { pendingSpendsRepo } from '../data/repositories';
+import { activeAccountDbId } from '../data/db';
 
 /** Where coins are listed and a transaction broadcast: the backend's /api routes, or WhatsOnChain itself when the backend cannot be reached (docs/protocol.md §21). */
 export type ChainVia = 'backend' | 'whatsonchain';
@@ -24,15 +25,17 @@ async function listUtxosThroughBackend(address: string, apiOptions: ApiFetchOpti
  * The address's coins the backend lists, less those a pending send of ours already
  * spent, plus the change those sends produced even when the list omits it, without
  * duplicates. `now` stamps the pending-spend reconciliation. `via` says who lists the
- * coins: the backend by default, WhatsOnChain when the backend is out of reach.
+ * coins: the backend by default, WhatsOnChain when the backend is out of reach. The pending
+ * sends are those of `accountId`, the active account when the read begins unless named, whichever
+ * is active when the list arrives (mw-06ggew.132).
  */
-export async function loadSpendableUtxos(address: string, apiOptions: ApiFetchOptions, now = new Date(), via: ChainVia = 'backend'): Promise<Utxo[]> {
+export async function loadSpendableUtxos(address: string, apiOptions: ApiFetchOptions, now = new Date(), via: ChainVia = 'backend', accountId = activeAccountDbId()): Promise<Utxo[]> {
   const rawUtxos = via === 'whatsonchain' ? await fetchUtxosFromWhatsOnChain(address, apiOptions.fetchImpl) : await listUtxosThroughBackend(address, apiOptions);
 
   // WhatsOnChain keeps listing an outpoint as unspent for a while after a mempool
   // transaction of ours has already spent it (mw-1589l.28): exclude what we remember
   // spending, and spend the change it produced even when the list omits that too.
-  const pendingEntries = await pendingSpendsRepo.getAll();
+  const pendingEntries = await pendingSpendsRepo.getAll(accountId);
   // A chained pending entry's own spent outpoint is an earlier entry's change output,
   // which the backend may not list at all until the earlier send confirms: reconcile
   // would otherwise read that silence as "caught up, drop it" and forget the chained
@@ -48,7 +51,7 @@ export async function loadSpendableUtxos(address: string, apiOptions: ApiFetchOp
     now,
   );
   if (dropped.length > 0) {
-    await pendingSpendsRepo.removeMany(dropped);
+    await pendingSpendsRepo.removeMany(dropped, accountId);
   }
   // reconcilePendingSpends is typed against the library's PendingSpendEntry, which
   // narrows away our changeOutpoint field: look the surviving entries back up by

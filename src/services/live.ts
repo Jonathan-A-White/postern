@@ -284,12 +284,13 @@ export function hasFeature(feature: Me['features'][number]): boolean {
 /** What deliver() needs, once the Mayor is known; null before then. */
 export function deliverOptions(key: Uint8Array | null): DeliverOptions | null {
   if (!key || !state.mayorKey) return null;
-  const accountId = getActiveAccount().id;
+  // The account and its backend are fixed here: what is sent with these goes to them, though the app switch meanwhile (mw-06ggew.132).
+  const { id: accountId, backendUrl: apiBase } = getActiveAccount();
   // A send that outlives a switch of account says nothing of the next account's line.
   const onUnreachable = () => {
     if (getActiveAccount().id === accountId) noteBackendUnreachable();
   };
-  return { key, mayorKey: state.mayorKey, direct: hasFeature('direct'), offline: state.status === 'offline', onUnreachable };
+  return { key, mayorKey: state.mayorKey, direct: hasFeature('direct'), offline: state.status === 'offline', onUnreachable, accountId, apiBase };
 }
 
 /** A call to the backend got no answer (it timed out, or the connection failed): whatever the stream last said, the

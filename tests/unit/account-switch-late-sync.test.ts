@@ -1,14 +1,26 @@
 // mw-06ggew.125: a sync still at work after a switch of account has given up waiting for it (QUIET_LIMIT_MS) writes into
 // the store of the account it began for, or not at all. `db` looks the active account up at each use, so every case here
 // holds account B's sync in the middle, switches to account 1 (A), lets it go on, and reads A's store and screen.
+// mw-06ggew.132: the rest of what outlives a switch: the answer and ring bars, a queued file's upload, the coins a
+// spend picks, waiting Later taps, and what the sweep for the same fault found beside them.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
-import { PrivateKey } from '@bsv/sdk';
+import { PrivateKey, Transaction } from '@bsv/sdk';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
+import { chainConfig } from 'spell-forge-bsv';
+import { App } from '../../src/App';
+import { forgetTaps, useOneTap } from '../../src/cockpit/oneTap';
 import { accountDb, activateAccountDb, db } from '../../src/data/db';
-import { messagesRepo } from '../../src/data/repositories';
+import { messagesRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
 import { addAccount, loadAccounts, resetAccounts, switchAccount } from '../../src/services/accounts';
 import { lock, setKey } from '../../src/services/keySession';
-import { QUIET_LIMIT_MS, getLiveState, startLive, stopLive } from '../../src/services/live';
+import { QUIET_LIMIT_MS, deliverOptions, getLiveState, startLive, stopLive } from '../../src/services/live';
+import { dismissIncomingRing, getIncomingRing, ringInApp } from '../../src/services/ringIn';
+import { enqueue, packBytes, settledOutbox } from '../../src/services/outbox';
+import { inSpendTurn } from '../../src/services/spendable';
+import { sendTextMessage } from '../../src/services/send';
+import { issueLicence } from '../../src/services/issue';
 import { encryptMessage, type MessageClass } from '../../src/services/messages';
 import { encodeThreadedMessage } from '../../src/services/threads';
 import { dismissAnswerWaiting, getAnswerWaiting } from '../../src/services/answerWaiting';
@@ -28,6 +40,22 @@ vi.mock('../../src/services/documents', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/services/documents')>()),
   openDocument: vi.fn(async (body: string) => body),
 }));
+
+/** While set, a file's sealing waits for it: the upload that follows is asked for only then. */
+const sealing = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined, held: false }));
+vi.mock('../../src/services/messages', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/services/messages')>();
+  return {
+    ...real,
+    sealAttachment: async (...args: Parameters<typeof real.sealAttachment>) => {
+      if (sealing.gate) {
+        sealing.held = true;
+        await sealing.gate;
+      }
+      return real.sealAttachment(...args);
+    },
+  };
+});
 
 const KEY_A = new Uint8Array(PrivateKey.fromHex('0a'.repeat(32)).toArray());
 const KEY_B = new Uint8Array(PrivateKey.fromHex('0b'.repeat(32)).toArray());
@@ -75,13 +103,22 @@ let pageB: unknown[];
 /** What B's GET /view answers with, when it answers. */
 let viewOfB: () => Promise<Response>;
 let viewAskedOfB: boolean;
+/** What both backends say they serve. */
+let features: string[];
+/** What B's POST /messages answers with. */
+let postToB: () => Promise<Response>;
+/** What B's GET /utxos answers with. */
+let utxosOfB: () => Promise<Response>;
 
 const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   const ofB = url.startsWith(B_URL);
   if (url.endsWith('/challenge')) return json({ nonce: 'c'.repeat(64) });
-  if (url.endsWith('/me')) return json({ pubkey: '', mayor: (ofB ? MAYOR_B : MAYOR_A).toPublicKey().toString(), network: 'testnet', features: ['view'] });
-  if (url.includes('/messages') && init?.method === 'POST') return json({ txid: 'direct:' + 'ab'.repeat(32) });
+  if (url.endsWith('/me')) return json({ pubkey: '', mayor: (ofB ? MAYOR_B : MAYOR_A).toPublicKey().toString(), network: 'testnet', features });
+  if (url.includes('/messages') && init?.method === 'POST') return ofB ? postToB() : json({ txid: 'direct:' + 'ab'.repeat(32) });
+  if (url.endsWith('/blobs')) return json({ hash: 'ab'.repeat(32), size: 40 });
+  if (url.includes('/utxos/')) return ofB ? utxosOfB() : json({ utxos: [] });
+  if (url.endsWith('/broadcast')) return json({ txid: '9'.repeat(64) });
   if (url.includes('/messages')) {
     const since = Number(new URL(url, 'https://a.example').searchParams.get('since'));
     return ofB && since === 0 ? json({ records: pageB, next: 3 }) : json({ records: [], next: since });
@@ -104,6 +141,11 @@ beforeEach(async () => {
   lock();
   dismissAnswerWaiting();
   clearStandby();
+  dismissIncomingRing();
+  forgetTaps();
+  sealing.gate = undefined;
+  sealing.held = false;
+  fetchStub.mockClear();
   await resetAccounts();
   await loadAccounts();
   b = await addAccount({ name: 'Luke', backendUrl: B_URL });
@@ -114,9 +156,14 @@ beforeEach(async () => {
   pageB = pageOfB();
   viewOfB = async () => json(view('host of B'));
   viewAskedOfB = false;
+  features = ['view'];
+  postToB = async () => json({ txid: 'direct:' + 'cd'.repeat(32) });
+  utxosOfB = async () => json({ utxos: [] });
 });
 
 afterEach(async () => {
+  cleanup();
+  lock();
   stopLive();
   vi.useRealTimers();
   await letStorageRun();
@@ -298,5 +345,171 @@ describe('the other writes that can be at work when the account changes', () => 
     await acking;
     expect((await accountDb('1').outbox.get(idA))?.state).toBe('sent');
     expect((await accountDb(b.id).outbox.get(idB))?.state).toBe('acked');
+  });
+});
+
+/** The switch to account 1 (A) while something of B's is held: each thing waited for on leaving is given up on within its limit. */
+async function switchPast(): Promise<void> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const switching = switchAccount('1');
+  await letStorageRun();
+  await vi.advanceTimersByTimeAsync(QUIET_LIMIT_MS * 2);
+  await switching;
+  vi.useRealTimers();
+}
+
+/** The full addresses asked of the backend that end with `end`, or hold it, with the method when one is named. */
+const asked = (end: string, method?: string): string[] =>
+  fetchStub.mock.calls.filter(([input, init]) => String(input).includes(end) && (method === undefined || init?.method === method)).map(([input]) => String(input));
+
+const addressB = () => PrivateKey.fromHex('0b'.repeat(32)).toAddress(chainConfig.network);
+
+describe('mw-06ggew.128: the bars of the account he left', () => {
+  it('B’s waiting answer and B’s incoming ring are both gone after the switch', async () => {
+    await startB();
+    await until(() => getAnswerWaiting() !== undefined);
+    expect(await ringInApp({ txid: 'ring-b', reason: 'B calls' })).toBe('banner');
+    expect(getIncomingRing()?.txid).toBe('ring-b');
+
+    await switchAccount('1');
+
+    expect(getAnswerWaiting()).toBeUndefined();
+    expect(getIncomingRing()).toBeUndefined();
+  });
+
+  it('a ring of B’s still asking for its notification at the switch puts no banner on A’s screen', async () => {
+    const registration = deferred<undefined>();
+    vi.stubGlobal('Notification', { permission: 'granted' });
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: () => registration.promise } });
+    try {
+      await switchAccount(b.id);
+      const ringing = ringInApp({ txid: 'ring-b', reason: 'B calls' });
+      await switchAccount('1');
+      registration.resolve(undefined);
+      await ringing;
+
+      expect(getIncomingRing()).toBeUndefined();
+    } finally {
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
+  });
+});
+
+describe('mw-06ggew.129: a queued file’s upload', () => {
+  it('still sealing at the switch, goes to B’s backend', async () => {
+    const gate = deferred();
+    sealing.gate = gate.promise;
+    await startB();
+    await until(() => getLiveState().syncs === 1);
+    await enqueue({ kind: 'message', payload: { text: 'a photo', files: [{ name: 'a.txt', type: 'text/plain', data: packBytes(new Uint8Array([1, 2, 3])) }] } });
+    await until(() => sealing.held);
+    await switchPast();
+
+    gate.resolve();
+    await until(() => asked('/blobs', 'POST').length > 0);
+    await settledOutbox();
+
+    expect(asked('/blobs', 'POST')).toEqual([`${B_URL}/blobs`]);
+  });
+});
+
+describe('mw-06ggew.130: the coins a spend of B’s picks', () => {
+  const SPENT = '1'.repeat(64);
+  const FREE = '2'.repeat(64);
+
+  it('come from B’s pending spends, and the settled ones are forgotten in B’s store alone', async () => {
+    const spend = (txid: string, outpoint: string) => ({ txid, outpoints: [outpoint], createdAt: new Date() });
+    await accountDb('1').pendingSpends.clear();
+    await accountDb('1').pendingSpends.put(spend('settled', `${'f'.repeat(64)}:0`));
+    await accountDb(b.id).pendingSpends.bulkPut([spend('waiting', `${SPENT}:0`), spend('settled', `${'f'.repeat(64)}:0`)]);
+    const list = deferred<Response>();
+    utxosOfB = () => list.promise;
+    await switchAccount(b.id);
+    const sending = sendTextMessage({ text: 'hi', class: 'message', senderKey: KEY_B, recipientPublicKeyHex: MAYOR_B.toPublicKey().toString(), apiBase: B_URL });
+    await until(() => asked('/utxos/').length === 1);
+
+    await switchAccount('1');
+    list.resolve(json({ utxos: [{ txid: SPENT, vout: 0, satoshis: 5000 }, { txid: FREE, vout: 0, satoshis: 5000 }] }));
+    const txid = await sending;
+
+    const broadcast = fetchStub.mock.calls.find(([input]) => String(input).endsWith('/broadcast'));
+    const { rawtx } = JSON.parse(String(broadcast?.[1]?.body)) as { rawtx: string };
+    expect(Transaction.fromHex(rawtx).inputs.map((input) => input.sourceTXID)).toEqual([FREE]);
+    expect((await accountDb(b.id).pendingSpends.toArray()).map((row) => row.txid).sort()).toEqual([txid, 'waiting'].sort());
+    expect((await accountDb('1').pendingSpends.toArray()).map((row) => row.txid)).toEqual(['settled']);
+  });
+
+  it('an issue waiting its turn at the switch still asks B’s backend for the coins', async () => {
+    const turn = deferred();
+    await switchAccount(b.id);
+    const ahead = inSpendTurn(addressB(), () => turn.promise);
+    const issuing = issueLicence({ issuerKey: KEY_B, holderPublicKeyHex: MAYOR_A.toPublicKey().toString(), collection: 'c' }).catch((err: unknown) => err);
+    await switchAccount('1');
+    turn.resolve();
+    await ahead;
+    await issuing;
+
+    expect(asked('/utxos/')).toEqual([`${B_URL}/utxos/${addressB()}`]);
+  });
+});
+
+describe('mw-06ggew.131: two Later taps taken in B, the account switched while the first is being sent', () => {
+  const RINGS = ['direct:ring1', 'direct:ring2'];
+  const waitingIn = async (id: string) => ((await accountDb(id).settings.get('pendingLaters'))?.value as string[] | undefined) ?? [];
+
+  beforeEach(() => {
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: Object.assign(new EventTarget(), { controller: null, getRegistration: async () => undefined, ready: new Promise(() => undefined) }) });
+  });
+  afterEach(() => {
+    cleanup();
+    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+  });
+
+  it.each([
+    ['is taken', 200, [RINGS[1]]],
+    ['is refused', 500, RINGS],
+  ])('the first %s: what is not sent waits in B’s store, and A holds neither', async (_name, status, kept) => {
+    features = ['view', 'direct'];
+    await accountDb('1').settings.delete('pendingLaters');
+    const answer = deferred<Response>();
+    postToB = () => answer.promise;
+    await startB();
+    await until(() => getLiveState().syncs === 1);
+    await vaultRepo.save({ mode: 'phrase', ciphertext: new ArrayBuffer(48), iv: new Uint8Array(12), salt: new Uint8Array(16), publicKeyHex: PUB_B });
+    for (const ring of RINGS) await settingsRepo.addPendingLater(ring);
+    render(createElement(App));
+    await until(() => asked('/messages', 'POST').length === 1);
+
+    await act(() => switchAccount('1'));
+    await act(async () => {
+      answer.resolve(json(status === 200 ? { txid: 'direct:' + 'cd'.repeat(32) } : { error: 'no' }, status));
+      await letStorageRun(300);
+    });
+    await settledWrites();
+
+    expect(asked('/messages', 'POST')).toEqual([`${B_URL}/messages`]);
+    expect(await waitingIn(b.id)).toEqual(kept);
+    expect(await waitingIn('1')).toEqual([]);
+  });
+});
+
+describe('mw-06ggew.132: what the sweep found', () => {
+  it('a send made before the switch keeps B’s backend and B’s store', async () => {
+    await startB();
+    await until(() => getLiveState().syncs === 1);
+
+    expect(deliverOptions(KEY_B)).toMatchObject({ apiBase: B_URL, accountId: b.id });
+  });
+
+  it('a tap sent in B does not hold the button of A’s bead of the same name', async () => {
+    await switchAccount(b.id);
+    const inB = renderHook(() => useOneTap('mw-1', 'release'));
+    await act(() => inB.result.current.tap(async () => 'sent'));
+    expect(inB.result.current.waiting).toBe(true);
+    inB.unmount();
+
+    await act(() => switchAccount('1'));
+
+    expect(renderHook(() => useOneTap('mw-1', 'release')).result.current.waiting).toBe(false);
   });
 });

@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import type { MessageRow } from '../data/db';
 import { notificationSpecForRing, RING_VIBRATE } from '../push/classOptions';
+import { getActiveAccount, onAccountChange } from './accounts';
 import { decodeCall } from './call';
 
 /** A ring read this long after it was sent is a missed call, not a ring: it is kept for the Talk line and does not ring. */
@@ -43,6 +44,9 @@ export function dismissIncomingRing(): void {
   if (incoming) set(undefined);
 }
 
+// The banner is the account's that was rung: it does not stay up over another account (mw-06ggew.132).
+onAccountChange(dismissIncomingRing);
+
 export function useIncomingRing(): IncomingRing | undefined {
   return useSyncExternalStore(
     (listener) => {
@@ -69,9 +73,12 @@ async function showNotification(ring: IncomingRing): Promise<boolean> {
   }
 }
 
-/** Rings: the notification when it can, otherwise a banner and the ring's vibration. Says which. */
-export async function ringInApp(ring: IncomingRing): Promise<'notification' | 'banner'> {
+/** Rings: the notification when it can, otherwise a banner and the ring's vibration. Says which; 'none' when the
+ * account was switched while the notification was asked for, so there is no banner on a screen that was not rung. */
+export async function ringInApp(ring: IncomingRing): Promise<'notification' | 'banner' | 'none'> {
+  const rung = getActiveAccount().id;
   if (await showNotification(ring)) return 'notification';
+  if (getActiveAccount().id !== rung) return 'none';
   set(ring);
   if (typeof navigator !== 'undefined') navigator.vibrate?.(RING_VIBRATE);
   return 'banner';

@@ -28,6 +28,7 @@ import { mintCostSatoshis } from './mint';
 import { broadcastThroughBackend, inSpendTurn, loadSpendableUtxos } from './spendable';
 import { noteAfterBroadcast } from './noteAfterBroadcast';
 import { activeAccountDbId } from '../data/db';
+import { activeBackendUrl } from './accounts';
 
 const TESTNET_WIF_PREFIX = [0xef];
 const ANCHOR_OUTPUT_SATOSHIS = 1;
@@ -96,7 +97,8 @@ export interface IssuedLicenceEntry extends IssuedLicence {
 }
 
 function apiOptionsOf(context: IssueContext): ApiFetchOptions {
-  return { unlockedKey: context.issuerKey, apiBase: context.apiBase, fetchImpl: context.fetchImpl };
+  // The backend is fixed here, as the call begins: a spend that waits its turn past a switch of account still goes to it.
+  return { unlockedKey: context.issuerKey, apiBase: context.apiBase ?? activeBackendUrl(), fetchImpl: context.fetchImpl };
 }
 
 function privateKeyOf(issuerKey: Uint8Array): PrivateKey {
@@ -216,7 +218,7 @@ export async function issueLicence(params: IssueLicenceParams): Promise<IssuedLi
   const txid = await inSpendTurn(issuerAddress, async () => {
     let utxos: Utxo[];
     try {
-      utxos = await retryWhenBusy(() => loadSpendableUtxos(issuerAddress, apiOptions), params.onBusy);
+      utxos = await retryWhenBusy(() => loadSpendableUtxos(issuerAddress, apiOptions, new Date(), 'backend', accountId), params.onBusy);
     } catch (error) {
       throw networkError(plainRefusal(error, false));
     }
@@ -309,7 +311,7 @@ export async function revokeLicence(params: RevokeLicenceParams): Promise<{ txid
   return inSpendTurn(address, async () => {
     let utxos: Utxo[];
     try {
-      utxos = await retryWhenBusy(() => loadSpendableUtxos(address, apiOptions), params.onBusy);
+      utxos = await retryWhenBusy(() => loadSpendableUtxos(address, apiOptions, new Date(), 'backend', accountId), params.onBusy);
     } catch (error) {
       throw networkError(plainRefusal(error, false, 'revoke'));
     }

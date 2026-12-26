@@ -17,3 +17,8 @@ Feature: The app keeps more than one account, and uses the active one (mw-9rp4hu
     Then a call goes to the second account's backend, signed with its key
     When he switches back to the first account
     Then a call goes to the first account's backend, signed with its key
+
+  Scenario: mw-06ggew.132: the answer and ring bars of the account he left are gone after a switch
+    Given a phone on the second account with a Mayor answer waiting and a ring on screen
+    When he switches back to the first account
+    Then no answer is waiting and no ring is on screen

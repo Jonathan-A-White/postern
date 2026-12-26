@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.205
+_2026-12-26_
+- Fixed: if the server goes silent while Postern is checking what a new version brings, the Update ready banner now still appears.
+
 ## 0.8.204
 _2026-12-26_
 - Fixed: Switching account now clears the old account's answer and calling bars, and a file or Later tap still on its way stays with the account it came from.

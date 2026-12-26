@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.205",
+    "date": "2026-12-26",
+    "story": "mw-wn2cic4",
+    "kind": "fixed",
+    "text": "if the server goes silent while Postern is checking what a new version brings, the Update ready banner now still appears."
+  },
+  {
     "version": "0.8.204",
     "date": "2026-12-26",
     "story": "mw-06ggew.132",

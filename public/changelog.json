@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.193",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.111",
+    "kind": "fixed",
+    "text": "In Search, looking up one id no longer stops the spinner or hides the answer of an id you looked up after it."
+  },
+  {
     "version": "0.8.192",
     "date": "2026-12-26",
     "story": "mw-06ggew.108",

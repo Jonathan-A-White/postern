@@ -17,11 +17,14 @@ func WithRetryFile(path string) Option {
 	return func(p *Poller) { p.retryFile = path }
 }
 
-// keptRetry is one entry of the retry file: a failedTx and its txid.
+// keptRetry is one entry of the retry file: a failedTx and its txid. Since is
+// absent in a file an older backend wrote, and in an entry that has not failed.
 type keptRetry struct {
-	TxID   string `json:"txid"`
-	Height int    `json:"height"`
-	Place  int    `json:"place"`
+	TxID   string    `json:"txid"`
+	Height int       `json:"height"`
+	Place  int       `json:"place"`
+	Since  time.Time `json:"since,omitzero"`
+	Stuck  bool      `json:"stuck,omitempty"` // said in the log already
 }
 
 // loadRetries reads the retry file into the list. A missing file is an empty
@@ -49,7 +52,12 @@ func (p *Poller) loadRetries() {
 		return
 	}
 	for _, entry := range kept {
-		p.retry[entry.TxID] = failedTx{height: entry.Height, place: entry.Place}
+		since := entry.Since
+		if since.IsZero() {
+			// Its hour counts from this load, and the next write keeps that.
+			since, p.retryChanged = p.now(), true
+		}
+		p.retry[entry.TxID] = failedTx{height: entry.Height, place: entry.Place, since: since, stuck: entry.Stuck}
 		p.failedSo = max(p.failedSo, entry.Place)
 	}
 }
@@ -76,7 +84,7 @@ func (p *Poller) saveRetries() {
 func (p *Poller) writeRetries() error {
 	kept := make([]keptRetry, 0, len(p.retry))
 	for txid, failed := range p.retry {
-		kept = append(kept, keptRetry{TxID: txid, Height: failed.height, Place: failed.place})
+		kept = append(kept, keptRetry{TxID: txid, Height: failed.height, Place: failed.place, Since: failed.since, Stuck: failed.stuck})
 	}
 	sort.Slice(kept, func(i, j int) bool { return kept[i].Place < kept[j].Place })
 	raw, err := json.Marshal(kept)

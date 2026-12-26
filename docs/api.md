@@ -264,7 +264,8 @@ the site's proxy reaches it as `/api/healthz`.
               "lastErrorAt": "2026-11-04T16:11:05Z", "failingSince": "2026-11-04T16:00:05Z", "alarm": true } }
   ```
 
-  `lastGoodPoll` is when a poll last read everything new at the anchor;
+  `lastGoodPoll` is when a poll last read everything new at the anchor (a stuck
+  transaction aside, see [The poller](#the-poller));
   `lastError`, `lastErrorAt` and `failingSince` appear only while polls fail, and
   `alarm` is true once they have failed for 10 minutes (the backend's log says
   `poll alarm` once at that moment). `ok` stays true whatever `poll` says: the
@@ -1052,6 +1053,15 @@ output shaped `OP_FALSE OP_RETURN <'nftgate'> <version> <payload>` — the
 `nftgate` record framing `src/bsv/record.ts` defines (see
 `docs/research/messages.md`). A transaction with no such output is still
 marked processed, so it's never re-fetched.
+
+A transaction that fails to fetch, parse or store is listed
+(`POSTERN_DATA/poller-retries.json`) and tried again by every poll, and the poll
+fails while it does. One with several records is listed until the last is stored, and
+an output already stored is not stored or told again. A transaction that has
+gone on failing for an hour, not counting time the history failed to read, is
+**stuck**: the log says so once, with its txid and error; it stays listed, is
+tried once an hour, and no longer fails the poll (so it no longer holds up the
+alarm). The log says when a stuck one is stored at last.
 
 Requests to WhatsOnChain (by the poller and by the `/api/utxos`,
 `/api/balance`, and `/api/broadcast` proxies alike) are paced under its 3

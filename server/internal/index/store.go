@@ -512,6 +512,17 @@ func (s *Store) Any(match func(Record) bool) bool {
 	return false
 }
 
+// Has reports whether output vout of the transaction txid is stored. SeenTx is
+// true from a transaction's first record; this says which of them are in.
+func (s *Store) Has(txid string, vout int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	first, ok := s.firstOf[txid]
+	return ok && slices.ContainsFunc(s.records[first:], func(rec Record) bool {
+		return rec.TxID == txid && rec.Vout == vout
+	})
+}
+
 // SeenTx reports whether txid has already been processed (whether or not it
 // carried any record-bearing outputs).
 func (s *Store) SeenTx(txid string) bool {

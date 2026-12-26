@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.200
+_2026-12-26_
+- Fixed: when the phone cannot save a new Mayor key, an Ideas only change or "mark all read", the app now says so or shows the same thing everywhere.
+
 ## 0.8.198
 _2026-12-26_
 - Fixed: A message made of several parts is no longer left half saved, and one unreadable transaction no longer keeps the server's alarm on for good.

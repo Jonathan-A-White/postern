@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.200",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.115",
+    "kind": "fixed",
+    "text": "when the phone cannot save a new Mayor key, an Ideas only change or \"mark all read\", the app now says so or shows the same thing everywhere."
+  },
+  {
     "version": "0.8.198",
     "date": "2026-12-26",
     "story": "mw-ev7oyy.117",

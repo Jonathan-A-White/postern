@@ -2,7 +2,7 @@
   "name": "postern",
   "private": true,
   "license": "MIT",
-  "version": "0.8.194",
+  "version": "0.8.195",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,13 +1,15 @@
 // src/services/mint.ts — mints a License to the key's own testnet address, funded by its
 // own balance, through the package's contract-locked mint builder (buildContractMintTransaction)
-// used directly rather than mintContractLicenseToken: a one-shot self-mint needs neither the
-// package's pending-spend bookkeeping (built for races between rapid repeat spends and
-// WhatsOnChain's indexing lag) nor an event bus — Postern has neither yet (mw-1589l.3).
+// used directly rather than mintContractLicenseToken, so it lists and broadcasts through its own
+// provider (a key with no licence yet may be refused by the backend) and needs no event bus
+// (mw-1589l.3). It spends the same coins as a message, so it takes its turn and notes what it
+// spent as every other spend does (spendable.ts, mw-06ggew.117).
 import { PrivateKey, Utils } from '@bsv/sdk';
 import {
   buildContractMintTransaction,
   chainConfig,
   createChainProvider,
+  outpointKey,
   type ChainConfig,
   type ChainProvider,
 } from 'spell-forge-bsv';
@@ -16,9 +18,13 @@ import { addressForPublicKey, setMintPending } from './licence';
 import { sharedChainReads } from './sharedChainReads';
 import { noteAfterBroadcast } from './noteAfterBroadcast';
 import { activeAccountDbId } from '../data/db';
+import { pendingSpendsRepo } from '../data/repositories';
+import { inSpendTurn, withPendingSpends } from './spendable';
 
 const TESTNET_WIF_PREFIX = [0xef];
 const LICENSE_TOKEN_SATOSHIS = 1;
+/** buildContractMintTransaction's outputs: [0] License, [1] Fuel, [2] type-M record, [3] change. */
+export const MINT_CHANGE_VOUT = 3;
 
 // buildContractMintTransaction (spell-forge-bsv's license-contract.js) builds [0] the 1-sat
 // License, [1] the Fuel, [2] a 0-sat Data output and [3] a P2PKH change output flagged
@@ -68,25 +74,40 @@ export async function fetchBalanceSatoshis(
  * (mw-1589l.24's SEEN). The gate's own next check picks up the mint once it is indexed,
  * and clears the pending marker itself (licence.ts's checkLicence). Nothing is cached
  * or marked pending when the build or the broadcast fails — the caller shows whatever
- * error surfaces.
+ * error surfaces. It waits its turn behind another spend of this key (spendable.ts inSpendTurn),
+ * leaves out the coins a pending spend used, and notes the ones it spends itself.
  */
 export async function mintMyLicence(key: Uint8Array, provider: ChainProvider = createChainProvider()): Promise<MintResult> {
-  const accountId = activeAccountDbId(); // the pending mint is noted there, though the app switch while it is sent
+  const accountId = activeAccountDbId(); // the spend and the pending mint are noted there, though the app switch while it is sent
   const privateKey = PrivateKey.fromHex(Utils.toHex(Array.from(key)));
   const publicKeyHex = privateKey.toPublicKey().toString();
   const address = addressForPublicKey(publicKeyHex);
 
-  const utxos = await provider.getUtxos(address);
-  const built = await buildContractMintTransaction({
-    issuerKey: privateKey.toWif(TESTNET_WIF_PREFIX),
-    utxos,
-    holderPubKey: publicKeyHex,
-    mintFuelSatoshis: chainConfig.mintFuelSatoshis,
-    config: { ...chainConfig, collectionId: COCKPIT_COLLECTION },
-    provider,
-  });
+  const txid = await inSpendTurn(address, async () => {
+    const now = new Date();
+    const utxos = await withPendingSpends(await provider.getUtxos(address), now, accountId);
+    const built = await buildContractMintTransaction({
+      issuerKey: privateKey.toWif(TESTNET_WIF_PREFIX),
+      utxos,
+      holderPubKey: publicKeyHex,
+      mintFuelSatoshis: chainConfig.mintFuelSatoshis,
+      config: { ...chainConfig, collectionId: COCKPIT_COLLECTION },
+      provider,
+    });
 
-  const txid = await provider.broadcast(built.hex);
+    const txid = await provider.broadcast(built.hex);
+    const change = built.transaction.outputs[MINT_CHANGE_VOUT];
+    await noteAfterBroadcast(
+      pendingSpendsRepo.add({
+        txid,
+        outpoints: built.spentOutpoints.map(outpointKey),
+        createdAt: now,
+        changeOutpoint: change?.satoshis === undefined ? undefined : { txid, vout: MINT_CHANGE_VOUT, satoshis: change.satoshis },
+      }, accountId),
+      'the coins the mint spent',
+    );
+    return txid;
+  });
   await noteAfterBroadcast(setMintPending(txid, accountId), 'the pending mint');
   return { txid };
 }

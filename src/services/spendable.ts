@@ -22,16 +22,23 @@ async function listUtxosThroughBackend(address: string, apiOptions: ApiFetchOpti
 }
 
 /**
- * The address's coins the backend lists, less those a pending send of ours already
- * spent, plus the change those sends produced even when the list omits it, without
- * duplicates. `now` stamps the pending-spend reconciliation. `via` says who lists the
- * coins: the backend by default, WhatsOnChain when the backend is out of reach. The pending
- * sends are those of `accountId`, the active account when the read begins unless named, whichever
- * is active when the list arrives (mw-06ggew.132).
+ * The address's coins the backend lists, less what our pending sends spent (withPendingSpends).
+ * `now` stamps the pending-spend reconciliation. `via` says who lists the coins: the backend by
+ * default, WhatsOnChain when the backend is out of reach. The pending sends are those of
+ * `accountId`, the active account when the read begins unless named, whichever is active when
+ * the list arrives (mw-06ggew.132).
  */
 export async function loadSpendableUtxos(address: string, apiOptions: ApiFetchOptions, now = new Date(), via: ChainVia = 'backend', accountId = activeAccountDbId()): Promise<Utxo[]> {
   const rawUtxos = via === 'whatsonchain' ? await fetchUtxosFromWhatsOnChain(address, apiOptions.fetchImpl) : await listUtxosThroughBackend(address, apiOptions);
+  return withPendingSpends(rawUtxos, now, accountId);
+}
 
+/**
+ * A list of an address's coins, less those a pending send of ours already spent, plus the change
+ * those sends produced even when the list omits it, without duplicates. For a spend that lists
+ * its coins by some other way than loadSpendableUtxos (the self-mint).
+ */
+export async function withPendingSpends(rawUtxos: Utxo[], now: Date, accountId: string): Promise<Utxo[]> {
   // WhatsOnChain keeps listing an outpoint as unspent for a while after a mempool
   // transaction of ours has already spent it (mw-1589l.28): exclude what we remember
   // spending, and spend the change it produced even when the list omits that too.

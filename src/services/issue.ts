@@ -24,7 +24,7 @@ import { sharedChainReads } from './sharedChainReads';
 import { addressForPublicKey } from './licence';
 import { busyOf, providerRefusal, retryWhenBusy, type Busy } from './chainBusy';
 import { ANCHOR_ADDRESS } from './messages';
-import { mintCostSatoshis } from './mint';
+import { mintCostSatoshis, MINT_CHANGE_VOUT } from './mint';
 import { broadcastThroughBackend, inSpendTurn, loadSpendableUtxos } from './spendable';
 import { noteAfterBroadcast } from './noteAfterBroadcast';
 import { activeAccountDbId } from '../data/db';
@@ -32,8 +32,6 @@ import { activeBackendUrl } from './accounts';
 
 const TESTNET_WIF_PREFIX = [0xef];
 const ANCHOR_OUTPUT_SATOSHIS = 1;
-/** buildContractMintTransaction's outputs: [0] License, [1] Fuel, [2] type-M record, [3] change. */
-const MINT_CHANGE_VOUT = 3;
 /** revokeLicence's outputs: [0] the W record, [1] the anchor, [2] change (as send.ts). */
 const REVOKE_CHANGE_VOUT = 2;
 const ORIGIN_SHAPE = /^[0-9a-f]{64}:\d+$/;

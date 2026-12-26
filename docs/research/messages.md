@@ -215,8 +215,8 @@ decrypt it.
 `src/bsv/scan-records.ts` and `whatsonchain-provider.ts` already establish the pattern
 this app should follow, not reinvent: WhatsOnChain has no way to search OP_RETURN
 contents, so every write also pays a minimal (1 sat) output to a shared **anchor
-address**, and discovery means walking that address's `/address/{addr}/history` (plus
-`/unconfirmed/history` for the mempool) and reading each transaction found there.
+address**, and discovery means walking that address's `/address/{addr}/confirmed/history` (plus
+`/address/{addr}/unconfirmed/history` for the mempool) and reading each transaction found there.
 
 Two open sub-questions this settles:
 

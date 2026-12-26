@@ -6,14 +6,14 @@
 // returning `fakeProvider`, same as gate.steps.tsx. buildContractMintTransaction is also
 // replaced: it loads a scrypt-ts contract bridge via import.meta.glob, which only resolves
 // under a real Vite build/dev transform — not under vitest's node_modules externalization
-// (confirmed by hand while building this story) — so every scenario here fakes the built
-// transaction's hex and drives outcomes through the fake provider's broadcast instead.
+// (confirmed by hand while building this story) — so every scenario here builds with the fake
+// mint builder and drives outcomes through the fake provider's broadcast instead.
 import '@testing-library/react/dont-cleanup-after-each';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
-import { chainConfig } from 'spell-forge-bsv';
+import { chainConfig, encodeTypedRecordScript } from 'spell-forge-bsv';
 import { KeyVault } from '../../src/key';
 import { COCKPIT_COLLECTION, LEGACY_LICENCE_COLLECTION } from '../../src/services/collections';
 import { db } from '../../src/data/db';
@@ -24,6 +24,7 @@ import { lock } from '../../src/services/keySession';
 import { resetSharedChainReads } from '../../src/services/sharedChainReads';
 import { FakeChainProvider } from '../../tests/support/fake-chain-provider';
 import { mintRecordTxHex } from '../../tests/support/nftgate-fixtures';
+import { createFakeMintBuilder } from '../../tests/support/fake-mint-builder';
 import { clickWhenEnabled } from '../../tests/support/click-when-enabled';
 
 const { buildContractMintTransactionMock } = vi.hoisted(() => ({
@@ -74,11 +75,12 @@ async function freshScreen(): Promise<void> {
   cleanup();
   await db.vault.clear();
   await db.settings.clear();
+  await db.pendingSpends.clear();
   lock();
   fakeProvider = new FakeChainProvider();
   resetSharedChainReads(); // the same txid carries different bytes in another scenario
   buildContractMintTransactionMock.mockReset();
-  buildContractMintTransactionMock.mockResolvedValue({ hex: 'deadbeef' });
+  buildContractMintTransactionMock.mockImplementation(createFakeMintBuilder(encodeTypedRecordScript));
 }
 
 const feature = await loadFeature('features/licence.feature');

@@ -1,12 +1,15 @@
-import { PrivateKey } from '@bsv/sdk';
-import { chainConfig } from 'spell-forge-bsv';
+import { PrivateKey, Transaction } from '@bsv/sdk';
+import { chainConfig, encodeTypedRecordScript } from 'spell-forge-bsv';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { db } from '../../src/data/db';
-import { settingsRepo } from '../../src/data/repositories';
+import { pendingSpendsRepo, settingsRepo } from '../../src/data/repositories';
 import { addressForPublicKey, getCachedLicenceStatus, getMintPending } from '../../src/services/licence';
 import { COCKPIT_COLLECTION } from '../../src/services/collections';
 import { mintCostSatoshis, mintMyLicence } from '../../src/services/mint';
+import { sendTextMessage } from '../../src/services/send';
+import { challengeResponse, isChallengeRequest } from '../support/challenge-fetch';
 import { FakeChainProvider } from '../support/fake-chain-provider';
+import { createFakeMintBuilder } from '../support/fake-mint-builder';
 
 const { buildContractMintTransactionMock } = vi.hoisted(() => ({
   buildContractMintTransactionMock: vi.fn(),
@@ -43,8 +46,9 @@ describe('mintMyLicence', () => {
 
   beforeEach(async () => {
     await db.settings.clear();
+    await db.pendingSpends.clear();
     buildContractMintTransactionMock.mockReset();
-    buildContractMintTransactionMock.mockResolvedValue({ hex: 'deadbeef' });
+    buildContractMintTransactionMock.mockImplementation(createFakeMintBuilder(encodeTypedRecordScript));
   });
 
   it('marks the mint pending, and does not cache held:false, when the chain has not indexed it yet', async () => {
@@ -92,5 +96,125 @@ describe('mintMyLicence', () => {
     const params = buildContractMintTransactionMock.mock.calls[0][0] as { config: typeof chainConfig };
     expect(params.config.collectionId).toBe('postern');
     expect(params.config.network).toBe(chainConfig.network);
+  });
+});
+
+describe('the self-mint takes its turn and notes the coins it spent (mw-06ggew.117)', () => {
+  const KEY = PrivateKey.fromHex('66'.repeat(32));
+  const ADDRESS = addressForPublicKey(KEY.toPublicKey().toString());
+  const SENDER = new Uint8Array(KEY.toArray('be', 32));
+  const RECIPIENT = PrivateKey.fromHex('77'.repeat(32)).toPublicKey().toString();
+  const COIN = { txid: 'a'.repeat(64), vout: 0, satoshis: 100_000 };
+  const OLD_COIN = `${COIN.txid}:${COIN.vout}`;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(async () => {
+    await db.settings.clear();
+    await db.pendingSpends.clear();
+    buildContractMintTransactionMock.mockReset();
+    buildContractMintTransactionMock.mockImplementation(createFakeMintBuilder(encodeTypedRecordScript));
+  });
+
+  const inputsOf = (tx: Transaction) => tx.inputs.map((input) => `${input.sourceTXID}:${input.sourceOutputIndex}`);
+
+  /** A provider that goes on listing the old coin, and keeps what was broadcast through it. */
+  function staleProvider() {
+    const provider = new FakeChainProvider();
+    provider.setUtxos(ADDRESS, [COIN]);
+    const sent: Transaction[] = [];
+    vi.spyOn(provider, 'broadcast').mockImplementation(async (...args: unknown[]) => {
+      const tx = Transaction.fromHex(args[0] as string);
+      sent.push(tx);
+      return tx.id('hex') as string;
+    });
+    return { provider, sent };
+  }
+
+  /** A backend that goes on listing the old coin and takes every broadcast, once `held` has ended. */
+  function staleBackend(held: Promise<void> = Promise.resolve()) {
+    const sent: Transaction[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (isChallengeRequest(url)) return challengeResponse();
+      if (url.includes('/utxos/')) return new Response(JSON.stringify({ utxos: [COIN] }), { status: 200 });
+      if (!url.endsWith('/broadcast')) throw new Error(`unexpected fetch: ${url}`);
+      const tx = Transaction.fromHex((JSON.parse(String(init?.body)) as { rawtx: string }).rawtx);
+      sent.push(tx);
+      await held;
+      return new Response(JSON.stringify({ txid: tx.id('hex') }), { status: 200 });
+    });
+    return { fetchImpl: fetchImpl as unknown as typeof fetch, sent };
+  }
+
+  const send = (fetchImpl: typeof fetch) =>
+    sendTextMessage({ text: 'hello', class: 'message', senderKey: SENDER, recipientPublicKeyHex: RECIPIENT, fetchImpl });
+
+  it('a message sent right after the mint spends none of its coins', async () => {
+    const { provider, sent: mints } = staleProvider();
+    const { fetchImpl, sent: messages } = staleBackend();
+
+    const { txid } = await mintMyLicence(SENDER, provider);
+    await send(fetchImpl);
+
+    expect(inputsOf(mints[0])).toEqual([OLD_COIN]);
+    expect(inputsOf(messages[0])).toEqual([`${txid}:3`]);
+  });
+
+  it("a mint started right after a message spends none of the message's coins", async () => {
+    const { provider, sent: mints } = staleProvider();
+    const { fetchImpl, sent: messages } = staleBackend();
+
+    const txid = await send(fetchImpl);
+    await mintMyLicence(SENDER, provider);
+
+    expect(inputsOf(messages[0])).toEqual([OLD_COIN]);
+    expect(inputsOf(mints[0])).toEqual([`${txid}:2`]);
+  });
+
+  it('a mint started while a message is broadcasting reads no coins until the message has ended', async () => {
+    const { provider, sent: mints } = staleProvider();
+    const read = vi.spyOn(provider, 'getUtxos');
+    let end!: () => void;
+    const { fetchImpl, sent: messages } = staleBackend(new Promise<void>((resolve) => (end = resolve)));
+
+    const sent = send(fetchImpl);
+    await vi.waitFor(() => expect(messages).toHaveLength(1));
+    const minted = mintMyLicence(SENDER, provider);
+    // a real-time wait: the mint must list no coins while the message is in flight
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(read).not.toHaveBeenCalled();
+
+    end();
+    await Promise.all([sent, minted]);
+    expect(inputsOf(mints[0])).not.toContain(OLD_COIN);
+  });
+
+  it('a rejected mint broadcast notes no spent coins, and the next spend starts at once', async () => {
+    const { provider } = staleProvider();
+    vi.spyOn(provider, 'broadcast').mockRejectedValue(new Error('the network rejected it'));
+    const { fetchImpl, sent: messages } = staleBackend();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    await expect(mintMyLicence(SENDER, provider)).rejects.toThrow('the network rejected it');
+    expect(await pendingSpendsRepo.getAll()).toEqual([]);
+    // No timer is moved on here, so a turn still held would never be given up.
+    await send(fetchImpl);
+    expect(inputsOf(messages[0])).toEqual([OLD_COIN]);
+  });
+
+  it('resolves with the txid when the phone refuses the note of the spent coins', async () => {
+    const { provider, sent: mints } = staleProvider();
+    vi.spyOn(pendingSpendsRepo, 'add').mockRejectedValue(new Error('the disk is full'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const { txid } = await mintMyLicence(SENDER, provider);
+
+    expect(txid).toBe(mints[0].id('hex'));
+    expect(warn).toHaveBeenCalledWith('Could not keep the coins the mint spent on this phone:', expect.any(Error));
+    expect(await getMintPending()).toMatchObject({ txid });
   });
 });

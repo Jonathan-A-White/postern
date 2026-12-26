@@ -183,9 +183,17 @@ func (p *Poller) Status() Status {
 // every transaction of, else the whole history.
 func (p *Poller) history() ([]chain.HistoryEntry, error) {
 	if recent, ok := p.client.(chain.RecentReader); ok {
-		return recent.GetRecentHistory(p.anchor, p.store.SeenTx)
+		return recent.GetRecentHistory(p.anchor, p.known)
 	}
 	return p.client.GetHistory(p.anchor)
+}
+
+// known says the walk need not read back for txid: it is seen, or it is listed
+// and so tried from the list whether the walk meets it or not. Unlocked, as
+// retry is read and written by the poll's goroutine alone.
+func (p *Poller) known(txid string) bool {
+	_, listed := p.retry[txid]
+	return listed || p.store.SeenTx(txid)
 }
 
 // PollOnce walks the anchor address's history once: every transaction not

@@ -2,15 +2,18 @@ package poller
 
 import (
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Jonathan-A-White/postern/server/internal/chain"
 	"github.com/Jonathan-A-White/postern/server/internal/index"
+	"github.com/Jonathan-A-White/postern/server/internal/woc"
 )
 
 // stuckReader is a fakeReader whose walk fails while walkErr is set, and which
@@ -310,5 +313,114 @@ func TestTheSecondRecordIsStoredAfterAStopBetweenTheTwo(t *testing.T) {
 	}
 	if got := readFile(t, file); strings.Contains(got, `"two"`) {
 		t.Fatalf("file = %s, want it taken out after its last record", got)
+	}
+}
+
+// listedAnchor is an anchor of 250 transactions (three pages), every one seen
+// but those named, which have no hex: each fails to fetch.
+func listedAnchor(t *testing.T, store *index.Store, unseen ...int) (*longAnchor, *woc.Client) {
+	t.Helper()
+	anchor := newLongAnchor(250)
+	for i, txid := range anchor.txids {
+		if !slices.Contains(unseen, i) {
+			store.MarkSeen(txid)
+		}
+	}
+	server := httptest.NewServer(anchor.handler())
+	t.Cleanup(server.Close)
+	return anchor, testClient(server.URL)
+}
+
+// pagesRead is the confirmed pages the next poll asks for.
+func pagesRead(anchor *longAnchor, p *Poller) int32 {
+	before := atomic.LoadInt32(&anchor.pages)
+	p.poll()
+	return atomic.LoadInt32(&anchor.pages) - before
+}
+
+// mw-ev7oyy.128: a listed transaction is never seen, so the newest page was
+// never wholly known and every walk read the page behind it too.
+func TestAStuckTransactionOnTheNewestPageCostsNoSecondPage(t *testing.T) {
+	store := openStore(t)
+	anchor, client := listedAnchor(t, store, 200)
+	clock := testStart()
+	var log logLines
+	p := New(client, store, "mAnchor", WithLogf(log.logf), WithClock(clock.Now))
+
+	p.poll() // fails, and lists it
+	if got := pagesRead(anchor, p); got != 1 {
+		t.Fatalf("confirmed pages read with one listed = %d, want 1", got)
+	}
+	clock.now = clock.now.Add(stuckAfter)
+	p.poll()
+	if linesWith(&log, "stuck", anchor.txids[200]) != 1 {
+		t.Fatalf("log = %q, want it stuck", log.all())
+	}
+	if got := pagesRead(anchor, p); got != 1 {
+		t.Fatalf("confirmed pages read with one stuck = %d, want 1", got)
+	}
+}
+
+// A listed one beside a new one does not stop the walk there: what is neither
+// seen nor listed behind that page is read.
+func TestANewTransactionBesideAListedOneStillHasTheWalkReadOn(t *testing.T) {
+	store := openStore(t)
+	const behind, listed, fresh = 100, 200, 249
+	anchor, client := listedAnchor(t, store, behind, listed, fresh)
+	anchor.hex[anchor.txids[behind]] = messageHex("behind")
+	anchor.hex[anchor.txids[fresh]] = messageHex("fresh")
+	file := filepath.Join(t.TempDir(), "retries.json")
+	if err := os.WriteFile(file, []byte(`[{"txid":"`+anchor.txids[listed]+`","height":201,"place":1}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(client, store, "mAnchor", WithLogf(func(string, ...any) {}), WithRetryFile(file))
+
+	if got := pagesRead(anchor, p); got != 3 {
+		t.Fatalf("confirmed pages read = %d, want 3 (on to the page all known)", got)
+	}
+	if got, want := storedTxids(store), []string{anchor.txids[behind], anchor.txids[fresh]}; !slices.Equal(got, want) {
+		t.Fatalf("stored = %v, want %v", got, want)
+	}
+}
+
+func TestAListedTransactionTheWalkNoLongerReturnsIsStillTried(t *testing.T) {
+	store := openStore(t)
+	anchor, client := listedAnchor(t, store)
+	file := filepath.Join(t.TempDir(), "retries.json")
+	if err := os.WriteFile(file, []byte(`[{"txid":"gone","height":250,"place":1}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(client, store, "mAnchor", WithLogf(func(string, ...any) {}), WithRetryFile(file))
+
+	p.poll()
+	if got := storedTxids(store); len(got) != 0 || p.Status().OK {
+		t.Fatalf("stored = %v, status = %+v, want gone tried and failing", got, p.Status())
+	}
+	anchor.hex["gone"] = messageHex("gone")
+	p.poll()
+	if got := storedTxids(store); !slices.Equal(got, []string{"gone"}) {
+		t.Fatalf("stored = %v, want gone", got)
+	}
+}
+
+func TestARestartWithAListedTransactionReadsOnePage(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "retries.json")
+	store := openStoreIn(t, dir)
+	anchor, client := listedAnchor(t, store, 200)
+	quiet := WithLogf(func(string, ...any) {})
+	New(client, store, "mAnchor", quiet, WithRetryFile(file)).poll()
+	store.Close()
+
+	// MarkSeen is not kept over a restart: mark them again, as stored ones are.
+	store = openStoreIn(t, dir)
+	for i, txid := range anchor.txids {
+		if i != 200 {
+			store.MarkSeen(txid)
+		}
+	}
+	after := New(client, store, "mAnchor", quiet, WithRetryFile(file))
+	if got := pagesRead(anchor, after); got != 1 {
+		t.Fatalf("confirmed pages read after a restart = %d, want 1", got)
 	}
 }

@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { PrivateKey } from '@bsv/sdk';
 import { chain, setChain, type Chain } from '../../src/chain';
 import { IssueLicences } from '../../src/key/IssueLicences';
+import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { KeyVault } from '../../src/key';
 import { Conversation } from '../../src/cockpit/Conversation';
 import { IdeasOnlySection } from '../../src/cockpit/IdeasOnlySection';
@@ -106,6 +107,7 @@ async function fresh(): Promise<void> {
   doubles.blob = undefined;
   vi.unstubAllGlobals();
   forgetLastKnown();
+  forgetIssuerWork();
   await Promise.all([db.vault.clear(), db.settings.clear(), db.messages.clear()]);
 }
 
@@ -391,6 +393,27 @@ function ideasOnlyBackend(): void {
     }),
   );
 }
+
+// mw-06ggew.109: he leaves the Key screen while a spend is in flight, and comes back to a new mount of it.
+const comeBack = async () => {
+  cleanup();
+  render(<IssueLicences issuerKey={ISSUER_MASTER} />);
+  await settle();
+};
+const onlyRevoke = () => screen.getByRole('button', { name: 'Revoke' });
+
+let passRevoke: () => Promise<void>;
+const passableRevokeScreen = async () => {
+  const call = held<{ txid: string }>();
+  fail = call.fail;
+  passRevoke = () => call.pass({ txid: SECOND_TXID });
+  await issuerScreen({ revokeLicence: () => call.promise });
+};
+
+const fillIssueForm = () => {
+  fireEvent.change(screen.getByLabelText("Holder's public key"), { target: { value: HOLDER_KEY } });
+  fireEvent.change(screen.getByLabelText('Collection'), { target: { value: 'legend' } });
+};
 
 describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
   AfterEachScenario(() => cleanup());
@@ -899,6 +922,69 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
     });
     Then('Search still says there is no bead of the second id', () => {
       expect(screen.getByText(`no bead ${SECOND_ID}`)).toBeInTheDocument();
+    });
+  });
+
+  Scenario('mw-06ggew.109 AC-1: a revoke still in flight when he comes back to the Key screen keeps Revoke disabled', ({ Given, When, Then }) => {
+    Given('a held licence on the Key screen and a backend that holds the revoke', passableRevokeScreen);
+    When('he confirms the revoke, leaves the Key screen and comes back', async () => {
+      await confirmRevoke();
+      await comeBack();
+    });
+    Then("the row's Revoke is disabled and the row says it is revoking", () => {
+      expect(onlyRevoke()).toBeDisabled();
+      expect(row(0).getByRole('status')).toHaveTextContent('Revoking…');
+    });
+    When('the held revoke goes through', () => passRevoke());
+    Then('the row shows revoked and has no Revoke', () => {
+      expect(row(0).getByText('revoked')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument();
+      expect(row(0).queryByRole('status')).not.toBeInTheDocument();
+    });
+  });
+
+  Scenario('mw-06ggew.109 AC-1: a revoke that fails after he has come back leaves Revoke to be tapped again', ({ Given, When, Then, And }) => {
+    Given('a held licence on the Key screen and a backend that holds the revoke', revokeScreen);
+    When('he confirms the revoke, leaves the Key screen and comes back', async () => {
+      await confirmRevoke();
+      await comeBack();
+    });
+    And('the held revoke fails', () => fail('the node said no'));
+    Then("the row's Revoke can be tapped again", () => {
+      expect(onlyRevoke()).toBeEnabled();
+      expect(row(0).queryByRole('status')).not.toBeInTheDocument();
+    });
+    And('one toast says the revoke failed for that holder', () => oneToast(`Revoke for ${HOLDER_SHOWN} failed: the node said no`));
+  });
+
+  Scenario('mw-06ggew.109 sweep: an issue still in flight when he comes back to the Key screen cannot be issued again', ({ Given, When, Then, And }) => {
+    const licence = { txid: SECOND_TXID, origin: `${SECOND_TXID}:0`, collection: 'legend', holder: SECOND_ADDRESS };
+    const call = held<typeof licence>();
+    const issueLicence = vi.fn(() => call.promise);
+    Given('the Issue a licence form and a chain that will take the issue later', () => issuerScreen({ issueLicence }));
+    When('he confirms the issue, leaves the Key screen, comes back and fills the form again', async () => {
+      await confirmIssue();
+      await comeBack();
+      fillIssueForm();
+    });
+    Then('the Issue button is disabled and says it is issuing', () => {
+      const form = within(screen.getByRole('region', { name: 'Issue a licence' }));
+      expect(form.getByRole('button', { name: 'Issuing…' })).toBeDisabled();
+      expect(form.queryByRole('button', { name: 'Issue' })).not.toBeInTheDocument();
+      expect(issueLicence).toHaveBeenCalledTimes(1);
+    });
+    When('the held issue goes through', async () => {
+      await call.pass(licence);
+      // The date of the issue is written to the phone's database before the issue counts as ended.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Issue' })).toBeInTheDocument());
+      await settle();
+    });
+    Then('the Issue button can be tapped and says Issue', () => {
+      expect(screen.getByRole('button', { name: 'Issue' })).toBeEnabled();
+    });
+    And('the new licence is listed under Issued licences', () => {
+      const issued = within(screen.getByRole('region', { name: 'Issued licences' }));
+      expect(issued.getByTitle(SECOND_ADDRESS)).toBeInTheDocument();
     });
   });
 });

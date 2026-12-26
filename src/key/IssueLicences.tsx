@@ -6,9 +6,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { plainMessage } from '../services/chainBusy';
 import { readApiOnly, setApiOnly } from '../services/billing';
 import { fetchMe, type MeCollection } from '../services/me';
-import { chain, type IssuedLicence, type IssuedLicenceEntry } from '../chain';
+import { chain, type IssuedLicenceEntry } from '../chain';
 import { publicKeyHexFromMasterKey } from '../services/vault';
 import { issuedTimes, rememberIssuedAt } from './issuedDates';
+import { beginIssue, beginRevoke, endIssue, endRevoke, issuerWorkOf, useIssuerWork } from './issuerWork';
 import { hasBarcodeDetector } from './barcode';
 import { Scanner } from './Scanner';
 import { useAlive } from 'pwa-kit/alive';
@@ -164,9 +165,14 @@ function IssuedRow({
         </div>
       )}
       {row.status === 'held' && !confirming && (
-        <button className={`${SMALL_BUTTON} self-start`} disabled={waiting} onClick={onAskRevoke}>
+        <button className={`${SMALL_BUTTON} self-start`} disabled={waiting || revoking} onClick={onAskRevoke}>
           Revoke
         </button>
+      )}
+      {revoking && !confirming && (
+        <p role="status" className="text-muted">
+          Revoking…
+        </p>
       )}
       {confirming && (
         <div className="flex flex-col gap-2">
@@ -210,9 +216,10 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
   const [savingBilling, setSavingBilling] = useState<ReadonlySet<string>>(new Set());
   const [billingErrors, setBillingErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [refreshToken, setRefreshToken] = useState(0);
+  // What is in flight and what has gone through, which outlive this screen (issuerWork.ts).
+  const work = useIssuerWork(issuerPublicKeyHex);
   // What the list last read, and how many reads in a row failed since: a failed re-read keeps the rows.
   const knownEntries = useRef<IssuedLicenceEntry[]>([]);
-  const issuedHere = useRef(0);
   const failedReads = useRef(0);
 
   const [holder, setHolder] = useState('');
@@ -221,16 +228,11 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
   const [scanning, setScanning] = useState(false);
   const [confirmingIssue, setConfirmingIssue] = useState(false);
   const [outcome, setOutcome] = useState<IssueOutcome>({ name: 'idle' });
-  const [justIssued, setJustIssued] = useState<IssuedLicence[]>([]);
-  const [revokedHere, setRevokedHere] = useState<string[]>([]);
   // One revoke at a time (the other rows' Revoke waits), so one of each of these is enough.
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState<string | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [revokeError, setRevokeError] = useState<{ origin: string; message: string } | null>(null);
   const [addressCopied, setAddressCopied] = useState<'idle' | 'copied' | 'unavailable'>('idle');
-  // A second tap in the tick before the first one's re-render must not build a second mint.
-  const issueInFlight = useRef(false);
   const alive = useAlive();
 
   useEffect(() => {
@@ -259,7 +261,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
         return;
       }
       failedReads.current += 1;
-      const rowsKnown = knownEntries.current.length > 0 || issuedHere.current > 0;
+      const rowsKnown = knownEntries.current.length > 0 || issuerWorkOf(issuerPublicKeyHex).issued.length > 0;
       setListing(rowsKnown && failedReads.current <= LISTING_RETRIES ? { name: 'retrying', entries: knownEntries.current } : next);
     });
     void issuedTimes().then((next) => {
@@ -268,7 +270,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
     return () => {
       current = false;
     };
-  }, [enabled, issuerKey, issuerPublicKeyHex, refreshToken]);
+  }, [enabled, issuerKey, issuerPublicKeyHex, refreshToken, work.done]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -297,7 +299,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
     return () => {
       current = false;
     };
-  }, [enabled, issuerKey, balanceToken]);
+  }, [enabled, issuerKey, balanceToken, work.done]);
 
   useEffect(() => {
     if (balance.name !== 'error' || balance.failures > BALANCE_RETRIES) return;
@@ -374,11 +376,12 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
   }
 
   async function handleIssue() {
-    if (issueInFlight.current) return;
-    issueInFlight.current = true;
+    // Refused too in the tick before the first tap's re-render: a second tap must not build a second mint.
+    if (!beginIssue(issuerPublicKeyHex)) return;
     setOutcome({ name: 'issuing' });
+    let issued: Awaited<ReturnType<typeof chain.issueLicence>> | undefined;
     try {
-      const issued = await chain.issueLicence({
+      issued = await chain.issueLicence({
         issuerKey,
         holderPublicKeyHex: holder,
         collection,
@@ -387,25 +390,22 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
         },
       });
       await noteAfterBroadcast(rememberIssuedAt(issued.txid), 'the date of the issue');
-      issuedHere.current += 1;
       if (!alive()) return;
-      setJustIssued((previous) => [...previous, issued]);
       setOutcome({ name: 'issued', txid: issued.txid });
       setHolder('');
-      setRefreshToken((token) => token + 1);
-      setBalanceToken((token) => token + 1);
     } catch (error) {
       sayWriteFailed(alive(), plainMessage(error), (message) => setOutcome({ name: 'error', message }), issueName(holder));
     } finally {
-      issueInFlight.current = false;
+      endIssue(issuerPublicKeyHex, issued);
       if (alive()) setConfirmingIssue(false);
     }
   }
 
   async function handleRevoke({ origin, holder }: Row) {
-    setRevoking(origin);
+    if (!beginRevoke(issuerPublicKeyHex, origin)) return;
     setRevokeBusy(false);
     setRevokeError(null);
+    let revoked = false;
     try {
       await chain.revokeLicence({
         issuerKey,
@@ -414,14 +414,12 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
           if (alive()) setRevokeBusy(true);
         },
       });
-      if (!alive()) return;
-      setRevokedHere((previous) => [...previous, origin]);
-      setConfirming(null);
-      setRefreshToken((token) => token + 1);
+      revoked = true;
+      if (alive()) setConfirming(null);
     } catch (error) {
       sayWriteFailed(alive(), plainMessage(error), (message) => setRevokeError({ origin, message }), namedFor('Revoke for', shorten(holder, 6, 6)));
     } finally {
-      if (alive()) setRevoking(null);
+      endRevoke(issuerPublicKeyHex, origin, revoked);
     }
   }
 
@@ -458,12 +456,12 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
 
   const entries = listing.name === 'loaded' || listing.name === 'retrying' ? listing.entries : [];
   const listed = new Set(entries.map((entry) => entry.origin));
-  const pendingRows: IssuedLicenceEntry[] = justIssued
+  const pendingRows: IssuedLicenceEntry[] = work.issued
     .filter((issued) => !listed.has(issued.origin))
     .map((issued) => ({ ...issued, height: null, revoked: false }));
   const rows: Row[] = [...pendingRows, ...entries].map((entry) => ({
     ...entry,
-    status: entry.revoked || revokedHere.includes(entry.origin) ? 'revoked' : pendingRows.includes(entry) ? 'pending' : 'held',
+    status: entry.revoked || work.revoked.includes(entry.origin) ? 'revoked' : pendingRows.includes(entry) ? 'pending' : 'held',
   }));
   const groups = [...new Set(rows.map((row) => row.collection))].map((name) => ({
     name,
@@ -545,8 +543,8 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
           </div>
         )}
         {!confirmOpen && (
-          <button className={PRIMARY_BUTTON} disabled={!holder.trim() || short} onClick={handleAskToIssue}>
-            Issue
+          <button className={PRIMARY_BUTTON} disabled={!holder.trim() || short || work.issuing} onClick={handleAskToIssue}>
+            {work.issuing ? 'Issuing…' : 'Issue'}
           </button>
         )}
         {needsCollection && !collection && (
@@ -565,10 +563,10 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
               </p>
             )}
             <div className="flex gap-2">
-              <button className={PRIMARY_BUTTON} disabled={outcome.name === 'issuing'} onClick={() => void handleIssue()}>
-                {outcome.name === 'issuing' ? 'Issuing…' : 'Confirm issue'}
+              <button className={PRIMARY_BUTTON} disabled={work.issuing} onClick={() => void handleIssue()}>
+                {work.issuing ? 'Issuing…' : 'Confirm issue'}
               </button>
-              <button className={BUTTON} disabled={outcome.name === 'issuing'} onClick={() => setConfirmingIssue(false)}>
+              <button className={BUTTON} disabled={work.issuing} onClick={() => setConfirmingIssue(false)}>
                 Cancel
               </button>
             </div>
@@ -642,8 +640,8 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
                   times={times}
                   billing={billingOf(row.holder)}
                   confirming={confirming === row.origin}
-                  revoking={revoking === row.origin}
-                  waiting={revoking !== null && revoking !== row.origin}
+                  revoking={work.revoking === row.origin}
+                  waiting={work.revoking !== null && work.revoking !== row.origin}
                   busy={revokeBusy}
                   error={revokeError?.origin === row.origin ? revokeError.message : null}
                   onAskRevoke={() => {

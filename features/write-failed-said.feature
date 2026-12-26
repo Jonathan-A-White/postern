@@ -191,3 +191,25 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     Given Search and a backend that holds each look-up by id
     When he taps Open for one id, then for a second, the second look-up ends and then the first
     Then Search still says there is no bead of the second id
+
+  Scenario: mw-06ggew.109 AC-1: a revoke still in flight when he comes back to the Key screen keeps Revoke disabled
+    Given a held licence on the Key screen and a backend that holds the revoke
+    When he confirms the revoke, leaves the Key screen and comes back
+    Then the row's Revoke is disabled and the row says it is revoking
+    When the held revoke goes through
+    Then the row shows revoked and has no Revoke
+
+  Scenario: mw-06ggew.109 AC-1: a revoke that fails after he has come back leaves Revoke to be tapped again
+    Given a held licence on the Key screen and a backend that holds the revoke
+    When he confirms the revoke, leaves the Key screen and comes back
+    And the held revoke fails
+    Then the row's Revoke can be tapped again
+    And one toast says the revoke failed for that holder
+
+  Scenario: mw-06ggew.109 sweep: an issue still in flight when he comes back to the Key screen cannot be issued again
+    Given the Issue a licence form and a chain that will take the issue later
+    When he confirms the issue, leaves the Key screen, comes back and fills the form again
+    Then the Issue button is disabled and says it is issuing
+    When the held issue goes through
+    Then the Issue button can be tapped and says Issue
+    And the new licence is listed under Issued licences

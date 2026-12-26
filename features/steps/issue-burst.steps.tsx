@@ -8,6 +8,7 @@ import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { db } from '../../src/data/db';
 import { IssueLicences } from '../../src/key/IssueLicences';
+import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { CHAIN_READ_GAP_MS, resetChainPacer, setChainReadGapMs } from '../../src/services/chainPacer';
 import { resetSharedChainReads } from '../../src/services/sharedChainReads';
 import { HOLDERS, ISSUER_MASTER, serveBackendAndWhatsOnChain } from '../../tests/support/issue-burst';
@@ -62,6 +63,7 @@ afterAll(() => {
 describeFeature(feature, ({ BeforeEachScenario, AfterEachScenario, Scenario }) => {
   BeforeEachScenario(async () => {
     cleanup();
+    forgetIssuerWork();
     await db.pendingSpends.clear();
     await db.settings.clear();
     resetSharedChainReads();

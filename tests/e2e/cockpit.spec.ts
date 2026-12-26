@@ -37,19 +37,28 @@ async function expectTalkBarAtFoot(page: Page): Promise<void> {
   expect(talk && talk.y > lastVisibleTop).toBe(true);
 }
 
-test('the cockpit: unlock, needs, map, epic, bead, talk, search, me', async ({ page }) => {
+// mw-06ggew.113: a page load is about 2 s on a calm host and ten times that on a loaded one. The tour is shared out over three
+// tests, none of more than seven loads, so no one 120 s limit holds all of it.
+
+/** A phone with the key set up, unlocked and showing Needs you; `atDoor` runs before the phrase is typed. */
+async function unlocked(page: Page, atDoor?: () => Promise<void>): Promise<{ posted: string[]; governor: PrivateKey }> {
   const mnemonic = createMnemonic();
   const governorKeyBytes = await deriveMasterKey(mnemonic);
   const governor = PrivateKey.fromHex(Buffer.from(governorKeyBytes).toString('hex'));
-  const { posted } = await stubBackend(page, governor);
+  const stub = await stubBackend(page, governor);
   await seedVault(page, mnemonic);
 
   await page.goto('/');
-  await shot(page, 'cockpit-unlock');
+  await atDoor?.();
   await page.getByLabel('Recovery phrase').fill(mnemonic);
   await page.getByRole('button', { name: 'Unlock' }).click();
 
   await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
+  return { ...stub, governor };
+}
+
+test('the cockpit: unlock and needs', async ({ page }) => {
+  const { posted } = await unlocked(page, () => shot(page, 'cockpit-unlock'));
   await expect(page.getByTestId('need-card').first()).toContainText('Where should the BSV library live?');
   await expect(page.getByText('Unread from the Mayor')).toBeVisible();
   await shot(page, 'cockpit-needs');
@@ -62,7 +71,10 @@ test('the cockpit: unlock, needs, map, epic, bead, talk, search, me', async ({ p
 
   await page.getByRole('button', { name: 'New repo bsv-kit (recommended)' }).click();
   await expect.poll(() => posted.length).toBe(1);
+});
 
+test("the cockpit: map, landed today, an epic's board and graph", async ({ page }) => {
+  await unlocked(page);
   await page.goto('/?v=map');
   await expect(page.getByTestId('epic-card').first()).toBeVisible();
   await shot(page, 'cockpit-map');
@@ -79,7 +91,10 @@ test('the cockpit: unlock, needs, map, epic, bead, talk, search, me', async ({ p
   await page.goto('/?v=map&focus=mw-f758y.30&lens=graph');
   await expect(page.getByTestId('graph')).toBeVisible();
   await shot(page, 'cockpit-epic-graph');
+});
 
+test('the cockpit: bead, talk, thread, search, me', async ({ page }) => {
+  await unlocked(page);
   await page.goto('/?v=bead&id=mw-f758y.30.2');
   await expect(page.getByText('Acceptance criteria')).toBeVisible();
   await expect(page.getByText('Make the ping interval 25 seconds', { exact: false })).toBeVisible();
@@ -109,28 +124,53 @@ test('the cockpit: unlock, needs, map, epic, bead, talk, search, me', async ({ p
   await shot(page, 'cockpit-me');
 });
 
+/** Waits until the phone holds this record, decrypted, in its messages. */
+async function expectStored(page: Page, txid: string): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (tx) =>
+          new Promise<boolean>((resolve, reject) => {
+            const open = indexedDB.open('PosternDB');
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const db = open.result;
+              const all = db.transaction('messages').objectStore('messages').getAll();
+              all.onsuccess = () => {
+                db.close();
+                resolve((all.result as Array<{ txid?: string }>).some((row) => row.txid === tx));
+              };
+              all.onerror = () => reject(all.error);
+            };
+          }),
+        txid,
+      ),
+    )
+    .toBe(true);
+}
+
 // mw-f758y.25: what a tap on a push notification opens. The URLs are the ones
 // src/push/classOptions.ts puts in the notification's data for the fixture's
 // decision-needed record and for a watchdog alarm (a push with no record).
-test('a tapped push opens the bead thread it is about, and a watchdog alarm opens the alarm', async ({ page }) => {
-  const mnemonic = createMnemonic();
-  const governorKeyBytes = await deriveMasterKey(mnemonic);
-  const governor = PrivateKey.fromHex(Buffer.from(governorKeyBytes).toString('hex'));
-  await stubBackend(page, governor);
-  await seedVault(page, mnemonic);
+//
+// mw-06ggew.113: the tap is on a message the phone already holds. A push opened before its message has arrived gives way to
+// Needs you after 5 s by design (NoticeScreen), so on a loaded host this test raced that timer; that wait and the giving way
+// are tests/unit/notice-screen.test.tsx's.
+test('a tapped push opens the bead thread it is about', async ({ page }) => {
+  const { governor } = await unlocked(page);
   const question = fixtureRecords(governor)[2];
   const messageTap = notificationSpecForClass('decision-needed', question.txid).options.data.url;
-  const alarmTap = notificationSpecForClass('alarm', '', undefined, { title: 'desktop unreachable', body: 'no answer for 10 min since 09:12Z', ts: Math.floor(Date.now() / 1000) - 600 }).options.data.url;
-
-  await page.goto('/');
-  await page.getByLabel('Recovery phrase').fill(mnemonic);
-  await page.getByRole('button', { name: 'Unlock' }).click();
-  await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
+  await expectStored(page, question.txid);
 
   await page.goto(messageTap);
   await expect(page).toHaveURL(/v=talk&t=bead%3Amw-2rbm\.10/);
   await expect(page.getByText('Where should the BSV library live?').first()).toBeVisible();
   await shot(page, 'tap-message-thread');
+});
+
+test("a watchdog alarm's tapped push opens the alarm", async ({ page }) => {
+  await unlocked(page);
+  const alarmTap = notificationSpecForClass('alarm', '', undefined, { title: 'desktop unreachable', body: 'no answer for 10 min since 09:12Z', ts: Math.floor(Date.now() / 1000) - 600 }).options.data.url;
 
   await page.goto(alarmTap);
   await expect(page.getByRole('heading', { name: 'desktop unreachable' })).toBeVisible();
@@ -138,7 +178,10 @@ test('a tapped push opens the bead thread it is about, and a watchdog alarm open
   await shot(page, 'tap-alarm');
 });
 
+// mw-06ggew.113: one flow, so a limit of its own, from what it does: 3 page loads at 30 s each (about 2 s calm), and 150 s for the
+// 25 added channels' messages to be opened and listed one by one (the whole test is 12 s calm; 120 s ended it at 18 rows).
 test('Channels: with more channels than fit, the last row scrolls fully into view above the Talk to the Mayor bar', async ({ page }) => {
+  test.setTimeout(3 * 30_000 + 150_000);
   const phone = (page.viewportSize()?.width ?? 0) < 1024; // the foot bar is the phone layout; the wide one is only shot
   const mnemonic = createMnemonic();
   const governorKeyBytes = await deriveMasterKey(mnemonic);

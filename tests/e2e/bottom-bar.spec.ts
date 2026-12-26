@@ -39,7 +39,7 @@ async function unlock(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
 }
 
-const SCREENS: Array<[string, string]> = [
+export const SCREENS: Array<[string, string]> = [
   ['Needs you', '/?v=needs'],
   ['To do', '/?v=todo'],
   ['Map (board)', '/?v=map&lens=board'],
@@ -57,22 +57,30 @@ const SCREENS: Array<[string, string]> = [
   ['Archive', '/?v=archive'],
 ];
 
+// mw-06ggew.113: each screen is a full page load (about 2 s on a calm host), so the walk is shared out, five screens to a test:
+// no one 120 s limit holds all of it, which on a loaded host ended at whichever screen it had reached.
+const SCREENS_PER_TEST = 5;
+const WALKS = Array.from({ length: Math.ceil(SCREENS.length / SCREENS_PER_TEST) }, (_, i) => SCREENS.slice(i * SCREENS_PER_TEST, (i + 1) * SCREENS_PER_TEST));
+const named = (screens: Array<[string, string]>): string => `${screens[0][0]} to ${screens[screens.length - 1][0]}`;
+
 for (const reported of [0, 34, SYSTEM_BAR]) {
-  test(`the Places bar is wholly above the phone navigation bar on every screen that shows it, with ${reported} px of bottom inset reported`, async ({ page }) => {
-    await windowFor(page);
-    if (reported > 0) await reportInset(page, reported);
-    await unlock(page);
-    for (const [name, url] of SCREENS) {
-      await page.goto(url);
-      const bar = page.getByRole('navigation', { name: 'Places' });
-      await expect(bar, `${name}: the Places bar is shown`).toBeVisible();
-      const box = (await bar.boundingBox())!;
-      expect(box.y + box.height, `${name}: the bar's foot (px) against the system bar's top edge`).toBeLessThanOrEqual(VISIBLE_BOTTOM);
-      // and the last tap target in it, not only its padding, is above the system bar
-      const last = (await bar.getByRole('link').last().boundingBox())!;
-      expect(last.y + last.height, `${name}: the Me tab's foot (px)`).toBeLessThanOrEqual(VISIBLE_BOTTOM);
-    }
-  });
+  for (const screens of WALKS) {
+    test(`the Places bar is wholly above the phone navigation bar on every screen that shows it, with ${reported} px of bottom inset reported: ${named(screens)}`, async ({ page }) => {
+      await windowFor(page);
+      if (reported > 0) await reportInset(page, reported);
+      await unlock(page);
+      for (const [name, url] of screens) {
+        await page.goto(url);
+        const bar = page.getByRole('navigation', { name: 'Places' });
+        await expect(bar, `${name}: the Places bar is shown`).toBeVisible();
+        const box = (await bar.boundingBox())!;
+        expect(box.y + box.height, `${name}: the bar's foot (px) against the system bar's top edge`).toBeLessThanOrEqual(VISIBLE_BOTTOM);
+        // and the last tap target in it, not only its padding, is above the system bar
+        const last = (await bar.getByRole('link').last().boundingBox())!;
+        expect(last.y + last.height, `${name}: the Me tab's foot (px)`).toBeLessThanOrEqual(VISIBLE_BOTTOM);
+      }
+    });
+  }
 }
 
 // From 1024 px the Places bar is the sidebar: its box runs to the window's foot, so what must clear the system bar is the last thing in it,
@@ -95,16 +103,18 @@ test('the sidebar keeps its live badge above the phone navigation bar at a wide 
 test.describe('the phone navigation bar below the window, not over it (mw-6ww.191)', () => {
   test.use({ viewport: { width: SCREEN.width, height: VISIBLE_BOTTOM }, contextOptions: { screen: SCREEN } });
 
-  test('the Places bar ends at the window foot on every screen that shows it, with no empty gap under it', async ({ page }) => {
-    await unlock(page);
-    expect(await page.evaluate(() => [window.innerHeight, window.screen.height]), 'the model: a window above the system bar').toEqual([VISIBLE_BOTTOM, SCREEN.height]);
-    for (const [name, url] of SCREENS) {
-      await page.goto(url);
-      const bar = page.getByRole('navigation', { name: 'Places' });
-      await expect(bar, `${name}: the Places bar is shown`).toBeVisible();
-      const box = (await bar.boundingBox())!;
-      const gap = VISIBLE_BOTTOM - (box.y + box.height);
-      expect(Math.abs(gap), `${name}: the gap (px) between the bar's foot and the window's foot`).toBeLessThanOrEqual(2);
-    }
-  });
+  for (const screens of WALKS) {
+    test(`the Places bar ends at the window foot on every screen that shows it, with no empty gap under it: ${named(screens)}`, async ({ page }) => {
+      await unlock(page);
+      expect(await page.evaluate(() => [window.innerHeight, window.screen.height]), 'the model: a window above the system bar').toEqual([VISIBLE_BOTTOM, SCREEN.height]);
+      for (const [name, url] of screens) {
+        await page.goto(url);
+        const bar = page.getByRole('navigation', { name: 'Places' });
+        await expect(bar, `${name}: the Places bar is shown`).toBeVisible();
+        const box = (await bar.boundingBox())!;
+        const gap = VISIBLE_BOTTOM - (box.y + box.height);
+        expect(Math.abs(gap), `${name}: the gap (px) between the bar's foot and the window's foot`).toBeLessThanOrEqual(2);
+      }
+    });
+  }
 });

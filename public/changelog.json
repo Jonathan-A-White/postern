@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.192",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.108",
+    "kind": "fixed",
+    "text": "Issuing and revoking licences at the same time now take turns, so one is no longer refused for using the same coins."
+  },
+  {
     "version": "0.8.191",
     "date": "2026-12-25",
     "story": "mw-ev7oyy.104",

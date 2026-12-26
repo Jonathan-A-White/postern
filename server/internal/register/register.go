@@ -659,8 +659,8 @@ func normaliseName(raw string) (string, error) {
 
 // Seen notes that key's licence passed a gated route just now, for its
 // device's lastSeen. It is a no-op for a key no one registered, and for a use
-// within SeenEvery of the last one noted. A failure to write is logged and
-// does not fail the request that passed.
+// within SeenEvery of the last one noted, by the wall clock. A failure to write
+// is logged and does not fail the request that passed.
 func (s *Service) Seen(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -668,7 +668,9 @@ func (s *Service) Seen(key string) {
 	if owner == nil {
 		return
 	}
-	now := s.now()
+	// Round(0) drops the monotonic reading, which stops while the host sleeps:
+	// Sub between two time.Now values would leave the sleep out.
+	now := s.now().Round(0)
 	at := owner.device(key)
 	if last := owner.Devices[at].LastSeen; last != nil && now.Sub(*last) < SeenEvery && !now.Before(*last) {
 		return

@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.203",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.110",
+    "kind": "fixed",
+    "text": "While a licence is being issued, the holder's key and the collection are now locked, so nothing you type there is thrown away."
+  },
+  {
     "version": "0.8.202",
     "date": "2026-12-26",
     "story": "mw-06ggew.125",

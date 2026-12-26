@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.201",
+    "date": "2026-12-26",
+    "story": "mw-ev7oyy.118",
+    "kind": "fixed",
+    "text": "A message sent just as Postern's server is being updated is no longer left waiting to be acted on, and a notification being sent at that moment is given time to go."
+  },
+  {
     "version": "0.8.200",
     "date": "2026-12-26",
     "story": "mw-06ggew.115",

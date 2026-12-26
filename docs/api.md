@@ -931,6 +931,14 @@ The hook inherits the backend's environment and working directory. It is not run
 for any grist, to the mill or to anyone; a grist for the mill wakes the on-grist
 hook instead.
 
+The backend also runs each configured hook once when it starts, unless it starts
+in standby: one swapped within the second before a run lost that run, and the
+command takes in whatever is waiting (and does nothing when nothing is).
+
+A backend told to stop (`SIGTERM` or `SIGINT`) closes its listener and every
+connection at once, so a request in flight is cut; starts no further hook run or
+push; waits for the pushes in flight, 5 seconds at most; and exits.
+
 ## The on-grist hook
 
 When `POSTERN_ON_GRIST` is set, the backend runs it the same way (debounced,

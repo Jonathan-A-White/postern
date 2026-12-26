@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jonathan-A-White/postern/server/internal/ideasonly"
@@ -25,6 +26,10 @@ type Sender struct {
 	twins      *twinMemory
 	timeout    time.Duration
 	ideas      IdeasOnly
+
+	mu       sync.Mutex
+	stopping bool           // Stop was called: no further push starts
+	inFlight sync.WaitGroup // the pushes Start is running
 }
 
 // IdeasOnly is the one question the sender asks of the Ideas only store (docs/protocol.md §25):
@@ -140,16 +145,55 @@ type Payload struct {
 	Kind string `json:"kind,omitempty"`
 }
 
+// Start runs send, a push, in its own goroutine and counts it, so Stop waits for
+// it. Once Stop has been called it starts none and reports false.
+func (s *Sender) Start(send func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return false
+	}
+	s.inFlight.Add(1)
+	go func() {
+		defer s.inFlight.Done()
+		send()
+	}()
+	return true
+}
+
+// Stop is for a backend told to stop: no further push starts, and it waits for
+// those in flight, for limit at most. It reports whether they all ended.
+func (s *Sender) Stop(limit time.Duration) bool {
+	s.mu.Lock()
+	s.stopping = true
+	s.mu.Unlock()
+
+	ended := make(chan struct{})
+	go func() {
+		s.inFlight.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+		return true
+	case <-time.After(limit):
+		return false
+	}
+}
+
 // RecordIndexed pushes a newly indexed record (NotifyRecord) in its own
 // goroutine, so a slow push service never holds up the poller or a direct
 // delivery's response; a failure is logged. It makes *Sender a
 // notify.Notifier.
 func (s *Sender) RecordIndexed(rec index.Record) {
-	go func() {
+	started := s.Start(func() {
 		if err := s.NotifyRecord(rec.TxID, rec.Payload); err != nil {
 			log.Printf("push for record %d (%s): %v", rec.Seq, rec.TxID, err)
 		}
-	}()
+	})
+	if !started {
+		log.Printf("push for record %d (%s): not sent, the backend is stopping", rec.Seq, rec.TxID)
+	}
 }
 
 // NotifyRecord sends a push, tagged with the payload's class, to every

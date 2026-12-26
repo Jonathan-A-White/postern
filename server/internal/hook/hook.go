@@ -48,6 +48,7 @@ type Hook struct {
 	armed   bool // a debounce timer is pending
 	running bool
 	again   bool // triggered while running: run once more after
+	stopped bool // Stop was called: no further run starts
 }
 
 // Option configures a Hook constructed by New.
@@ -98,6 +99,7 @@ func (h *Hook) Trigger() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	switch {
+	case h.stopped:
 	case h.running:
 		h.again = true
 	case h.armed:
@@ -108,10 +110,26 @@ func (h *Hook) Trigger() {
 	}
 }
 
+// Stop starts no further run, for a backend told to stop: a run that was due or
+// asked for is dropped, and the next backend's run at its start takes it in. A
+// run already going is left alone.
+func (h *Hook) Stop() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stopped = true
+}
+
 // fire starts the runs a debounce timer was armed for.
 func (h *Hook) fire() {
 	h.mu.Lock()
 	h.armed = false
+	if h.stopped {
+		h.mu.Unlock()
+		return
+	}
 	if h.running {
 		h.again = true
 		h.mu.Unlock()
@@ -124,7 +142,7 @@ func (h *Hook) fire() {
 		h.runOnce()
 
 		h.mu.Lock()
-		if !h.again {
+		if !h.again || h.stopped {
 			h.running = false
 			h.mu.Unlock()
 			return

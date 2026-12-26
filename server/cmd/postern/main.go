@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Jonathan-A-White/postern/server/internal/alerts"
@@ -56,6 +60,10 @@ const (
 	// pollerRetriesFile is where the poller keeps, under POSTERN_DATA, the
 	// transactions it has yet to fetch or store.
 	pollerRetriesFile = "poller-retries.json"
+
+	// pushStopWait is how long a backend told to stop waits for the pushes in
+	// flight before it goes.
+	pushStopWait = 5 * time.Second
 )
 
 func main() {
@@ -83,22 +91,76 @@ func main() {
 	}
 	defer app.close()
 
-	stop := make(chan struct{})
-	defer close(stop)
-	app.start(stop)
+	listener, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	told, done := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(told, done) // a second signal ends the process at once
 
 	log.Printf("postern server listening on %s (network=%s, anchor=%s, woc=%s)", cfg.Addr, cfg.Network, cfg.Anchor, cfg.WocBase)
-	if err := http.ListenAndServe(cfg.Addr, app.handler); err != nil {
+	if err := serveUntilTold(told, listener, app, pushStopWait); err != nil {
 		log.Fatal(err)
 	}
 }
 
 // app is the assembled backend: its HTTP handler, the background loops
-// start runs, and close to release the index.
+// start runs, stopNotify to end the hook runs and pushes once told to stop, and
+// close to release the index.
 type app struct {
-	handler http.Handler
-	start   func(stop <-chan struct{})
-	close   func()
+	handler    http.Handler
+	start      func(stop <-chan struct{})
+	stopNotify func(limit time.Duration)
+	close      func()
+}
+
+// serveUntilTold starts a's loops and serves it on listener until told is done.
+// Then the listener and every connection close at once, a request in flight is
+// cut, the loops are stopped, and the pushes in flight get limit to end.
+func serveUntilTold(told context.Context, listener net.Listener, a *app, limit time.Duration) error {
+	stop := make(chan struct{})
+	a.start(stop)
+
+	server := &http.Server{Handler: a.handler}
+	failed := make(chan error, 1)
+	go func() { failed <- server.Serve(listener) }()
+	select {
+	case err := <-failed:
+		close(stop)
+		return err
+	case <-told.Done():
+	}
+	log.Printf("told to stop")
+	server.Close()
+	close(stop) // before the wait: what a loop stores now would get no push
+	a.stopNotify(limit)
+	return nil
+}
+
+// stopNotifying ends what a fan-out leaves running after it was told of a
+// record: no hook starts another run, and the pushes in flight get limit to end.
+func stopNotifying(hooks []*hook.Hook, sender *push.Sender) func(limit time.Duration) {
+	return func(limit time.Duration) {
+		for _, h := range hooks {
+			h.Stop()
+		}
+		if !sender.Stop(limit) {
+			log.Printf("stopping with a push still in flight after %s", limit)
+		}
+	}
+}
+
+// hooksIn is the hooks buildFanout put in fanout.
+func hooksIn(fanout notify.Fanout) []*hook.Hook {
+	var hooks []*hook.Hook
+	for _, n := range fanout {
+		if only, ok := n.(notify.Only); ok {
+			if h, ok := only.Notifier.(*hook.Hook); ok {
+				hooks = append(hooks, h)
+			}
+		}
+	}
+	return hooks
 }
 
 // newChain builds the chain the backend reads and broadcasts through. This is
@@ -180,6 +242,7 @@ func newApp(cfg config.Config) (*app, error) {
 		log.Printf("grist: mill %s, apps %v", cfg.MillKey, cfg.Apps)
 	}
 	viewFile := view.New(cfg.ViewFile)
+	hooks := hooksIn(fanout)
 
 	if cfg.IssuerKey == "" {
 		log.Printf("warning: POSTERN_ISSUER_KEY is not set, so any mint naming a key in %s licenses it, self-minted or not", strings.Join(cfg.Collections, ", "))
@@ -236,6 +299,13 @@ func newApp(cfg config.Config) (*app, error) {
 			go noteMillLicence(licenceChecker, cfg.MillKey, cfg.Apps)
 		}
 		go home.Run(stop, standby.DefaultInterval)
+		// A backend swapped inside a hook's debounce lost that run, so each hook
+		// runs once at start, at home only: its command takes in whatever waits.
+		if !home.Standby() {
+			for _, h := range hooks {
+				h.Trigger()
+			}
+		}
 		if siteIssuer != nil {
 			go siteIssuer.WarnIfLow(log.Printf) // 'site issuer low: <sats>', which the Mayor watches
 		}
@@ -246,7 +316,8 @@ func newApp(cfg config.Config) (*app, error) {
 		}
 	}
 
-	return &app{handler: standby.Middleware(home, handler, standby.WithPeers(cfg.Peers)), start: start, close: func() { store.Close() }}, nil
+	return &app{handler: standby.Middleware(home, handler, standby.WithPeers(cfg.Peers)), start: start,
+		stopNotify: stopNotifying(hooks, sender), close: func() { store.Close() }}, nil
 }
 
 // ruleCollections is the collections the licence rule walks: the cockpit's as
@@ -340,9 +411,10 @@ func newRelayOnlyApp(cfg config.Config) *app {
 	finder.Check()
 	log.Printf("relay-only: peers %s", strings.Join(cfg.PeerOrder, ", "))
 	return &app{
-		handler: standby.RelayOnly(finder, standby.WithPeers(cfg.Peers)),
-		start:   func(stop <-chan struct{}) { go finder.Run(stop, standby.DefaultInterval) },
-		close:   func() {},
+		handler:    standby.RelayOnly(finder, standby.WithPeers(cfg.Peers)),
+		start:      func(stop <-chan struct{}) { go finder.Run(stop, standby.DefaultInterval) },
+		stopNotify: func(time.Duration) {}, // nothing is notified
+		close:      func() {},
 	}
 }
 
@@ -447,15 +519,19 @@ func noteMillLicence(checker auth.LicenceChecker, millKey string, apps map[strin
 }
 
 // alertPusher pushes a new alert in its own goroutine, so a slow push service
-// never holds up the receiver's POST; a failure is logged.
+// never holds up the receiver's POST; a failure is logged. A stopping backend
+// waits for it as for any push.
 type alertPusher struct{ sender *push.Sender }
 
 func (p alertPusher) NotifyAlert(keys []string, ts int64, facts push.AlertFacts) (int, error) {
-	go func() {
+	started := p.sender.Start(func() {
 		if _, err := p.sender.NotifyAlert(keys, ts, facts); err != nil {
 			log.Printf("push of a new alert: %v", err)
 		}
-	}()
+	})
+	if !started {
+		log.Printf("push of a new alert: not sent, the backend is stopping")
+	}
 	return 0, nil
 }
 

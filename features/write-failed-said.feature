@@ -280,3 +280,18 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     Given the Issue a licence form and a chain that holds the issue
     When he confirms the issue, leaves the Key screen and comes back
     Then the holder field and Collection are disabled
+
+  Scenario: mw-06ggew.118 AC-1: a look-up by id that succeeds after he has left Search does not open the bead
+    Given Search in the app and a backend that holds each look-up by id
+    When he taps Open for one id, leaves Search and the look-up finds the bead
+    Then he stays where he went
+
+  Scenario: mw-06ggew.118 AC-2: an earlier look-up by id that succeeds after a later Open does not open its bead
+    Given Search in the app and a backend that holds each look-up by id
+    When he taps Open for one id, then for a second, and the first look-up finds the bead
+    Then he stays in Search and the second id's Open is still busy
+
+  Scenario: mw-06ggew.118 AC-3: an id whose look-up is still running cannot be looked up again
+    Given Search in the app and a backend that holds each look-up by id
+    When he taps Open for one id, then for a second, clears the box and types the first again
+    Then the first id's Open is disabled

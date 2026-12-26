@@ -35,34 +35,38 @@ function hitHref(hit: SearchHit, roots: ReadonlyMap<string, string>): string {
 }
 
 /** A bead id typed into Search that the phone's view does not hold: one tap
- * asks the backend for it (the read the bead screen does) and opens it. */
-function OpenById({ id }: { id: string }) {
+ * asks the backend for it (the read the bead screen does) and opens it, unless
+ * he has since tapped Open for another or left Search. It stays mounted while
+ * the box offers no id (null), so it still knows which look-ups are running. */
+function OpenById({ id }: { id: string | null }) {
   const key = useUnlockedKey();
   const [outcome, setOutcome] = useState<{ id: string; note: string }>();
-  const [busyId, setBusyId] = useState<string>();
-  // Which look-up was asked last: an earlier one ending leaves the later one's spinner and note alone.
+  const [running, setRunning] = useState<ReadonlySet<string>>(() => new Set());
+  // Which look-up was asked last: only its answer opens the bead or writes the note.
   const latest = useRef(0);
   const alive = useAlive();
+  if (id === null) return null;
   const note = outcome?.id === id ? outcome.note : undefined;
 
-  function open() {
+  function open(id: string) {
     if (!key) {
       setOutcome({ id, note: 'Unlock first to look it up.' });
       return;
     }
-    setBusyId(id);
+    setRunning((ids) => new Set(ids).add(id));
     const turn = ++latest.current;
     const mine = () => alive() && turn === latest.current;
     fetchBeadDetail(id, { key, mayorKey: getLiveState().mayorKey })
       .then((fetched) => {
+        if (!mine()) return;
         if (fetched.status === 'ok') navigate(beadHref(id));
-        else if (mine()) setOutcome({ id, note: fetched.status === 'missing' ? `no bead ${id}` : 'This backend cannot fetch one bead yet (docs/protocol.md §12).' });
+        else setOutcome({ id, note: fetched.status === 'missing' ? `no bead ${id}` : 'This backend cannot fetch one bead yet (docs/protocol.md §12).' });
       })
       .catch((err: unknown) => {
         if (mine()) setOutcome({ id, note: err instanceof Error ? err.message : String(err) });
       })
       .finally(() => {
-        if (mine()) setBusyId(undefined);
+        if (alive()) setRunning((ids) => new Set([...ids].filter((other) => other !== id)));
       });
   }
 
@@ -70,7 +74,7 @@ function OpenById({ id }: { id: string }) {
     <section className="flex flex-col gap-2" aria-label="Open by id">
       <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
         <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-faint">{id}</span>
-        <Button size="sm" variant="primary" icon="search" busy={busyId === id} onClick={open}>
+        <Button size="sm" variant="primary" icon="search" busy={running.has(id)} onClick={() => open(id)}>
           Open {id}
         </Button>
       </div>
@@ -163,7 +167,7 @@ export function SearchScreen({ q }: { q?: string }) {
           </section>
         )}
 
-        {offerOpen && <OpenById id={id} />}
+        <OpenById id={offerOpen ? id : null} />
 
         {query.trim() && hits.length === 0 && !offerOpen && <EmptyState icon="search" title="Nothing found">Beads you have opened are searched in full; others by title and summary.</EmptyState>}
 

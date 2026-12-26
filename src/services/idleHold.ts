@@ -13,10 +13,21 @@ export interface IdleHold {
   release(): void;
 }
 
+/** What runs the wait: setTimeout's two calls, or a clock a test moves by hand (mw-06ggew.92). */
+export interface IdleTimer {
+  set(run: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+const PAGE_TIMER: IdleTimer = {
+  set: (run, ms) => setTimeout(run, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout> | undefined),
+};
+
 /** Takes `acquire`'s hold now and lets it go after `idleMs` unless `rearm` is called first. */
-export function holdWhileActive(acquire: () => () => void, idleMs: number = TALK_IDLE_MS): IdleHold {
+export function holdWhileActive(acquire: () => () => void, idleMs: number = TALK_IDLE_MS, timer: IdleTimer = PAGE_TIMER): IdleHold {
   let letGo: (() => void) | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let waiting: unknown;
   let done = false;
 
   const drop = () => {
@@ -25,8 +36,8 @@ export function holdWhileActive(acquire: () => () => void, idleMs: number = TALK
     release?.();
   };
   const arm = () => {
-    clearTimeout(timer);
-    timer = setTimeout(drop, idleMs);
+    timer.clear(waiting);
+    waiting = timer.set(drop, idleMs);
   };
 
   letGo = acquire();
@@ -39,7 +50,7 @@ export function holdWhileActive(acquire: () => () => void, idleMs: number = TALK
     },
     release() {
       done = true;
-      clearTimeout(timer);
+      timer.clear(waiting);
       drop();
     },
   };

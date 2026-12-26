@@ -35,7 +35,7 @@ const chainSends = vi.fn(async () => 'cd'.repeat(32));
 const accepted = () => new Response(JSON.stringify({ txid: 'direct:' + 'ab'.repeat(32) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 /** What the backend saw: every POST that reached it, and every GET /api/view?why= it journaled. */
-let backend: { blobs: 'cut' | 'ok'; messages: 'ok' | 'cut'; posted: string[]; whys: string[]; uplink: number; stall: number; working: number };
+let backend: { blobs: 'cut' | 'ok'; messages: 'ok' | 'cut'; posted: string[]; whys: string[]; uplink: number; stall: number; working: number; carrying: number };
 
 /** His uplink that evening: the slowest the app waits for (UPLOAD_BYTES_PER_SECOND); what one picture's upload takes is its size over this. */
 const SLOW_UPLINK_BYTES_PER_S = UPLOAD_BYTES_PER_SECOND;
@@ -52,9 +52,14 @@ function bodyLength(body: BodyInit | null | undefined): number {
 /** The time the uplink takes to carry `bytes`, or the browser's AbortError the moment the caller gives up (the body never reaches the backend). */
 function carried(bytes: number, signal: AbortSignal | null | undefined): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, Math.ceil((bytes / backend.uplink) * 1000));
+    backend.carrying++;
+    const timer = setTimeout(() => {
+      backend.carrying--;
+      resolve();
+    }, Math.ceil((bytes / backend.uplink) * 1000));
     signal?.addEventListener('abort', () => {
       clearTimeout(timer);
+      backend.carrying--;
       reject(new DOMException('The user aborted a request.', 'AbortError'));
     });
   });
@@ -76,12 +81,30 @@ async function workDone(): Promise<void> {
   await until(() => backend.working === 0);
 }
 
+/** Lets the sender get as far as it can without the clock: quiet, or waiting on an upload the fake clock times. Its seal and hash run off the
+ * clock with no request yet to count, so workDone() alone would let a long step pass over them. */
+async function senderAtRest(): Promise<void> {
+  let idle = false;
+  void settledOutbox().then(() => {
+    idle = true;
+  });
+  await workDone();
+  await until(() => backend.working === 0 && (idle || backend.carrying > 0));
+}
+
+/** Passes `ms`, from one timer due to the next (mw-06ggew.92: a second at a time, an hour was 144,000 real turns), and lets the sender work
+ * only after a step in which one was due. */
 async function pass(ms: number): Promise<void> {
-  for (let spent = 0; spent < ms; spent += 1000) {
-    await workDone();
-    await vi.advanceTimersByTimeAsync(Math.min(1000, ms - spent));
-    await letStorageRun();
+  let over = false;
+  const end = setTimeout(() => {
+    over = true;
+  }, ms);
+  await senderAtRest();
+  while (!over) {
+    await vi.advanceTimersToNextTimerAsync();
+    if (!over) await senderAtRest();
   }
+  clearTimeout(end);
 }
 
 /** Holds the clock until the picture's upload has been made: the file is sealed by the browser's crypto (mw-8xe671n) and the
@@ -119,7 +142,7 @@ beforeEach(async () => {
   forgetOutboxState();
   await db.outbox.clear();
   held.reachable = true;
-  backend = { blobs: 'cut', messages: 'ok', posted: [], whys: [], uplink: Infinity, stall: 30, working: 0 };
+  backend = { blobs: 'cut', messages: 'ok', posted: [], whys: [], uplink: Infinity, stall: 30, working: 0, carrying: 0 };
   chainSends.mockClear();
   setChain({ ...realChain, sendText: chainSends } as Chain);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });

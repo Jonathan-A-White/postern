@@ -692,7 +692,7 @@ Feature: The Talk line screen: hold to talk, a buzz, a spoken answer, tap to cut
 
   # mw-1ox07o.1: an open talk ends by itself, so a phone put down does not stay lit for hours.
   Scenario: AC-12: with nothing happening for 5 minutes the screen and the silent loop are let go, and a hold takes them back (mw-1ox07o.1)
-    Given the 5 minutes of quiet are shortened so the scenario need not wait
+    Given the 5 minutes of quiet run on a clock the scenario moves
     And the Talk line is open with a believable speech recogniser
     When he holds the talk button and says "Hello" and lets go
     Then the screen is held awake and a silent loop plays
@@ -702,7 +702,7 @@ Feature: The Talk line screen: hold to talk, a buzz, a spoken answer, tap to cut
     Then the screen is held awake again and the silent loop plays again
 
   Scenario: AC-12: each hold, answer or tap starts the quiet limit again (mw-1ox07o.1)
-    Given the 5 minutes of quiet are shortened so the scenario need not wait
+    Given the 5 minutes of quiet run on a clock the scenario moves
     And the Talk line is open with a believable speech recogniser
     When he holds the talk button and says "Hello" and lets go
     And most of the quiet limit passes

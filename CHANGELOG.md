@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.197
+_2026-12-26_
+- Fixed: leaving the Key screen while a licence is being issued or revoked no longer lets you start it a second time.
+
 ## 0.8.194
 _2026-12-25_
 - Fixed: The sign-up limits now lift on time even if the server has been asleep.

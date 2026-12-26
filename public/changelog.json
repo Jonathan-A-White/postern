@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.197",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.109",
+    "kind": "fixed",
+    "text": "leaving the Key screen while a licence is being issued or revoked no longer lets you start it a second time."
+  },
+  {
     "version": "0.8.194",
     "date": "2026-12-25",
     "story": "mw-06ggew.106",

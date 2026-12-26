@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.198
+_2026-12-26_
+- Fixed: A message made of several parts is no longer left half saved, and one unreadable transaction no longer keeps the server's alarm on for good.
+
 ## 0.8.197
 _2026-12-26_
 - Fixed: leaving the Key screen while a licence is being issued or revoked no longer lets you start it a second time.

@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.198",
+    "date": "2026-12-26",
+    "story": "mw-ev7oyy.117",
+    "kind": "fixed",
+    "text": "A message made of several parts is no longer left half saved, and one unreadable transaction no longer keeps the server's alarm on for good."
+  },
+  {
     "version": "0.8.197",
     "date": "2026-12-26",
     "story": "mw-06ggew.109",

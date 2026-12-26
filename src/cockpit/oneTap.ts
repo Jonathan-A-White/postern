@@ -10,6 +10,7 @@ import { useSyncExternalStore } from 'react';
 import { eventsRepo } from '../data/repositories';
 import { useAnswers, useLiveQuery, useOutbox, useViewIndex } from './hooks';
 import { pendingAction } from '../model/outbox';
+import { getActiveAccount } from '../services/accounts';
 import { actionRemembered, rememberedTxid } from './remembered';
 import { useSend, type SuccessToast } from './send';
 
@@ -30,7 +31,8 @@ function subscribe(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
-const keyOf = (bead: string, action: string) => `${action}:${bead}`;
+/** By account too: two accounts can name a bead alike, and a tap in one says nothing of the other's. */
+const keyOf = (bead: string, action: string) => `${getActiveAccount().id} ${action}:${bead}`;
 
 /** Claims the tap; false when the same action on the same bead is already on its way. */
 function begin(key: string, label: string): boolean {

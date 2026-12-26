@@ -60,7 +60,7 @@ export async function sendTextMessage(params: SendMessageParams): Promise<string
   return inSpendTurn(address, async () => {
     const now = new Date();
     const via = params.via ?? 'backend';
-    const utxos = await loadSpendableUtxos(address, apiOptions, now, via);
+    const utxos = await loadSpendableUtxos(address, apiOptions, now, via, accountId);
 
     const eligibleUtxos = selectFeeUtxos(utxos, { exclude: [] });
     if (eligibleUtxos.length === 0) {

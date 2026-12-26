@@ -85,10 +85,11 @@ export const settingsRepo = {
   },
 
   /** The Later taps waiting for the app, handed over once. */
-  async takePendingLaters(): Promise<string[]> {
-    return db.transaction('rw', db.settings, async () => {
-      const row = await db.settings.get(PENDING_LATERS_KEY);
-      if (row) await db.settings.delete(PENDING_LATERS_KEY);
+  async takePendingLaters(accountId?: string): Promise<string[]> {
+    const store = storeOf(accountId);
+    return store.transaction('rw', store.settings, async () => {
+      const row = await store.settings.get(PENDING_LATERS_KEY);
+      if (row) await store.settings.delete(PENDING_LATERS_KEY);
       return (row?.value as string[] | undefined) ?? [];
     });
   },

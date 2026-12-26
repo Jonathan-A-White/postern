@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from 'react';
 import type { MessageRow } from '../data/db';
 import { parseRoute } from '../nav/route';
+import { onAccountChange } from './accounts';
 import { decodeTurn } from './talk';
 
 /** An answer that came this long ago is history being caught up, not an answer to wait for. */
@@ -30,6 +31,9 @@ export function getAnswerWaiting(): AnswerWaiting | undefined {
 export function dismissAnswerWaiting(): void {
   if (waiting) set(undefined);
 }
+
+// The answer that waits is the account's on screen: another account has its own (mw-06ggew.132).
+onAccountChange(dismissAnswerWaiting);
 
 export function useAnswerWaiting(): AnswerWaiting | undefined {
   return useSyncExternalStore(

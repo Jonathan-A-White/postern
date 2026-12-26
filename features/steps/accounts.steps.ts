@@ -9,6 +9,8 @@ import { addAccount, getActiveAccount, listAccounts, loadAccounts, resetAccounts
 import { apiFetch } from '../../src/services/apiAuth';
 import { getKey, lock, setKey } from '../../src/services/keySession';
 import { getCachedLicenceStatus, type LicenceStatus } from '../../src/services/licence';
+import { getAnswerWaiting, noteArrivedAnswer } from '../../src/services/answerWaiting';
+import { getIncomingRing, ringInApp } from '../../src/services/ringIn';
 
 vi.mock('../../src/services/session', () => ({
   persistSession: vi.fn(async () => true),
@@ -95,6 +97,25 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       await callBackend();
       expect(calls.at(-1)?.url).toBe('/api/me');
       expect(calls.at(-1)?.auth).toMatch(new RegExp(`^Postern2 ${OLD_KEY.toPublicKey().toString()}:`));
+    });
+  });
+  Scenario('mw-06ggew.132: the answer and ring bars of the account he left are gone after a switch', ({ Given, When, Then }) => {
+    Given('a phone on the second account with a Mayor answer waiting and a ring on screen', async () => {
+      await loadAccounts();
+      luke = await addAccount({ name: "Luke's factory", backendUrl: LUKES_BACKEND });
+      await switchAccount(luke.id);
+      const answer = JSON.stringify({ talk: { id: 't1', turn: 1 }, role: 'answer', text: 'done' });
+      noteArrivedAnswer({ id: MESSAGE_ID, txid: 'a'.repeat(64), vout: 0, seq: 1, class: 'talk', to: 'x', from: 'y', ts: 1000, ciphertext: '', plaintext: answer, direction: 'received', read: false, heard: false }, 1000);
+      await ringInApp({ txid: 'ring', reason: 'Back now.' });
+      expect(getAnswerWaiting()).toBeDefined();
+      expect(getIncomingRing()).toBeDefined();
+    });
+    When('he switches back to the first account', async () => {
+      await switchAccount(FIRST_ACCOUNT_ID);
+    });
+    Then('no answer is waiting and no ring is on screen', () => {
+      expect(getAnswerWaiting()).toBeUndefined();
+      expect(getIncomingRing()).toBeUndefined();
     });
   });
 });

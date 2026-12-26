@@ -117,7 +117,7 @@ function stage<T>(work: Promise<T>, sent: boolean, ms = DELIVER_STAGE_MS): Promi
 async function uploadStage(file: QueuedFile, options: DeliverOptions): Promise<Attachment> {
   const bytes = unpackBytes(file.data);
   try {
-    return await stage(uploadAttachment({ bytes, mime: attachmentMime(file.type), name: file.name, senderKey: options.key, recipientPublicKeyHex: options.mayorKey }), false, requestTimeoutMs(bytes.length) + 2 * API_TIMEOUT_MS);
+    return await stage(uploadAttachment({ bytes, mime: attachmentMime(file.type), name: file.name, senderKey: options.key, recipientPublicKeyHex: options.mayorKey, apiBase: options.apiBase }), false, requestTimeoutMs(bytes.length) + 2 * API_TIMEOUT_MS);
   } catch (err) {
     if (err instanceof ApiTimeoutError) {
       const timedOut = new ApiTimeoutError(false);
@@ -346,9 +346,9 @@ export function failureWhy(kind: OutboxKind, err: unknown): string {
 
 /** Tells the backend's journal that a row keeps failing on the phone (mw-o14xubc), by the one request that still goes while POSTs do not: the
  * bodiless view probe, saying why. The backend writes the key, the kind and the reason on its accepted line; the answer is not read. */
-async function reportFailure(kind: OutboxKind, err: unknown, key: Uint8Array): Promise<void> {
+async function reportFailure(kind: OutboxKind, err: unknown, key: Uint8Array, apiBase?: string): Promise<void> {
   try {
-    const response = await apiFetch(`/view?why=${failureWhy(kind, err)}`, { headers: { 'If-None-Match': '*' } }, { unlockedKey: key });
+    const response = await apiFetch(`/view?why=${failureWhy(kind, err)}`, { headers: { 'If-None-Match': '*' } }, { unlockedKey: key, apiBase });
     void response.body?.cancel().catch(() => undefined);
   } catch (reportErr) {
     console.warn('Could not report a failing outbox row:', reportErr);
@@ -433,7 +433,7 @@ async function drain(lane: Lane, force: boolean): Promise<void> {
       const nextAt = Math.min(failedAt + retryDelay(attempts), waitingUntil ?? Infinity);
       const report = shouldReportFailure({ attempts, reportedAt: row.reportedAt }, failedAt);
       await outboxRepo.update(row.id as number, { attempts, nextAt, note: failureWords(err), error, ...(report ? { reportedAt: failedAt } : {}) }, accountId);
-      if (report) void reportFailure(row.kind, err, options.key);
+      if (report) void reportFailure(row.kind, err, options.key, options.apiBase);
       look(nextAt);
       // Out of reach, nothing behind it would go either and his order is kept. While the backend answers, the failure is this row's
       // own and the rows behind it go on; a Talk turn still waits on its earlier turn.

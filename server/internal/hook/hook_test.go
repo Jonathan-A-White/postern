@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -206,5 +207,22 @@ func TestANilHookIsANoOp(t *testing.T) {
 func TestDefaultTimeoutOutlastsAHandsStep(t *testing.T) {
 	if DefaultTimeout < 22*time.Minute {
 		t.Fatalf("the hook's timeout %s is shorter than mw's 12-minute lock wait plus a 10-minute hands step", DefaultTimeout)
+	}
+}
+
+func TestAStoppedHookStartsNoRun(t *testing.T) {
+	var runs atomic.Int32
+	h := New("unused", WithDebounce(50*time.Millisecond), WithRunner(func(context.Context) ([]byte, error) {
+		runs.Add(1)
+		return nil, nil
+	}))
+
+	h.Trigger() // due, not yet run
+	h.Stop()
+	h.Trigger()
+	time.Sleep(300 * time.Millisecond)
+
+	if got := runs.Load(); got != 0 {
+		t.Fatalf("runs after Stop = %d, want 0", got)
 	}
 }

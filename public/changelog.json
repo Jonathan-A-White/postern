@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.211",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.123",
+    "kind": "fixed",
+    "text": "leaving the Key screen and coming back no longer lets you pay for a second licence while the first is still being made."
+  },
+  {
     "version": "0.8.210",
     "date": "2026-12-26",
     "story": "mw-06ggew.118",

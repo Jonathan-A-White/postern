@@ -15,7 +15,8 @@ import { JobsChip } from './JobsScreen';
 import { useAnswers, useCardArchiveRead, useEmergencyCount, useMessages, useUnlockedKey, useViewIndex } from './hooks';
 import type { MessageRow } from '../data/db';
 import { refreshNow, useLive } from '../services/live';
-import { acceptOfferedMayorKey, fingerprint } from '../services/me';
+import { fingerprint } from '../services/me';
+import { useTrustMayorKey } from './useTrustMayorKey';
 import { isPushSubscribed, pushSupported, rememberPushSubscribed, subscribeToPush } from '../services/push';
 import { publicKeyHexFromMasterKey } from '../services/vault';
 import { beadHref, formatRoute, threadHrefFor } from '../nav/route';
@@ -29,6 +30,7 @@ import type { LiveCard as LiveCardData } from '../model/cards';
 import { navigate } from '../router';
 import { toast } from '../ui/toastStore';
 import { noteAfterBroadcast } from '../services/noteAfterBroadcast';
+import { NOT_SAVED, sayWriteFailed } from '../ui/writeFailed';
 
 function UnreadThreads({ index }: { index?: ViewIndex }) {
   const messages = useMessages();
@@ -47,18 +49,29 @@ function UnreadThreads({ index }: { index?: ViewIndex }) {
       .filter(([key]) => listedAsUnread(key, newest.get(key) ?? 0, index, now))
       .sort((a, b) => b[1].row.ts - a[1].row.ts);
   }, [messages, index, now]);
+  const [notSaved, setNotSaved] = useState<string>();
+  const alive = useAlive();
   if (threads.length === 0) return null;
+  const markAll = () => {
+    setNotSaved(undefined);
+    void Promise.all(threads.map(([key]) => markThreadSeen(key === 'general' ? undefined : key))).catch(() => sayWriteFailed(alive(), NOT_SAVED, setNotSaved, 'Mark all read'));
+  };
   return (
     <section className="flex flex-col gap-2" aria-label="Unread from the Mayor">
       <SectionTitle
         action={
-          <Button size="sm" variant="ghost" onClick={() => void Promise.all(threads.map(([key]) => markThreadSeen(key === 'general' ? undefined : key)))}>
+          <Button size="sm" variant="ghost" onClick={markAll}>
             Mark all read
           </Button>
         }
       >
         Unread from the Mayor
       </SectionTitle>
+      {notSaved && (
+        <p role="alert" className="text-[13px] text-danger">
+          {notSaved}
+        </p>
+      )}
       <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
         {threads.map(([key, { row, count }]) => {
           const bead = key.startsWith('bead:') ? key.slice(5) : undefined;
@@ -252,6 +265,7 @@ const EMPTY: Record<WaitsFor, { title: string; text: string }> = {
 export function NeedsScreen({ who = 'you' }: { who?: WaitsFor }) {
   const view = useViewIndex();
   const live = useLive();
+  const mayorKey = useTrustMayorKey();
   const answers = useAnswers();
   const messages = useMessages();
   const [refreshing, setRefreshing] = useState(false);
@@ -290,12 +304,17 @@ export function NeedsScreen({ who = 'you' }: { who?: WaitsFor }) {
             tone="needs"
             icon="key"
             action={
-              <Button size="sm" onClick={() => void acceptOfferedMayorKey().then(() => refreshNow({ view: 'mayor-key' }))}>
+              <Button size="sm" onClick={mayorKey.trust}>
                 Trust it
               </Button>
             }
           >
             The backend names a different Mayor key: {fingerprint(live.offeredMayorKey)}. Messages still go to the one you trusted.
+            {mayorKey.notSaved && (
+              <p role="alert" className="text-[13px] text-danger">
+                {mayorKey.notSaved}
+              </p>
+            )}
           </Banner>
         )}
         <NotifyPrompt />

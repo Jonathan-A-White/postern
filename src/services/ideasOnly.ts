@@ -2,7 +2,7 @@
 // setting and works out whether the mode is on now, so the app asks (GET /api/ideas-only/{key}),
 // changes it (PUT, the whole setting, only for its own key) and hears the stream's `ideas-only`
 // event. The last answer is kept in the settings table so the Settings section and the banner
-// read with no network.
+// read with no network, and held in memory too, so they read it where the phone would not keep it.
 import { accountsRepo, settingsRepo } from '../data/repositories';
 import { EMPTY_SETTING, onUntil, readAnswer, recordedWords, type IdeasOnlyKept, type IdeasOnlySetting } from '../model/ideasOnly';
 import { apiFetch } from './apiAuth';
@@ -24,11 +24,44 @@ export type IdeasOnlyResult =
 
 const path = (keyHex: string): string => `/ideas-only/${keyHex}`;
 
+/** The newest answer the backend gave, by the account and the key that asked (mw-06ggew.115). */
+const heard = new Map<string, IdeasOnlyKept>();
+const listeners = new Set<() => void>();
+const slot = (accountId: string, keyHex: string): string => `${accountId}:${keyHex}`;
+
+function hear(accountId: string, kept: IdeasOnlyKept): void {
+  heard.set(slot(accountId, kept.key), kept);
+  for (const listener of listeners) listener();
+}
+
+/** Called whenever an answer is heard, before the phone has kept it, or if it never does. */
+export function onIdeasOnlyHeard(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** The answer heard this session for this account and key: the same object until another is heard. */
+export function heardIdeasOnly(accountId: string, keyHex: string): IdeasOnlyKept | undefined {
+  return heard.get(slot(accountId, keyHex));
+}
+
+/** What every reader takes: the newer of the stored row and the answer heard, for this account and key only. */
+export function newerIdeasOnly(keyHex: string, stored: IdeasOnlyKept | undefined, answer: IdeasOnlyKept | undefined): IdeasOnlyKept | undefined {
+  const row = stored?.key === keyHex ? stored : undefined;
+  return answer && answer.key === keyHex && (!row || answer.at >= row.at) ? answer : row;
+}
+
+/** Forgets every answer heard: the next launch's state (tests). */
+export function forgetHeardIdeasOnly(): void {
+  heard.clear();
+}
+
 async function keep(keyHex: string, response: Response, accountId: string): Promise<IdeasOnlyResult> {
   const answer = readAnswer(await response.json().catch(() => undefined));
   if (!answer) return { ok: false, reason: 'unreachable', message: 'The backend answered with something that is not Ideas only.' };
   const kept: IdeasOnlyKept = { key: keyHex, ...answer, at: Date.now() };
   // The answer is the account's that asked, whichever account is active when it comes (mw-9rp4hu.5).
+  hear(accountId, kept);
   // The backend has answered (a change is made by then): a refused note of it is not a failed save (mw-06ggew.97).
   await noteAfterBroadcast(accountsRepo.update(accountId, { ideasOnly: kept }), 'the Ideas only answer');
   return { ok: true, kept };
@@ -81,10 +114,13 @@ export async function applyIdeasOnlyEvent(myKeyHex: string, data: string, accoun
   if (typeof event.key !== 'string' || event.key.toLowerCase() !== myKeyHex.toLowerCase() || typeof event.on !== 'boolean') return false;
   const until = event.on && typeof event.until === 'number' ? event.until : 0;
   const stored = (await accountsRepo.list()).find((account) => account.id === accountId)?.ideasOnly;
-  const kept = stored?.key === myKeyHex ? stored : undefined;
+  const kept = newerIdeasOnly(myKeyHex, stored, heardIdeasOnly(accountId, myKeyHex));
   // The event does not say what turned it on; the answer asked for right after does.
   const by = !event.on ? '' : kept?.state.on ? kept.state.by : 'until';
-  await accountsRepo.update(accountId, { ideasOnly: { key: myKeyHex, setting: baseSetting(kept), state: { on: event.on, until, by }, at: Date.now() } });
+  const next: IdeasOnlyKept = { key: myKeyHex, setting: baseSetting(kept), state: { on: event.on, until, by }, at: Date.now() };
+  hear(accountId, next);
+  // A refused note of it must not stop the exact state being asked for.
+  await noteAfterBroadcast(accountsRepo.update(accountId, { ideasOnly: next }), 'the Ideas only event');
   return true;
 }
 
@@ -99,8 +135,9 @@ export async function onIdeasOnlyEvent(key: Uint8Array, data: string): Promise<v
 export async function recordedNoteNow(): Promise<string | undefined> {
   const key = getKey();
   if (!key) return undefined;
-  const kept = await settingsRepo.getIdeasOnly();
-  if (kept?.key !== publicKeyHexFromMasterKey(key)) return undefined;
+  const keyHex = publicKeyHexFromMasterKey(key);
+  const accountId = accountsRepo.activeNow().id;
+  const kept = newerIdeasOnly(keyHex, await settingsRepo.getIdeasOnly(), heardIdeasOnly(accountId, keyHex));
   const until = onUntil(kept, Date.now());
   return until === undefined ? undefined : recordedWords(until, Date.now());
 }

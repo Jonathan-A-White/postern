@@ -213,3 +213,52 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     When the held issue goes through
     Then the Issue button can be tapped and says Issue
     And the new licence is listed under Issued licences
+
+  Scenario: mw-06ggew.115 AC-1: a refused "Trust it" on Me is said, and the offer to trust the key stays
+    Given the Me screen offering a new Mayor key and a phone that cannot keep it
+    When he taps Trust it
+    Then the screen says the change was not saved, with none of the error's words
+    And the new Mayor key is still offered
+
+  Scenario: mw-06ggew.115 AC-1: a refused "Trust it" on Needs you is said, and the offer to trust the key stays
+    Given Needs you offering a new Mayor key and a phone that cannot keep it
+    When he taps Trust it
+    Then the screen says the change was not saved, with none of the error's words
+    And the new Mayor key is still offered
+
+  Scenario: mw-06ggew.115 AC-2: an Ideas only answer the phone cannot keep is read the same by the section, the banner and the recorded words
+    Given the Ideas only section, the banner and a waiting tap, with a phone that cannot keep the answer
+    When he turns Ideas only on for an hour
+    Then the section, the banner and the recorded words say the same end time
+    And a message sent now is noted as recorded for after that time
+
+  Scenario: mw-06ggew.115 AC-3: an answer the phone could not keep is not shown for a second key
+    Given the Ideas only section, the banner and a waiting tap, with a phone that cannot keep the answer
+    When he turns Ideas only on for an hour
+    And a second key is unlocked with the backend out of reach
+    Then neither the section, the banner nor the recorded words say Ideas only is on
+    And a message sent now is not noted as recorded for later
+
+  Scenario: mw-06ggew.115 AC-3: an answer the phone could not keep is not shown for a second account
+    Given the Ideas only section, the banner and a waiting tap, with a phone that cannot keep the answer
+    When he turns Ideas only on for an hour
+    And he switches to a second account with the backend out of reach
+    Then neither the section, the banner nor the recorded words say Ideas only is on
+    And a message sent now is not noted as recorded for later
+
+  Scenario: mw-06ggew.115 AC-3: an answer stored after the refusal is newer, and is the one shown
+    Given the Ideas only section, the banner and a waiting tap, with a phone that cannot keep the answer
+    When he turns Ideas only on for an hour
+    And a newer answer that ends an hour later is stored
+    Then the section, the banner and the recorded words say the newer end time
+
+  Scenario: mw-06ggew.115 sweep: a refused "Mark all read" on Needs you is said, and the thread stays unread
+    Given Needs you with an unread message and a phone that cannot mark it read
+    When he taps Mark all read
+    Then the screen says the change was not saved, with none of the error's words
+    And the message is still unread
+
+  Scenario: mw-06ggew.115 sweep: an Ideas only event the phone cannot keep is still shown
+    Given the Ideas only section, the banner and a waiting tap, with a phone that cannot keep the answer
+    When the stream says Ideas only is on for an hour
+    Then the section, the banner and the recorded words say the same end time

@@ -5,7 +5,7 @@ import '@testing-library/react/dont-cleanup-after-each';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
-import { useState } from 'react';
+import { useState, type ReactElement } from 'react';
 import { PrivateKey } from '@bsv/sdk';
 import { chain, setChain, type Chain } from '../../src/chain';
 import { IssueLicences } from '../../src/key/IssueLicences';
@@ -13,6 +13,14 @@ import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { KeyVault } from '../../src/key';
 import { Conversation } from '../../src/cockpit/Conversation';
 import { IdeasOnlySection } from '../../src/cockpit/IdeasOnlySection';
+import { IdeasOnlyBanner } from '../../src/cockpit/IdeasOnlyBanner';
+import { NeedsScreen } from '../../src/cockpit/NeedsScreen';
+import { WaitingNote } from '../../src/cockpit/WaitingNote';
+import { describeUntil, recordedWords, untilClock } from '../../src/model/ideasOnly';
+import { addAccount, resetAccounts, switchAccount } from '../../src/services/accounts';
+import { applyIdeasOnlyEvent, forgetHeardIdeasOnly, recordedNoteNow } from '../../src/services/ideasOnly';
+import { mayorKeyState, reconcileMayorKey } from '../../src/services/me';
+import { setMayorPublicKey } from '../../src/services/messages';
 import { forgetLastKnown } from '../../src/cockpit/lastKnown';
 import { MeScreen } from '../../src/cockpit/MeScreen';
 import { RemindersSection } from '../../src/cockpit/RemindersSection';
@@ -22,14 +30,14 @@ import { FilterBar } from '../../src/cockpit/FilterBar';
 import { SearchScreen } from '../../src/cockpit/SearchScreen';
 import { saveFilter } from '../../src/cockpit/savedFilters';
 import { db, type MessageRow } from '../../src/data/db';
-import { accountsRepo, draftsRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
+import { accountsRepo, draftsRepo, messagesRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../src/push/classOptions';
 import { DEFAULT_REMINDER_SETTINGS } from '../../src/push/reminder';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 import { mergeConversation } from '../../src/model/conversation';
 import { lock, setKey } from '../../src/services/keySession';
 import { encodeThreadedMessage } from '../../src/services/threads';
-import { createMnemonic } from '../../src/services/vault';
+import { createMnemonic, publicKeyHexFromMasterKey } from '../../src/services/vault';
 import { currentToasts, dismissAllToasts } from '../../src/ui/toastStore';
 import { ISSUER_MASTER } from '../../tests/support/issue-burst';
 
@@ -38,7 +46,26 @@ const doubles = vi.hoisted(() => ({
   /** A held billing mark for one holder, where a scenario holds two at once. */
   billingFor: new Map<string, Promise<void>>(),
   blob: undefined as Promise<string> | undefined,
+  /** A Mayor key the backend has offered, as the live state would carry it. */
+  offered: undefined as string | undefined,
+  /** Why each refresh of the view was asked for. */
+  refreshed: [] as (string | undefined)[],
 }));
+
+vi.mock('../../src/services/live', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/live')>();
+  return {
+    ...actual,
+    useLive: () => {
+      const live = actual.useLive();
+      return doubles.offered ? { ...live, offeredMayorKey: doubles.offered } : live;
+    },
+    refreshNow: (options?: Parameters<typeof actual.refreshNow>[0]) => {
+      doubles.refreshed.push(options?.view);
+      return actual.refreshNow(options);
+    },
+  };
+});
 
 vi.mock('../../src/services/billing', () => ({
   readApiOnly: async () => new Set<string>(),
@@ -105,9 +132,12 @@ async function fresh(): Promise<void> {
   doubles.billing = undefined;
   doubles.billingFor.clear();
   doubles.blob = undefined;
+  doubles.offered = undefined;
+  doubles.refreshed.length = 0;
   vi.unstubAllGlobals();
   forgetLastKnown();
   forgetIssuerWork();
+  forgetHeardIdeasOnly();
   await Promise.all([db.vault.clear(), db.settings.clear(), db.messages.clear()]);
 }
 
@@ -381,17 +411,77 @@ async function openByIdScreen() {
   };
 }
 
-function ideasOnlyBackend(): void {
+function ideasOnlyBackend(): { until: () => number; goDown: () => void } {
   let until = 0;
+  let down = false;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (down) throw new TypeError('Failed to fetch');
       if (isChallengeRequest(String(url))) return challengeResponse();
       if (init?.method === 'PUT') until = (JSON.parse(String(init.body)) as { until: number }).until;
       const on = until * 1000 > Date.now();
       return new Response(JSON.stringify({ setting: { until, reaches: {} }, state: { on, until: on ? until : 0, by: on ? 'until' : '' } }), { status: 200 });
     }),
   );
+  return {
+    until: () => until,
+    goDown: () => {
+      down = true;
+    },
+  };
+}
+
+// mw-06ggew.115 (a): "Trust it" for a new Mayor key, on a phone that refuses to keep it.
+const PINNED_KEY = PrivateKey.fromHex('33'.repeat(32)).toPublicKey().toString();
+const OFFERED_KEY = PrivateKey.fromHex('44'.repeat(32)).toPublicKey().toString();
+
+async function offeringScreen(shown: ReactElement): Promise<void> {
+  await fresh();
+  await setMayorPublicKey(PINNED_KEY);
+  await reconcileMayorKey(OFFERED_KEY);
+  doubles.offered = OFFERED_KEY;
+  render(shown);
+  await screen.findByRole('button', { name: 'Trust it' });
+  await settle();
+  vi.spyOn(settingsRepo, 'set').mockRejectedValue(new Error(REFUSAL));
+}
+
+// mw-06ggew.115 (b): every reader of the Ideas only answer, on a phone that refuses to keep it.
+async function ideasOnlyReaders() {
+  await fresh();
+  await resetAccounts();
+  const backend = ideasOnlyBackend();
+  setKey(ISSUER_MASTER);
+  const refusal = vi.spyOn(accountsRepo, 'update').mockRejectedValue(new Error(REFUSAL));
+  render(
+    <>
+      <IdeasOnlySection />
+      <IdeasOnlyBanner />
+      <div data-testid="waiting-note">
+        <WaitingNote />
+      </div>
+    </>,
+  );
+  await waitFor(() => expect(screen.getByRole('button', { name: 'For an hour' })).toBeEnabled());
+  await settle();
+  return { backend, refusal };
+}
+
+const ideasState = () => screen.getByTestId('ideas-only-state').textContent;
+const waitingNote = () => screen.getByTestId('waiting-note').textContent;
+
+async function allSayTheEnd(until: number): Promise<void> {
+  await waitFor(() => expect(ideasState()).toBe(`On until ${describeUntil(until)}`));
+  await waitFor(() => expect(screen.getByTestId('ideas-only-banner')).toHaveTextContent(`Ideas only until ${untilClock(until, Date.now())}`));
+  expect(waitingNote()).toBe(recordedWords(until, Date.now()));
+}
+
+async function noneSaysOn(): Promise<void> {
+  await settle();
+  expect(ideasState()).not.toMatch(/^On until /);
+  expect(screen.queryByTestId('ideas-only-banner')).not.toBeInTheDocument();
+  expect(waitingNote()).toBe('Sent, waiting for the factory');
 }
 
 // mw-06ggew.109: he leaves the Key screen while a spend is in flight, and comes back to a new mount of it.
@@ -986,5 +1076,129 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
       const issued = within(screen.getByRole('region', { name: 'Issued licences' }));
       expect(issued.getByTitle(SECOND_ADDRESS)).toBeInTheDocument();
     });
+  });
+
+  for (const [title, givenText, shown] of [
+    ['mw-06ggew.115 AC-1: a refused "Trust it" on Me is said, and the offer to trust the key stays', 'the Me screen offering a new Mayor key and a phone that cannot keep it', <MeScreen />],
+    ['mw-06ggew.115 AC-1: a refused "Trust it" on Needs you is said, and the offer to trust the key stays', 'Needs you offering a new Mayor key and a phone that cannot keep it', <NeedsScreen />],
+  ] as const) {
+    Scenario(title, ({ Given, When, Then, And }) => {
+      Given(givenText, () => offeringScreen(shown));
+      When('he taps Trust it', () => tap(screen.getByRole('button', { name: 'Trust it' })));
+      Then("the screen says the change was not saved, with none of the error's words", () => saidInline(document.body));
+      And('the new Mayor key is still offered', async () => {
+        expect(screen.getByRole('button', { name: 'Trust it' })).toBeEnabled();
+        expect(await mayorKeyState()).toEqual({ pinned: PINNED_KEY, offered: OFFERED_KEY });
+        expect(doubles.refreshed).not.toContain('mayor-key');
+      });
+    });
+  }
+
+  const readersGiven = 'the Ideas only section, the banner and a waiting tap, with a phone that cannot keep the answer';
+  const forAnHourTap = () => tap(screen.getByRole('button', { name: 'For an hour' }));
+
+  Scenario('mw-06ggew.115 AC-2: an Ideas only answer the phone cannot keep is read the same by the section, the banner and the recorded words', ({ Given, When, Then, And }) => {
+    let readers: Awaited<ReturnType<typeof ideasOnlyReaders>>;
+    Given(readersGiven, async () => {
+      readers = await ideasOnlyReaders();
+    });
+    When('he turns Ideas only on for an hour', forAnHourTap);
+    Then('the section, the banner and the recorded words say the same end time', () => allSayTheEnd(readers.backend.until()));
+    And('a message sent now is noted as recorded for after that time', async () => {
+      expect(await recordedNoteNow()).toBe(recordedWords(readers.backend.until(), Date.now()));
+    });
+  });
+
+  for (const [title, moveText, move] of [
+    [
+      'mw-06ggew.115 AC-3: an answer the phone could not keep is not shown for a second key',
+      'a second key is unlocked with the backend out of reach',
+      async () => {
+        await act(async () => setKey(PrivateKey.fromHex('55'.repeat(32)).toArray('be', 32) as unknown as Uint8Array));
+      },
+    ],
+    [
+      'mw-06ggew.115 AC-3: an answer the phone could not keep is not shown for a second account',
+      'he switches to a second account with the backend out of reach',
+      async () => {
+        await act(async () => {
+          const second = await addAccount({ name: 'Second' });
+          await switchAccount(second.id);
+          setKey(ISSUER_MASTER);
+        });
+      },
+    ],
+  ] as const) {
+    Scenario(title, ({ Given, When, Then, And }) => {
+      let readers: Awaited<ReturnType<typeof ideasOnlyReaders>>;
+      Given(readersGiven, async () => {
+        readers = await ideasOnlyReaders();
+      });
+      When('he turns Ideas only on for an hour', forAnHourTap);
+      And(moveText, async () => {
+        await allSayTheEnd(readers.backend.until());
+        readers.backend.goDown();
+        await move();
+      });
+      Then('neither the section, the banner nor the recorded words say Ideas only is on', noneSaysOn);
+      And('a message sent now is not noted as recorded for later', async () => {
+        expect(await recordedNoteNow()).toBeUndefined();
+        cleanup();
+        lock();
+        await resetAccounts();
+      });
+    });
+  }
+
+  Scenario('mw-06ggew.115 AC-3: an answer stored after the refusal is newer, and is the one shown', ({ Given, When, Then, And }) => {
+    let readers: Awaited<ReturnType<typeof ideasOnlyReaders>>;
+    let newer: number;
+    Given(readersGiven, async () => {
+      readers = await ideasOnlyReaders();
+    });
+    When('he turns Ideas only on for an hour', forAnHourTap);
+    And('a newer answer that ends an hour later is stored', async () => {
+      await allSayTheEnd(readers.backend.until());
+      newer = readers.backend.until() + 3600;
+      readers.refusal.mockRestore();
+      await act(() =>
+        settingsRepo.setIdeasOnly({ key: publicKeyHexFromMasterKey(ISSUER_MASTER), setting: { until: newer, reaches: {} }, state: { on: true, until: newer, by: 'until' }, at: Date.now() + 1000 }),
+      );
+      await settle();
+    });
+    Then('the section, the banner and the recorded words say the newer end time', () => allSayTheEnd(newer));
+  });
+
+  Scenario('mw-06ggew.115 sweep: a refused "Mark all read" on Needs you is said, and the thread stays unread', ({ Given, When, Then, And }) => {
+    Given('Needs you with an unread message and a phone that cannot mark it read', async () => {
+      await fresh();
+      await db.messages.put({ ...GARDEN, read: false, ts: Math.floor(Date.now() / 1000) });
+      vi.spyOn(messagesRepo, 'markThreadRead').mockRejectedValue(new Error(REFUSAL));
+      render(<NeedsScreen />);
+      await screen.findByRole('button', { name: 'Mark all read' });
+      await settle();
+    });
+    When('he taps Mark all read', () => tap(screen.getByRole('button', { name: 'Mark all read' })));
+    Then("the screen says the change was not saved, with none of the error's words", () => saidInline(screen.getByRole('region', { name: 'Unread from the Mayor' })));
+    And('the message is still unread', async () => {
+      expect(screen.getByRole('button', { name: 'Mark all read' })).toBeEnabled();
+      expect(await db.messages.get(GARDEN.id)).toMatchObject({ read: false });
+    });
+  });
+
+  Scenario('mw-06ggew.115 sweep: an Ideas only event the phone cannot keep is still shown', ({ Given, When, Then }) => {
+    let until: number;
+    Given(readersGiven, async () => {
+      await ideasOnlyReaders();
+    });
+    When('the stream says Ideas only is on for an hour', async () => {
+      const mine = publicKeyHexFromMasterKey(ISSUER_MASTER);
+      until = Math.floor(Date.now() / 1000) + 3600;
+      await act(async () => {
+        expect(await applyIdeasOnlyEvent(mine, JSON.stringify({ key: mine, on: true, until }))).toBe(true);
+      });
+      await settle();
+    });
+    Then('the section, the banner and the recorded words say the same end time', () => allSayTheEnd(until));
   });
 });

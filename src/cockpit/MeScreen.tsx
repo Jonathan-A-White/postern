@@ -22,7 +22,8 @@ import { RemindersSection } from './RemindersSection';
 import { TalkSection } from './TalkSection';
 import { WhatsNewOnGitHub } from './WhatsNew';
 import { refreshNow, stopLive, useLive } from '../services/live';
-import { acceptOfferedMayorKey, fingerprint } from '../services/me';
+import { fingerprint } from '../services/me';
+import { useTrustMayorKey } from './useTrustMayorKey';
 import { isPushSubscribed, pushSupported, rememberPushSubscribed, subscribeToPush } from '../services/push';
 import { publicKeyHexFromMasterKey } from '../services/vault';
 import { settingsRepo } from '../data/repositories';
@@ -225,6 +226,7 @@ function TestVoice() {
 export function MeScreen() {
   const key = useUnlockedKey();
   const live = useLive();
+  const mayorKey = useTrustMayorKey();
   const expires = sessionExpiresAt();
   const label = liveLabel(live);
   const build = describeBuild(APP_VERSION_STRING);
@@ -295,12 +297,17 @@ export function MeScreen() {
                   tone="needs"
                   icon="key"
                   action={
-                    <Button size="sm" onClick={() => void acceptOfferedMayorKey().then(() => refreshNow({ view: 'mayor-key' }))}>
+                    <Button size="sm" onClick={mayorKey.trust}>
                       Trust it
                     </Button>
                   }
                 >
                   The backend now names {fingerprint(live.offeredMayorKey)}. Only trust it if you moved or re-keyed the Mayor.
+                  {mayorKey.notSaved && (
+                    <p role="alert" className="text-[13px] text-danger">
+                      {mayorKey.notSaved}
+                    </p>
+                  )}
                 </Banner>
               </div>
             )}

@@ -1053,11 +1053,12 @@ the same map as text.
 
 ## The poller
 
-A background goroutine walks `POSTERN_ANCHOR`'s history (`GET
-/address/{addr}/history` on WhatsOnChain) on a fixed interval. For every
-transaction it hasn't already processed, it fetches the raw tx hex once,
-inspects every output's locking script, and stores one index record for each
-output shaped `OP_FALSE OP_RETURN <'nftgate'> <version> <payload>` — the
+A background goroutine walks `POSTERN_ANCHOR`'s history on WhatsOnChain on a
+fixed interval: `GET /address/{addr}/unconfirmed/history`, then
+`GET /address/{addr}/confirmed/history` page by page, newest first, back to the
+first page whose transactions it has all seen. For every transaction it hasn't
+already processed, it fetches the raw tx hex once, inspects every output's
+locking script, and stores one index record for each output shaped `OP_FALSE OP_RETURN <'nftgate'> <version> <payload>` — the
 `nftgate` record framing `src/bsv/record.ts` defines (see
 `docs/research/messages.md`). A transaction with no such output is still
 marked processed, so it's never re-fetched.

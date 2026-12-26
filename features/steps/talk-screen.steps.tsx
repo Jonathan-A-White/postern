@@ -29,6 +29,7 @@ import { installHonestSpeech, type HonestSpeech } from '../../tests/support/hone
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 import { backendDownWoc, type BackendDownWoc } from '../../tests/support/fake-woc';
 import { TURN_TEXT_MAX_BYTES, type TalkTurn } from '../../src/model/talkLine';
+import { TALK_IDLE_MS } from '../../src/services/idleHold';
 import { forgetOutboxState, settledOutbox } from '../../src/services/outbox';
 import { settlePhone } from '../../tests/support/empty-phone';
 import { imageSeam } from '../../src/images/shrink';
@@ -37,11 +38,38 @@ import { currentToasts, dismissAllToasts } from '../../src/ui/toastStore';
 const clock = vi.hoisted(() => ({ at: 1_000_000 }));
 vi.mock('../../src/services/clock', () => ({ now: () => clock.at }));
 
-// mw-1ox07o.1: the 5 minutes of quiet (src/services/idleHold.ts), run on a short clock when a scenario says so.
-const quiet = vi.hoisted(() => ({ ms: undefined as number | undefined }));
+// mw-1ox07o.1: the 5 minutes of quiet (src/services/idleHold.ts), run on a clock the steps move when a scenario says so, so a
+// step a full host stalls does not let the hold go (mw-06ggew.92).
+const quiet = vi.hoisted(() => {
+  let at = 0;
+  let handles = 0;
+  const due = new Map<unknown, { at: number; run: () => void }>();
+  return {
+    byHand: false,
+    timer: {
+      set: (run: () => void, ms: number): unknown => {
+        due.set(++handles, { at: at + ms, run });
+        return handles;
+      },
+      clear: (handle: unknown) => void due.delete(handle),
+    },
+    pass(ms: number) {
+      at += ms;
+      for (const [handle, wait] of due) {
+        if (wait.at > at) continue;
+        due.delete(handle);
+        wait.run();
+      }
+    },
+    reset() {
+      this.byHand = false;
+      due.clear();
+    },
+  };
+});
 vi.mock('../../src/services/idleHold', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../src/services/idleHold')>();
-  return { ...original, holdWhileActive: (acquire: () => () => void) => original.holdWhileActive(acquire, quiet.ms ?? original.TALK_IDLE_MS) };
+  return { ...original, holdWhileActive: (acquire: () => () => void) => original.holdWhileActive(acquire, original.TALK_IDLE_MS, quiet.byHand ? quiet.timer : undefined) };
 });
 
 const sendTurn = vi.fn();
@@ -343,7 +371,7 @@ async function fresh(): Promise<void> {
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: shareDoubles.writeText }, configurable: true });
   stopSpeaking(); // a speech paused by a screen left in the last scenario must not be resumed by this one
   silentFor = 0;
-  quiet.ms = undefined;
+  quiet.reset();
   mayor.here = undefined;
   lock();
   dismissAnswerWaiting();
@@ -2292,17 +2320,21 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
   });
 
   // mw-1ox07o.1: an open talk ends by itself.
-  const QUIET_MS = 2400;
   const heldAwakeWithLoop = async () => {
     await waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(releasedAwake));
     await waitFor(() => expect(loopPlaying()).toBe(true));
   };
   let releasedAwake = 0;
   const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  /** Moves the quiet clock on by `share` of the limit, once what he did last has reached the screen. */
+  const quietPasses = async (share: number) => {
+    await act(async () => {});
+    act(() => quiet.pass(TALK_IDLE_MS * share));
+  };
 
   Scenario('AC-12: with nothing happening for 5 minutes the screen and the silent loop are let go, and a hold takes them back (mw-1ox07o.1)', ({ Given, And, When, Then }) => {
-    Given('the 5 minutes of quiet are shortened so the scenario need not wait', () => {
-      quiet.ms = QUIET_MS;
+    Given('the 5 minutes of quiet run on a clock the scenario moves', () => {
+      quiet.byHand = true;
       releasedAwake = 0;
     });
     And('the Talk line is open with a believable speech recogniser', lineOpen);
@@ -2311,9 +2343,7 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       await heldAwakeWithLoop();
       releasedAwake = request.mock.calls.length;
     });
-    When('the quiet limit passes with nothing happening', async () => {
-      await wait(QUIET_MS + 400);
-    });
+    When('the quiet limit passes with nothing happening', () => quietPasses(1));
     Then('the screen is let go and the silent loop has stopped', async () => {
       await waitFor(() => expect(release).toHaveBeenCalledTimes(1));
       expect(loopPlaying()).toBe(false);
@@ -2325,16 +2355,20 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
   });
 
   Scenario('AC-12: each hold, answer or tap starts the quiet limit again (mw-1ox07o.1)', ({ Given, And, When, Then }) => {
-    Given('the 5 minutes of quiet are shortened so the scenario need not wait', () => {
-      quiet.ms = QUIET_MS;
+    Given('the 5 minutes of quiet run on a clock the scenario moves', () => {
+      quiet.byHand = true;
     });
     And('the Talk line is open with a believable speech recogniser', lineOpen);
     When('he holds the talk button and says {string} and lets go', holdsAndSays);
-    And('most of the quiet limit passes', () => wait(QUIET_MS * 0.4));
-    And('the Mayor answers {string} on model {string}', mayorAnswers);
-    And('most of the quiet limit passes again', () => wait(QUIET_MS * 0.4));
+    And('most of the quiet limit passes', () => quietPasses(0.4));
+    And('the Mayor answers {string} on model {string}', async (c: unknown, text: string, model: string) => {
+      await mayorAnswers(c, text, model);
+      // The answer is being read: it has reached the screen, and started the quiet limit again.
+      await talkButton('Stop reading');
+    });
+    And('most of the quiet limit passes again', () => quietPasses(0.4));
     And('he taps {string}', tapButton);
-    And('most of the quiet limit passes once more', () => wait(QUIET_MS * 0.4));
+    And('most of the quiet limit passes once more', () => quietPasses(0.4));
     Then('the screen is still held awake and the silent loop still plays', () => {
       expect(request).toHaveBeenCalledTimes(1);
       expect(release).not.toHaveBeenCalled();

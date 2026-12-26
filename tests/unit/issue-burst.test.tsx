@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../src/data/db';
 import { IssueLicences } from '../../src/key/IssueLicences';
+import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { CHAIN_READ_GAP_MS, resetChainPacer, setChainReadGapMs } from '../../src/services/chainPacer';
 import { resetSharedChainReads } from '../../src/services/sharedChainReads';
 import { HOLDERS, ISSUER_MASTER, serveBackendAndWhatsOnChain } from '../support/issue-burst';
@@ -28,6 +29,7 @@ describe('issuing three licences in a row against a rate-limited WhatsOnChain', 
 
   afterEach(() => {
     cleanup();
+    forgetIssuerWork();
     vi.unstubAllGlobals();
     setChainReadGapMs(0);
   });

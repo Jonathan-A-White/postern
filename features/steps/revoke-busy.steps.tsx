@@ -8,6 +8,7 @@ import { afterAll, expect, vi, type MockInstance } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { db } from '../../src/data/db';
 import { IssueLicences } from '../../src/key/IssueLicences';
+import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { setBusyRetryDelaysMs } from '../../src/services/chainBusy';
 import { resetChainPacer, setChainReadGapMs } from '../../src/services/chainPacer';
 import { resetSharedChainReads } from '../../src/services/sharedChainReads';
@@ -69,6 +70,7 @@ afterAll(() => {
 describeFeature(feature, ({ BeforeEachScenario, AfterEachScenario, Scenario }) => {
   BeforeEachScenario(async () => {
     cleanup();
+    forgetIssuerWork();
     await db.pendingSpends.clear();
     await db.settings.clear();
     resetSharedChainReads();

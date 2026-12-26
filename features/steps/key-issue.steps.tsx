@@ -10,6 +10,7 @@ import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { PrivateKey } from '@bsv/sdk';
 import { KeyVault } from '../../src/key';
+import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { chain, setChain, type Chain, type LicenceStatus } from '../../src/chain';
 import { COCKPIT_COLLECTION } from '../../src/services/collections';
 import { qrPathData } from '../../src/key/qr';
@@ -89,6 +90,7 @@ const REVOKED: IssuedLicenceEntry = {
 
 async function unlockedWith(collections?: Array<{ name: string; app?: string }>) {
   cleanup();
+  forgetIssuerWork();
   // The Key screen's own reads of the chain (licence, balance) are answered here, never by the network:
   // a read that failed late put the licence block's alert beside the Issue section's (mw-cvwm1u.24).
   if (previousChain) setChain(previousChain);

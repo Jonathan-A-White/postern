@@ -39,6 +39,7 @@ import { fixtureDetail, MAYOR } from '../../tests/support/cockpit-fixture';
 import { db, type MessageRow } from '../../src/data/db';
 import { accountsRepo, draftsRepo, messagesRepo, outboxRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
 import { forgetOutboxState, settledOutbox } from '../../src/services/outbox';
+import { settlePhone } from '../../tests/support/empty-phone';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../src/push/classOptions';
 import { DEFAULT_REMINDER_SETTINGS } from '../../src/push/reminder';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
@@ -146,7 +147,10 @@ async function fresh(): Promise<void> {
   forgetLastKnown();
   forgetIssuerWork();
   forgetHeardIdeasOnly();
-  await Promise.all([db.vault.clear(), db.settings.clear(), db.messages.clear()]);
+  // A retried outbox row is let finish before the phone is emptied (mw-gq6.557).
+  await settlePhone();
+  forgetOutboxState();
+  await Promise.all([db.vault.clear(), db.settings.clear(), db.messages.clear(), db.outbox.clear()]);
 }
 
 afterAll(() => {
@@ -602,8 +606,6 @@ const markAndComeBack = async () => {
 /** A refused row, or a pending one with its why open. */
 async function markScreen(state: 'failed' | 'pending') {
   await fresh();
-  forgetOutboxState();
-  await db.outbox.clear();
   const id = await db.outbox.add({ kind: 'action', bead: 'mw-a', payload: {}, created: 1, attempts: 3, state, ...(state === 'failed' ? { failure: 'unknown class' } : { note: 'cut' }) });
   // The mark drawn from the store, as its screens draw it: gone once the row is.
   function StoredMark() {

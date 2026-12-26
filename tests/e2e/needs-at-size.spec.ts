@@ -202,9 +202,9 @@ test('a Needs you badge that shows ends the wait at once', async ({ page }) => {
   await page.setContent('<nav aria-label="Places"><a href="/x">Needs you <span>12+</span></a></nav>');
   // mw-6ww.175.56: the 5 s is real time, scaled by the larger of the host read before and after.
   const before = await hostSlowdown(page);
-  const started = Date.now();
+  const started = performance.now();
   await needsBadgeShows(page, 60_000);
-  const took = Date.now() - started;
+  const took = performance.now() - started;
   expect(took).toBeLessThan(5000 * Math.max(before, await hostSlowdown(page)));
 });
 

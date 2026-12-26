@@ -46,8 +46,8 @@ function rendererZygote(browserPid: number): number {
  */
 function freezeNewRenderers(zygote: number, ms: number): number[] {
   const frozen: number[] = [];
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {
     for (const pid of readFileSync(`/proc/${zygote}/task/${zygote}/children`, 'utf8').trim().split(/\s+/).filter(Boolean).map(Number)) {
       if (frozen.includes(pid)) continue;
       try {
@@ -76,7 +76,7 @@ test('a page whose renderer is gone mid-setup: the setup ends within 45 s, and t
   const zygote = rendererZygote(pid);
   try {
     process.kill(zygote, 'SIGSTOP');
-    const started = Date.now();
+    const started = performance.now();
     const setup = context.newPage().then(
       () => 'the page was set up',
       (error: Error) => error.message,
@@ -89,7 +89,7 @@ test('a page whose renderer is gone mid-setup: the setup ends within 45 s, and t
     process.kill(zygote, 'SIGKILL');
     const outcome = await Promise.race([
       setup,
-      new Promise<string>((resolve) => setTimeout(() => resolve('the setup was still waiting at 45 s'), 45_000 - (Date.now() - started))),
+      new Promise<string>((resolve) => setTimeout(() => resolve('the setup was still waiting at 45 s'), 45_000 - (performance.now() - started))),
     ]);
     expect(outcome).toContain("the page's target detached during its setup (Render process gone.)");
     expect(watch.said().at(-1)).toMatch(/page setup stopped after \d+ s: the page's target detached during its setup \(Render process gone\.\)/);

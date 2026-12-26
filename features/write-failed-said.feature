@@ -262,3 +262,21 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     Given the Ideas only section, the banner and a waiting tap, with a phone that cannot keep the answer
     When the stream says Ideas only is on for an hour
     Then the section, the banner and the recorded words say the same end time
+
+  Scenario: mw-06ggew.110 AC-1: while an issue is in flight the holder field, Scan and Collection are disabled, and a failure leaves what he typed
+    Given the Issue a licence form on a phone that can scan and a chain that holds the issue
+    When he confirms the issue
+    Then the holder field, Scan and Collection are disabled
+    When the held issue fails
+    Then the holder field, Scan and Collection can be used again
+    And the holder field still holds what he typed
+
+  Scenario: mw-06ggew.110: a camera left open is closed when the issue is confirmed
+    Given the Issue a licence form with the camera open and a chain that holds the issue
+    When he confirms the issue
+    Then the camera is closed and Scan is disabled
+
+  Scenario: mw-06ggew.110: coming back to the Key screen during an issue finds the holder field and Collection disabled
+    Given the Issue a licence form and a chain that holds the issue
+    When he confirms the issue, leaves the Key screen and comes back
+    Then the holder field and Collection are disabled

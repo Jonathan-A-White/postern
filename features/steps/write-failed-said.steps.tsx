@@ -505,8 +505,76 @@ const fillIssueForm = () => {
   fireEvent.change(screen.getByLabelText('Collection'), { target: { value: 'legend' } });
 };
 
+// mw-06ggew.110: what of the Issue a licence form can be changed.
+const holderField = () => screen.getByLabelText("Holder's public key");
+const collectionChoice = () => screen.getByLabelText('Collection');
+const scanButton = () => screen.getByRole('button', { name: 'Scan' });
+
+/** A phone that has a QR reader and a camera that is still being opened. */
+function withScanner(): void {
+  vi.stubGlobal(
+    'BarcodeDetector',
+    class {
+      detect = async () => [];
+    },
+  );
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => new Promise(() => undefined) } });
+}
+
 describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
-  AfterEachScenario(() => cleanup());
+  AfterEachScenario(() => {
+    cleanup();
+    Reflect.deleteProperty(navigator, 'mediaDevices');
+  });
+
+  Scenario('mw-06ggew.110 AC-1: while an issue is in flight the holder field, Scan and Collection are disabled, and a failure leaves what he typed', ({ Given, When, Then, And }) => {
+    Given('the Issue a licence form on a phone that can scan and a chain that holds the issue', async () => {
+      await issueForm();
+      withScanner();
+    });
+    When('he confirms the issue', confirmIssue);
+    Then('the holder field, Scan and Collection are disabled', () => {
+      expect(holderField()).toBeDisabled();
+      expect(scanButton()).toBeDisabled();
+      expect(collectionChoice()).toBeDisabled();
+    });
+    When('the held issue fails', () => fail('the node said no'));
+    Then('the holder field, Scan and Collection can be used again', () => {
+      expect(holderField()).toBeEnabled();
+      expect(scanButton()).toBeEnabled();
+      expect(collectionChoice()).toBeEnabled();
+    });
+    And('the holder field still holds what he typed', () => {
+      expect(holderField()).toHaveValue(HOLDER_KEY);
+    });
+  });
+
+  Scenario('mw-06ggew.110: a camera left open is closed when the issue is confirmed', ({ Given, When, Then }) => {
+    Given('the Issue a licence form with the camera open and a chain that holds the issue', async () => {
+      await issueForm();
+      withScanner();
+      fireEvent.change(holderField(), { target: { value: HOLDER_KEY } });
+      await tap(scanButton());
+      expect(screen.getByTestId('scan-video')).toBeInTheDocument();
+    });
+    When('he confirms the issue', confirmIssue);
+    Then('the camera is closed and Scan is disabled', () => {
+      expect(screen.queryByTestId('scan-video')).not.toBeInTheDocument();
+      expect(scanButton()).toBeDisabled();
+    });
+  });
+
+  Scenario('mw-06ggew.110: coming back to the Key screen during an issue finds the holder field and Collection disabled', ({ Given, When, Then }) => {
+    Given('the Issue a licence form and a chain that holds the issue', issueForm);
+    When('he confirms the issue, leaves the Key screen and comes back', async () => {
+      await confirmIssue();
+      await comeBack();
+    });
+    Then('the holder field and Collection are disabled', () => {
+      expect(holderField()).toBeDisabled();
+      expect(collectionChoice()).toBeDisabled();
+    });
+  });
 
   Scenario('mw-06ggew.77 AC-1: a revoke that fails after the Key screen closed is said in a toast', ({ Given, When, Then, And }) => {
     Given('a held licence on the Key screen and a backend that holds the revoke', revokeScreen);

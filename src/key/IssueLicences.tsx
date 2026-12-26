@@ -26,7 +26,7 @@ const PRIMARY_BUTTON =
 const SMALL_BUTTON = 'inline-flex h-8 items-center rounded-lg border border-line bg-raised px-3 text-sm disabled:opacity-45';
 /** Every error text wraps anywhere: a transaction id or a provider's words are one long word and would run off the edge. */
 const WRAP = '[overflow-wrap:anywhere]';
-const FIELD = 'h-11 rounded-xl border border-line bg-sunken px-3 text-[15px]';
+const FIELD = 'h-11 rounded-xl border border-line bg-sunken px-3 text-[15px] disabled:opacity-45';
 
 type RowStatus = 'pending' | 'held' | 'revoked';
 
@@ -380,6 +380,8 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
     // Refused too in the tick before the first tap's re-render: a second tap must not build a second mint.
     if (!beginIssue(issuerPublicKeyHex)) return;
     setOutcome({ name: 'issuing' });
+    // A camera left open would write the holder field while it is disabled.
+    setScanning(false);
     let issued: Awaited<ReturnType<typeof chain.issueLicence>> | undefined;
     const accountId = getActiveAccount().id;
     try {
@@ -479,13 +481,14 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
           id="holder-key"
           className={`${FIELD} font-mono`}
           value={holder}
+          disabled={work.issuing}
           autoComplete="off"
           spellCheck={false}
           placeholder="02… or 03… (66 hex characters)"
           onChange={(e) => setHolder(e.target.value)}
         />
         {hasBarcodeDetector() && !scanning && (
-          <button className={`${BUTTON} self-start`} onClick={() => setScanning(true)}>
+          <button className={`${BUTTON} self-start`} disabled={work.issuing} onClick={() => setScanning(true)}>
             Scan
           </button>
         )}
@@ -496,6 +499,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
           id="issue-collection"
           className={FIELD}
           value={collection}
+          disabled={work.issuing}
           onChange={(e) => {
             setChosen(e.target.value);
             setNeedsCollection(false);

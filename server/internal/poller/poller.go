@@ -29,11 +29,20 @@ const AlarmAfter = 10 * time.Minute
 // 5 s tick.
 const relogAfter = 30 * time.Minute
 
+// stuckAfter is how long a transaction may go on failing, while the history
+// reads, before it is stuck: kept and tried again, but only every stuckEvery,
+// and no longer a failure of the poll.
+const (
+	stuckAfter = time.Hour
+	stuckEvery = time.Hour
+)
+
 // Status is what the poller says of itself, for GET /healthz: when it last
-// read the anchor to the end, and the error of the polls failing now.
+// read the anchor to the end, and the error of the polls failing now. A
+// transaction that is stuck (stuckAfter) does not make a poll a failing one.
 type Status struct {
 	OK           bool      `json:"ok"`                    // the last poll succeeded (or none has run yet)
-	LastGoodPoll time.Time `json:"lastGoodPoll,omitzero"` // when a poll last read everything new
+	LastGoodPoll time.Time `json:"lastGoodPoll,omitzero"` // when a poll last read everything new, the stuck ones aside
 	LastError    string    `json:"lastError,omitempty"`   // the failing polls' latest error
 	LastErrorAt  time.Time `json:"lastErrorAt,omitzero"`  // when it came
 	FailingSince time.Time `json:"failingSince,omitzero"` // when the polls began failing in a row
@@ -53,12 +62,14 @@ type Poller struct {
 
 	// retry holds the transactions that failed in an earlier poll: the
 	// next poll's walk stops at a page it knows, which may lie past them.
+	// One with several records is in it too while they are being stored.
 	// retryFile, when set, keeps it over a restart (retryfile.go).
 	retry          map[string]failedTx // by txid
 	failedSo       int                 // the latest place given in retry
 	retryFile      string
 	retryChanged   bool      // retry differs from what retryFile holds
 	saveFailedSaid time.Time // when a failing write of retryFile was last said
+	walkDownSince  time.Time // when the history began failing to read; zero while it reads
 
 	mu       sync.Mutex
 	status   Status
@@ -67,10 +78,15 @@ type Poller struct {
 }
 
 // failedTx is a transaction awaiting a retry: the latest height the walk read
-// for it (0 while unconfirmed), and its place in the order of first failures.
+// for it (0 while unconfirmed), and its place in the order it was listed.
 type failedTx struct {
 	height int
 	place  int
+	// since is when it first failed (zero: not yet), moved on by the time the
+	// history then failed to read.
+	since   time.Time
+	stuck   bool      // failing for stuckAfter: said in the log, not a failure of the poll
+	nextTry time.Time // a stuck one is left alone until then
 }
 
 // WithLogf overrides log.Printf for the poller's failure and alarm lines.
@@ -78,7 +94,8 @@ func WithLogf(logf func(format string, args ...any)) Option {
 	return func(p *Poller) { p.logf = logf }
 }
 
-// WithClock overrides time.Now, for the status and the alarm's ten minutes.
+// WithClock overrides time.Now, for the status, the alarm's ten minutes and a
+// stuck transaction's hour.
 func WithClock(now func() time.Time) Option {
 	return func(p *Poller) { p.now = now }
 }
@@ -172,16 +189,22 @@ func (p *Poller) history() ([]chain.HistoryEntry, error) {
 }
 
 // PollOnce walks the anchor address's history once: every transaction not
-// already seen is fetched exactly once, and every output of it that carries
-// an nftgate record is stored. A transaction with no record-carrying output
-// is still marked seen, so it isn't re-fetched on the next pass. A
-// transaction that fails does not hold back the ones behind it: every one is
-// tried, the failures are retried by the next poll, and the error names them.
+// already seen, and every one awaiting a retry, is fetched, and every output
+// of it that carries an nftgate record is stored, once. A transaction with no
+// record-carrying output is still marked seen, so it isn't re-fetched on the
+// next pass. A transaction that fails does not hold back the ones behind it:
+// every one is tried, the failures are retried by the next poll, and the error
+// names them. One that is stuck (stuckAfter) is tried every stuckEvery and left
+// out of the error.
 func (p *Poller) PollOnce() error {
 	history, err := p.history()
 	if err != nil {
+		if p.walkDownSince.IsZero() {
+			p.walkDownSince = p.now()
+		}
 		return fmt.Errorf("fetching anchor history: %w", err)
 	}
+	p.leaveOutWalkOutage()
 
 	// What failed before comes first (it is older), unless the walk met it again.
 	inWalk := make(map[string]bool, len(history))
@@ -192,15 +215,26 @@ func (p *Poller) PollOnce() error {
 
 	var failures []error
 	for _, entry := range todo {
-		if p.store.SeenTx(entry.TxHash) {
-			p.dropRetry(entry.TxHash)
+		// One in the retry list is processed even if seen: seen says only that
+		// its first record is stored.
+		listed, retrying := p.retry[entry.TxHash]
+		if !retrying && p.store.SeenTx(entry.TxHash) {
+			continue
+		}
+		if listed.stuck && p.now().Before(listed.nextTry) {
+			p.keepForRetry(entry) // the walk may have a newer height for it
 			continue
 		}
 
 		if err := p.processTx(entry.TxHash, entry.Height); err != nil {
 			p.keepForRetry(entry)
-			failures = append(failures, fmt.Errorf("processing tx %s: %w", entry.TxHash, err))
+			if !p.noteFailure(entry.TxHash, err) {
+				failures = append(failures, fmt.Errorf("processing tx %s: %w", entry.TxHash, err))
+			}
 			continue
+		}
+		if listed.stuck {
+			p.logf("stuck transaction %s stored at last, failing since %s", entry.TxHash, listed.since.Format(time.RFC3339))
 		}
 		p.dropRetry(entry.TxHash)
 	}
@@ -212,8 +246,46 @@ func (p *Poller) PollOnce() error {
 	return errors.Join(failures...)
 }
 
-// keepForRetry remembers a transaction that failed. One that had failed before
-// keeps its place.
+// noteFailure times a listed transaction's failure, and reports whether it is
+// stuck, saying so the first time it is.
+func (p *Poller) noteFailure(txid string, err error) (stuck bool) {
+	failed, now := p.retry[txid], p.now()
+	if failed.since.IsZero() {
+		failed.since = now
+		p.retryChanged = true
+	}
+	if !failed.stuck && now.Sub(failed.since) >= stuckAfter {
+		failed.stuck, p.retryChanged = true, true
+		p.logf("transaction %s is stuck, failing since %s: kept, tried every %v, and no longer failing the poll: %v", txid, failed.since.Format(time.RFC3339), stuckEvery, err)
+	}
+	if failed.stuck {
+		failed.nextTry = now.Add(stuckEvery)
+	}
+	p.retry[txid] = failed
+	return failed.stuck
+}
+
+// leaveOutWalkOutage moves every waiting transaction's first failure on by the
+// time the history failed to read, once it reads again: stuckAfter counts only
+// the time it was working.
+func (p *Poller) leaveOutWalkOutage() {
+	if p.walkDownSince.IsZero() {
+		return
+	}
+	down := p.now().Sub(p.walkDownSince)
+	p.walkDownSince = time.Time{}
+	for txid, failed := range p.retry {
+		if failed.stuck || failed.since.IsZero() {
+			continue
+		}
+		failed.since = failed.since.Add(down)
+		p.retry[txid] = failed
+		p.retryChanged = true
+	}
+}
+
+// keepForRetry lists a transaction to be tried again. One already listed keeps
+// its place.
 func (p *Poller) keepForRetry(entry chain.HistoryEntry) {
 	failed, ok := p.retry[entry.TxHash]
 	if !ok {
@@ -273,27 +345,37 @@ func (p *Poller) processTx(txid string, height int) error {
 	}
 	signer, _ := record.ExtractSignerPublicKey(rawTxHex) // "" if the scriptSig isn't pubkey-shaped
 
-	// What failed before this one is on disk before this one is stored: once
-	// stored, a restart's walk may stop at its page and never read back.
-	p.saveRetries()
-
-	found := false
+	var records []index.Record
 	for _, output := range outputs {
 		decoded, ok := record.DecodeScript(output.ScriptHex)
 		if !ok {
 			continue
 		}
-
-		found = true
-		stored, err := p.store.Append(index.Record{
+		records = append(records, index.Record{
 			TxID:      txid,
 			Vout:      output.Vout,
 			ScriptHex: output.ScriptHex,
 			Height:    height,
-			FirstSeen: time.Now().UTC(),
 			Payload:   decoded.Payload,
 			Signer:    signer,
 		})
+	}
+
+	// The first of several records marks the transaction seen, so it is listed
+	// until the last is in: a failed store, or a stop, between them.
+	if len(records) > 1 {
+		p.keepForRetry(chain.HistoryEntry{TxHash: txid, Height: height})
+	}
+	// What failed before this one is on disk before this one is stored: once
+	// stored, a restart's walk may stop at its page and never read back.
+	p.saveRetries()
+
+	for _, rec := range records {
+		if p.store.Has(txid, rec.Vout) {
+			continue // an earlier try stored it, and told of it
+		}
+		rec.FirstSeen = time.Now().UTC()
+		stored, err := p.store.Append(rec)
 		if err != nil {
 			return fmt.Errorf("storing record: %w", err)
 		}
@@ -303,7 +385,7 @@ func (p *Poller) processTx(txid string, height int) error {
 		}
 	}
 
-	if !found {
+	if len(records) == 0 {
 		p.store.MarkSeen(txid)
 	}
 	return nil

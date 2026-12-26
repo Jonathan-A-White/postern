@@ -9,8 +9,8 @@ import { shot, sized } from './shot';
 
 test.use({ serviceWorkers: 'block', viewport: sized({ width: 390, height: 844 }) });
 
-// mw-06ggew.113: one flow, each step standing on the one before, so a limit of its own, from what it does: 3 page loads, the
-// added backend's check and 2 switches of account, each reading an account's records afresh, at 30 s each (17 s calm in all).
+// mw-06ggew.113: one flow, each step standing on the one before, so a limit of its own, 180 s, for what it does:
+// 4 page loads, the added backend's check and 2 switches of account, each reading an account's records afresh (17 s calm in all).
 test('a second account is added by its backend, switched to and from, and removed', async ({ page }) => {
   test.setTimeout(6 * 30_000);
   const mnemonic = createMnemonic();

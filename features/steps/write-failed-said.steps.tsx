@@ -13,6 +13,7 @@ import { IssueLicences } from '../../src/key/IssueLicences';
 import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { KeyVault } from '../../src/key';
 import { Conversation } from '../../src/cockpit/Conversation';
+import { OutboxMark } from '../../src/cockpit/OutboxMark';
 import { IdeasOnlySection } from '../../src/cockpit/IdeasOnlySection';
 import { IdeasOnlyBanner } from '../../src/cockpit/IdeasOnlyBanner';
 import { NeedsScreen } from '../../src/cockpit/NeedsScreen';
@@ -27,6 +28,7 @@ import { MeScreen } from '../../src/cockpit/MeScreen';
 import { RemindersSection } from '../../src/cockpit/RemindersSection';
 import { TalkScreen } from '../../src/cockpit/TalkScreen';
 import { useDraft } from '../../src/cockpit/useDraft';
+import { useLiveQuery } from '../../src/cockpit/hooks';
 import { FilterBar } from '../../src/cockpit/FilterBar';
 import { SearchScreen } from '../../src/cockpit/SearchScreen';
 import { saveFilter } from '../../src/cockpit/savedFilters';
@@ -35,7 +37,8 @@ import { navigate, useRoute } from '../../src/router';
 import { sealDocument } from '../../src/services/documents';
 import { fixtureDetail, MAYOR } from '../../tests/support/cockpit-fixture';
 import { db, type MessageRow } from '../../src/data/db';
-import { accountsRepo, draftsRepo, messagesRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
+import { accountsRepo, draftsRepo, messagesRepo, outboxRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
+import { forgetOutboxState, settledOutbox } from '../../src/services/outbox';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../src/push/classOptions';
 import { DEFAULT_REMINDER_SETTINGS } from '../../src/push/reminder';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
@@ -594,6 +597,38 @@ const markAndComeBack = async () => {
   await tap(apiOnlySwitch(0));
   await comeBack();
 };
+
+// mw-06ggew.127: Retry, Retry now and Discard on an outbox mark, on a phone that refuses the write.
+/** A refused row, or a pending one with its why open. */
+async function markScreen(state: 'failed' | 'pending') {
+  await fresh();
+  forgetOutboxState();
+  await db.outbox.clear();
+  const id = await db.outbox.add({ kind: 'action', bead: 'mw-a', payload: {}, created: 1, attempts: 3, state, ...(state === 'failed' ? { failure: 'unknown class' } : { note: 'cut' }) });
+  // The mark drawn from the store, as its screens draw it: gone once the row is.
+  function StoredMark() {
+    const row = useLiveQuery(() => outboxRepo.get(id), [id], undefined);
+    return row ? <OutboxMark row={row} /> : null;
+  }
+  const view = render(<StoredMark />);
+  if (state === 'pending') await tap(await screen.findByRole('button', { name: 'Pending: tap for why' }));
+  await screen.findByRole('button', { name: 'Discard' });
+  return { id, view };
+}
+
+/** The repository write under a button, refused: every time, or once. */
+function refuseOutboxWrite(button: string, once: boolean): void {
+  const spy = vi.spyOn(outboxRepo, button === 'Discard' ? 'remove' : 'requeue');
+  if (once) spy.mockRejectedValueOnce(new Error(REFUSAL));
+  else spy.mockRejectedValue(new Error(REFUSAL));
+}
+
+const tapMark = async (name: string) => {
+  await tap(screen.getByRole('button', { name }));
+  await act(() => settledOutbox());
+};
+/** The alerts whose whole text is the words: a refused row's own alert holds more. */
+const notSavedAlerts = () => screen.queryAllByRole('alert').filter((alert) => alert.textContent === NOT_SAVED);
 
 describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
   AfterEachScenario(() => {
@@ -1473,5 +1508,81 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
       expect(apiOnlySwitch(0)).toBeEnabled();
     });
     And('one toast says the billing mark failed for the first holder', () => oneToast(`Billing mark for ${HOLDER_SHOWN} failed: the node said no`));
+  });
+
+  const givenRow = { failed: 'a refused row on the screen', pending: 'a pending row on the screen with its why open' } as const;
+  for (const [state, button, buttons] of [
+    ['failed', 'Retry', ['Retry', 'Discard']],
+    ['failed', 'Discard', ['Retry', 'Discard']],
+    ['pending', 'Retry now', ['Retry now', 'Discard']],
+    ['pending', 'Discard', ['Retry now', 'Discard']],
+  ] as const) {
+    const kind = state === 'failed' ? 'refused' : 'pending';
+
+    Scenario(`mw-06ggew.127 AC-1: a refused "${button}" on a ${kind} row is said under the mark, and the buttons stay`, ({ Given, When, Then, And }) => {
+      Given(`${givenRow[state]} and a phone that cannot write the outbox`, async () => {
+        await markScreen(state);
+        refuseOutboxWrite(button, false);
+      });
+      When(`he taps ${button}`, () => tapMark(button));
+      Then("the mark says it was not saved, with none of the error's words", () => {
+        expect(notSavedAlerts()).toHaveLength(1);
+        expect(document.body).not.toHaveTextContent(REFUSAL);
+      });
+      And(`the buttons ${buttons.join(' and ')} are still there`, () => {
+        for (const name of buttons) expect(screen.getByRole('button', { name })).toBeEnabled();
+      });
+      And('no toast is shown', noToast);
+    });
+
+    Scenario(`mw-06ggew.127 AC-2: a second "${button}" on a ${kind} row that is written takes the words away`, ({ Given, When, Then, And }) => {
+      let id: number;
+      Given(`${givenRow[state]} and a phone that cannot write the outbox once`, async () => {
+        ({ id } = await markScreen(state));
+        refuseOutboxWrite(button, true);
+      });
+      When(`he taps ${button}`, async () => {
+        await tapMark(button);
+        expect(notSavedAlerts()).toHaveLength(1);
+      });
+      And(`he taps ${button} again`, () => tapMark(button));
+      Then('the mark no longer says it was not saved', async () => {
+        await waitFor(() => expect(notSavedAlerts()).toHaveLength(0));
+        noToast();
+      });
+      const written = button === 'Discard' ? 'the row is forgotten' : state === 'failed' ? 'the row waits to be sent again' : 'the row is put back as untried';
+      And(written, async () => {
+        if (button === 'Discard') {
+          await waitFor(async () => expect(await db.outbox.get(id)).toBeUndefined());
+          await waitFor(() => expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull());
+          return;
+        }
+        // Requeued: its three tries and its old words are forgotten. The sender may have tried it once again since.
+        await waitFor(async () => {
+          const stored = await db.outbox.get(id);
+          expect(stored?.state).toBe('pending');
+          expect(stored?.attempts).toBeLessThan(3);
+          expect(stored?.failure).toBeUndefined();
+          expect(stored?.note).toBeUndefined();
+        });
+        if (state === 'failed') await waitFor(() => expect(screen.queryByTestId('failed-note')).toBeNull());
+      });
+    });
+  }
+
+  Scenario('mw-06ggew.127 sweep: a "Discard" refused after the mark is gone is said in a toast', ({ Given, When, Then }) => {
+    let view: ReturnType<typeof render>;
+    Given('a refused row on the screen and a phone that holds the outbox remove', async () => {
+      ({ view } = await markScreen('failed'));
+      const call = held<void>();
+      fail = call.fail;
+      vi.spyOn(outboxRepo, 'remove').mockImplementationOnce(() => call.promise);
+    });
+    When('he taps Discard, the mark goes and the write fails', async () => {
+      await tap(screen.getByRole('button', { name: 'Discard' }));
+      view.unmount();
+      await fail(REFUSAL);
+    });
+    Then('one toast says the unsent item was not saved', () => oneToast(`Unsent item: ${NOT_SAVED}`));
   });
 });

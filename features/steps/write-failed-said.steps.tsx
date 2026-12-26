@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { useState, type ReactElement } from 'react';
-import { PrivateKey } from '@bsv/sdk';
+import { PrivateKey, Utils } from '@bsv/sdk';
 import { chain, setChain, type Chain } from '../../src/chain';
 import { IssueLicences } from '../../src/key/IssueLicences';
 import { forgetIssuerWork } from '../../src/key/issuerWork';
@@ -29,6 +29,10 @@ import { useDraft } from '../../src/cockpit/useDraft';
 import { FilterBar } from '../../src/cockpit/FilterBar';
 import { SearchScreen } from '../../src/cockpit/SearchScreen';
 import { saveFilter } from '../../src/cockpit/savedFilters';
+import { parseRoute } from '../../src/nav/route';
+import { navigate, useRoute } from '../../src/router';
+import { sealDocument } from '../../src/services/documents';
+import { fixtureDetail, MAYOR } from '../../tests/support/cockpit-fixture';
 import { db, type MessageRow } from '../../src/data/db';
 import { accountsRepo, draftsRepo, messagesRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../src/push/classOptions';
@@ -400,14 +404,29 @@ async function openByIdScreen() {
   );
   setKey(ISSUER_MASTER);
   window.history.replaceState(null, '', '/?v=search');
-  render(<SearchScreen />);
+  // Search shown only while the route says so, as App shows it: leaving it unmounts it.
+  function SearchPlace() {
+    const route = useRoute();
+    return route.view === 'search' ? <SearchScreen q={route.q} /> : null;
+  }
+  render(<SearchPlace />);
+  const type = (text: string) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: text } });
   return {
+    type,
     async lookUp(id: string): Promise<void> {
-      fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: id } });
+      type(id);
       await tap(openButton(id));
       await waitFor(() => expect(asked).toContain(id));
     },
     answer: (id: string) => calls.get(id)!.pass(noBead()),
+    /** The bead itself answers, and the phone has finished keeping it. */
+    async find(id: string): Promise<void> {
+      const reader = PrivateKey.fromHex(Utils.toHex(Array.from(ISSUER_MASTER))).toPublicKey().toString();
+      const sealed = await sealDocument(JSON.stringify({ ...fixtureDetail('mw-f758y.30.2')!, id }), MAYOR.toHex(), reader);
+      await calls.get(id)!.pass(new Response(sealed, { status: 200 }));
+      await waitFor(async () => expect(await db.beadDetails.get(id)).toBeDefined());
+      await settle();
+    },
   };
 }
 
@@ -1268,5 +1287,52 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
       await settle();
     });
     Then('the section, the banner and the recorded words say the same end time', () => allSayTheEnd(until));
+  });
+
+  Scenario('mw-06ggew.118 AC-1: a look-up by id that succeeds after he has left Search does not open the bead', ({ Given, When, Then }) => {
+    let search: Awaited<ReturnType<typeof openByIdScreen>>;
+    Given('Search in the app and a backend that holds each look-up by id', async () => {
+      search = await openByIdScreen();
+    });
+    When('he taps Open for one id, leaves Search and the look-up finds the bead', async () => {
+      await search.lookUp(FIRST_ID);
+      act(() => navigate({ view: 'needs' }));
+      await search.find(FIRST_ID);
+    });
+    Then('he stays where he went', () => {
+      expect(parseRoute(window.location.search)).toMatchObject({ view: 'needs' });
+    });
+  });
+
+  Scenario('mw-06ggew.118 AC-2: an earlier look-up by id that succeeds after a later Open does not open its bead', ({ Given, When, Then }) => {
+    let search: Awaited<ReturnType<typeof openByIdScreen>>;
+    Given('Search in the app and a backend that holds each look-up by id', async () => {
+      search = await openByIdScreen();
+    });
+    When('he taps Open for one id, then for a second, and the first look-up finds the bead', async () => {
+      await search.lookUp(FIRST_ID);
+      await search.lookUp(SECOND_ID);
+      await search.find(FIRST_ID);
+    });
+    Then("he stays in Search and the second id's Open is still busy", () => {
+      expect(parseRoute(window.location.search).view).toBe('search');
+      expect(openButton(SECOND_ID)).toBeDisabled();
+    });
+  });
+
+  Scenario('mw-06ggew.118 AC-3: an id whose look-up is still running cannot be looked up again', ({ Given, When, Then }) => {
+    let search: Awaited<ReturnType<typeof openByIdScreen>>;
+    Given('Search in the app and a backend that holds each look-up by id', async () => {
+      search = await openByIdScreen();
+    });
+    When('he taps Open for one id, then for a second, clears the box and types the first again', async () => {
+      await search.lookUp(FIRST_ID);
+      await search.lookUp(SECOND_ID);
+      search.type('');
+      search.type(FIRST_ID);
+    });
+    Then("the first id's Open is disabled", () => {
+      expect(openButton(FIRST_ID)).toBeDisabled();
+    });
   });
 });

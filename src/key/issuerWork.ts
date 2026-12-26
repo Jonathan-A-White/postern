@@ -1,6 +1,7 @@
-// src/key/issuerWork.ts — the issues and revokes this page load has started, by issuer key (mw-06ggew.109).
-// Kept outside IssueLicences, which is unmounted when he leaves the Key screen: coming back, it must still
-// know that a spend is in flight, or a second one is confirmed and pays twice.
+// src/key/issuerWork.ts — the writes this page load has started from the Key screen, by the unlocked key:
+// issues and revokes (mw-06ggew.109), the self-mint and the API only marks (mw-06ggew.123). Kept outside
+// KeyVault and IssueLicences, which are unmounted when he leaves the Key screen: coming back, the screen must
+// still know that a write is in flight, or a second spend is confirmed and pays twice.
 import { useCallback, useSyncExternalStore } from 'react';
 import type { IssuedLicence } from '../chain';
 
@@ -13,9 +14,28 @@ export interface IssuerWork {
   revoked: readonly string[];
   /** Counts what has gone through: the list and the balance are read again when it moves. */
   done: number;
+  minting: boolean;
+  /** The txid of the self-mint that has gone through, which the chain may not show yet. */
+  minted: string | null;
+  /** The holders whose API only mark is being saved. */
+  marking: ReadonlySet<string>;
+  /** The marks saved, by holder, and `saves` as it stood with that one: it beats a list of marks read before it. */
+  marked: ReadonlyMap<string, { apiOnly: boolean; at: number }>;
+  saves: number;
 }
 
-const IDLE: IssuerWork = { issuing: false, revoking: null, issued: [], revoked: [], done: 0 };
+const IDLE: IssuerWork = {
+  issuing: false,
+  revoking: null,
+  issued: [],
+  revoked: [],
+  done: 0,
+  minting: false,
+  minted: null,
+  marking: new Set(),
+  marked: new Map(),
+  saves: 0,
+};
 
 const works = new Map<string, IssuerWork>();
 const listeners = new Set<() => void>();
@@ -50,6 +70,44 @@ export function beginRevoke(issuer: string, origin: string): boolean {
 export function endRevoke(issuer: string, origin: string, revoked: boolean): void {
   const work = issuerWorkOf(issuer);
   change(issuer, revoked ? { revoking: null, revoked: [...work.revoked, origin], done: work.done + 1 } : { revoking: null });
+}
+
+/** False when a mint is already in flight: the caller must not start another. */
+export function beginMint(issuer: string): boolean {
+  if (issuerWorkOf(issuer).minting) return false;
+  change(issuer, { minting: true });
+  return true;
+}
+
+/** `txid` is left out when the mint failed. */
+export function endMint(issuer: string, txid?: string): void {
+  change(issuer, txid ? { minting: false, minted: txid } : { minting: false });
+}
+
+/** The chain has shown the licence: the next read of it is the truth, a later revoke and all. */
+export function mintShown(issuer: string): void {
+  if (issuerWorkOf(issuer).minted !== null) change(issuer, { minted: null });
+}
+
+/** False when that holder's mark is already being saved: the caller must not start another. */
+export function beginMark(issuer: string, holder: string): boolean {
+  const { marking } = issuerWorkOf(issuer);
+  if (marking.has(holder)) return false;
+  change(issuer, { marking: new Set(marking).add(holder) });
+  return true;
+}
+
+/** `apiOnly` is left out when the save failed. */
+export function endMark(issuer: string, holder: string, apiOnly?: boolean): void {
+  const work = issuerWorkOf(issuer);
+  const marking = new Set(work.marking);
+  marking.delete(holder);
+  if (apiOnly === undefined) {
+    change(issuer, { marking });
+    return;
+  }
+  const saves = work.saves + 1;
+  change(issuer, { marking, saves, marked: new Map(work.marked).set(holder, { apiOnly, at: saves }) });
 }
 
 /** For tests: a new page load remembers nothing. */

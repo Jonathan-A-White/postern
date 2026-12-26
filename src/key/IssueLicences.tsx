@@ -9,7 +9,7 @@ import { fetchMe, type MeCollection } from '../services/me';
 import { chain, type IssuedLicenceEntry } from '../chain';
 import { publicKeyHexFromMasterKey } from '../services/vault';
 import { issuedTimes, rememberIssuedAt } from './issuedDates';
-import { beginIssue, beginRevoke, endIssue, endRevoke, issuerWorkOf, useIssuerWork } from './issuerWork';
+import { beginIssue, beginMark, beginRevoke, endIssue, endMark, endRevoke, issuerWorkOf, useIssuerWork } from './issuerWork';
 import { hasBarcodeDetector } from './barcode';
 import { Scanner } from './Scanner';
 import { useAlive } from 'pwa-kit/alive';
@@ -52,7 +52,11 @@ const BALANCE_RETRIES = 5;
 type Balance = { name: 'loading' } | { name: 'loaded'; satoshis: number } | { name: 'error'; message: string; failures: number };
 
 /** Which holders the backend bills API only (the Governor's 'API only' switch); a holder not in it is billed Max. */
-type BillingMarks = { name: 'loading' } | { name: 'loaded'; apiOnly: Set<string> } | { name: 'error'; message: string };
+type BillingMarks =
+  | { name: 'loading' }
+  /** `since` is the saves that had landed when the read began: a later one is newer than what it read. */
+  | { name: 'loaded'; apiOnly: Set<string>; since: number }
+  | { name: 'error'; message: string };
 
 type IssueOutcome = { name: 'idle' } | { name: 'issuing'; busy?: boolean } | { name: 'issued'; txid: string } | { name: 'error'; message: string };
 
@@ -213,8 +217,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
   const [times, setTimes] = useState<Record<string, number>>({});
   const [marks, setMarks] = useState<BillingMarks>({ name: 'loading' });
   const [marksToken, setMarksToken] = useState(0);
-  // By holder: the billing marks may be saved side by side, so each row has its own.
-  const [savingBilling, setSavingBilling] = useState<ReadonlySet<string>>(new Set());
+  // By holder: the billing marks may be saved side by side, so each row has its own error.
   const [billingErrors, setBillingErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [refreshToken, setRefreshToken] = useState(0);
   // What is in flight and what has gone through, which outlive this screen (issuerWork.ts).
@@ -276,9 +279,10 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
   useEffect(() => {
     if (!enabled) return;
     let current = true;
+    const since = issuerWorkOf(issuerPublicKeyHex).saves;
     void readApiOnly(issuerKey).then(
       (apiOnly) => {
-        if (current) setMarks({ name: 'loaded', apiOnly });
+        if (current) setMarks({ name: 'loaded', apiOnly, since });
       },
       (error) => {
         if (current) setMarks({ name: 'error', message: plainMessage(error) });
@@ -287,7 +291,7 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
     return () => {
       current = false;
     };
-  }, [enabled, issuerKey, marksToken]);
+  }, [enabled, issuerKey, issuerPublicKeyHex, marksToken]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -428,32 +432,30 @@ export function IssueLicences({ issuerKey }: { issuerKey: Uint8Array }) {
   }
 
   async function handleBilling(holder: string, apiOnly: boolean) {
-    if (marks.name !== 'loaded') return;
-    setSavingBilling((previous) => new Set(previous).add(holder));
+    if (marks.name !== 'loaded' || !beginMark(issuerPublicKeyHex, holder)) return;
     setBillingErrors((previous) => new Map([...previous].filter(([other]) => other !== holder)));
+    let saved: boolean | undefined;
     try {
       await setApiOnly(issuerKey, holder, apiOnly);
-      if (!alive()) return;
-      setMarks((previous) => {
-        if (previous.name !== 'loaded') return previous;
-        const next = new Set(previous.apiOnly);
-        if (apiOnly) next.add(holder);
-        else next.delete(holder);
-        return { name: 'loaded', apiOnly: next };
-      });
+      saved = apiOnly;
     } catch (error) {
       sayWriteFailed(alive(), plainMessage(error), (message) => setBillingErrors((previous) => new Map(previous).set(holder, message)), namedFor('Billing mark for', shorten(holder, 6, 6)));
     } finally {
-      if (alive()) setSavingBilling((previous) => new Set([...previous].filter((other) => other !== holder)));
+      endMark(issuerPublicKeyHex, holder, saved);
     }
   }
+
+  const apiOnlyOf = (holder: string, read: Extract<BillingMarks, { name: 'loaded' }>) => {
+    const saved = work.marked.get(holder);
+    return saved && saved.at > read.since ? saved.apiOnly : read.apiOnly.has(holder);
+  };
 
   const billingOf = (holder: string): RowBilling =>
     marks.name !== 'loaded'
       ? { state: 'unread' }
       : {
-          state: marks.apiOnly.has(holder) ? 'api' : 'max',
-          saving: savingBilling.has(holder),
+          state: apiOnlyOf(holder, marks) ? 'api' : 'max',
+          saving: work.marking.has(holder),
           error: billingErrors.get(holder) ?? null,
           onChange: (apiOnly) => void handleBilling(holder, apiOnly),
         };

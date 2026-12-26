@@ -8,6 +8,7 @@ import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { useState, type ReactElement } from 'react';
 import { PrivateKey, Utils } from '@bsv/sdk';
 import { chain, setChain, type Chain } from '../../src/chain';
+import { LEGACY_LICENCE_COLLECTION } from '../../src/services/collections';
 import { IssueLicences } from '../../src/key/IssueLicences';
 import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { KeyVault } from '../../src/key';
@@ -539,6 +540,60 @@ function withScanner(): void {
   );
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => new Promise(() => undefined) } });
 }
+
+// mw-06ggew.123: a mint and an API only mark, held while he leaves the Key screen and comes back.
+const mintLater = async (status: Awaited<ReturnType<typeof chain.checkLicence>>, offered: string) => {
+  await fresh();
+  const call = held<{ txid: string }>();
+  let pending: Awaited<ReturnType<typeof chain.mintPending>>;
+  const mint = vi.fn(() =>
+    call.promise.then((result) => {
+      pending = { txid: result.txid, at: '2026-10-15T00:00:00Z' };
+      return result;
+    }),
+  );
+  stubChain({
+    cachedLicenceStatus: async () => undefined,
+    checkLicence: async () => status,
+    mintPending: async () => pending,
+    balance: async () => 50_000,
+    issuerBalance: async () => 50_000,
+    issuedLicences: async () => [],
+    mint,
+  });
+  await vaultRepo.save({ mode: 'phrase', ciphertext: new ArrayBuffer(1), iv: new Uint8Array(12), publicKeyHex: HOLDER_KEY });
+  setKey(ISSUER_MASTER);
+  render(<KeyVault />);
+  await waitFor(() => expect(screen.getByRole('button', { name: offered })).toBeEnabled());
+  return { call, mint };
+};
+const notLicensed = { held: false as const, checkedAt: '2026-10-15T00:00:00Z' };
+const oldLicence = {
+  held: true as const,
+  checkedAt: '2026-10-15T00:00:00Z',
+  collection: LEGACY_LICENCE_COLLECTION,
+  outpoint: { txid: ORIGIN_TXID, vout: 0 },
+};
+const mintAndComeBack = async (label: string) => {
+  await tap(screen.getByRole('button', { name: label }));
+  cleanup();
+  render(<KeyVault />);
+  await waitFor(() => expect(screen.getByText('Balance: 50000 sats')).toBeInTheDocument());
+  await settle();
+};
+const mintButton = (label = 'Mint my licence (testnet)') => screen.getByRole('button', { name: label });
+const saysMinting = () => screen.queryByText('Minting your licence…');
+
+const heldMark = async () => {
+  await issuerScreen(twoRows);
+  const call = held<void>();
+  doubles.billingFor.set(HOLDER_ADDRESS, call.promise);
+  return call;
+};
+const markAndComeBack = async () => {
+  await tap(apiOnlySwitch(0));
+  await comeBack();
+};
 
 describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
   AfterEachScenario(() => {
@@ -1334,5 +1389,89 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
     Then("the first id's Open is disabled", () => {
       expect(openButton(FIRST_ID)).toBeDisabled();
     });
+  });
+
+  for (const outcome of ['goes through', 'fails'] as const) {
+    const title =
+      outcome === 'goes through'
+        ? 'mw-06ggew.123 AC-1: a mint still in flight when he comes back to the Key screen cannot be paid for again'
+        : 'mw-06ggew.123 AC-1: a mint that fails after he has come back leaves Mint to be tapped again';
+    Scenario(title, ({ Given, When, Then, And }) => {
+      let minting: Awaited<ReturnType<typeof mintLater>>;
+      Given('the Key screen offers a mint and the chain will take the mint later', async () => {
+        minting = await mintLater(notLicensed, 'Mint my licence (testnet)');
+      });
+      When('he taps Mint, leaves the Key screen and comes back', () => mintAndComeBack('Mint my licence (testnet)'));
+      Then('the Mint button is disabled and the screen says it is minting', () => {
+        expect(mintButton()).toBeDisabled();
+        expect(saysMinting()).toBeInTheDocument();
+      });
+      if (outcome === 'goes through') {
+        When('the held mint goes through', () => minting.call.pass({ txid: SECOND_TXID }));
+        Then('the screen shows the pending mint and offers no mint', () => {
+          expect(screen.getByText(/waiting for the chain/)).toHaveTextContent(SECOND_TXID);
+          expect(screen.queryByRole('button', { name: 'Mint my licence (testnet)' })).not.toBeInTheDocument();
+          expect(saysMinting()).not.toBeInTheDocument();
+        });
+      } else {
+        When('the held mint fails', () => minting.call.fail('the node said no'));
+        Then('the Mint button can be tapped again and the screen no longer says it is minting', () => {
+          expect(mintButton()).toBeEnabled();
+          expect(saysMinting()).not.toBeInTheDocument();
+        });
+        And('one toast says the mint failed', () => oneToast('Licence mint failed: the node said no'));
+      }
+      And('the chain was asked to mint once', () => {
+        expect(minting.mint).toHaveBeenCalledTimes(1);
+      });
+    });
+  }
+
+  Scenario('mw-06ggew.123 sweep: the mint offered beside an old licence is disabled the same way', ({ Given, When, Then }) => {
+    Given('the Key screen with an old licence offers a mint and the chain will take the mint later', async () => {
+      await mintLater(oldLicence, 'Mint my licence in postern');
+    });
+    When('he taps Mint in postern, leaves the Key screen and comes back', () => mintAndComeBack('Mint my licence in postern'));
+    Then('the Mint in postern button is disabled and the screen says it is minting', () => {
+      expect(mintButton('Mint my licence in postern')).toBeDisabled();
+      expect(saysMinting()).toBeInTheDocument();
+    });
+  });
+
+  Scenario("mw-06ggew.123 AC-2: an API only mark still saving when he comes back keeps that holder's switch disabled", ({ Given, When, Then }) => {
+    let call: ReturnType<typeof held<void>>;
+    Given('two held licences on the Key screen and a backend that holds the mark', async () => {
+      call = await heldMark();
+    });
+    When('he turns API only on for the first holder, leaves the Key screen and comes back', markAndComeBack);
+    Then("the first holder's API only switch is disabled and the second holder's is not", () => {
+      expect(apiOnlySwitch(0)).toBeDisabled();
+      expect(apiOnlySwitch(1)).toBeEnabled();
+    });
+    When('the held mark is saved', () => call.pass());
+    Then("the first holder's switch shows API only and can be tapped", () => {
+      expect(apiOnlySwitch(0)).toBeChecked();
+      expect(apiOnlySwitch(0)).toBeEnabled();
+      expect(row(0).getByTestId('issued-billing')).toHaveTextContent('Billing: API only');
+      expect(apiOnlySwitch(1)).not.toBeChecked();
+    });
+  });
+
+  Scenario('mw-06ggew.123 AC-2: an API only mark that fails after he has come back shows the old value', ({ Given, When, Then, And }) => {
+    let call: ReturnType<typeof held<void>>;
+    Given('two held licences on the Key screen and a backend that holds the mark', async () => {
+      call = await heldMark();
+    });
+    When('he turns API only on for the first holder, leaves the Key screen and comes back', markAndComeBack);
+    Then("the first holder's API only switch is disabled and the second holder's is not", () => {
+      expect(apiOnlySwitch(0)).toBeDisabled();
+      expect(apiOnlySwitch(1)).toBeEnabled();
+    });
+    When('the held mark fails', () => call.fail('the node said no'));
+    Then("the first holder's switch shows the old value and can be tapped", () => {
+      expect(apiOnlySwitch(0)).not.toBeChecked();
+      expect(apiOnlySwitch(0)).toBeEnabled();
+    });
+    And('one toast says the billing mark failed for the first holder', () => oneToast(`Billing mark for ${HOLDER_SHOWN} failed: the node said no`));
   });
 });

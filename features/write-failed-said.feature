@@ -295,3 +295,40 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     Given Search in the app and a backend that holds each look-up by id
     When he taps Open for one id, then for a second, clears the box and types the first again
     Then the first id's Open is disabled
+
+  Scenario: mw-06ggew.123 AC-1: a mint still in flight when he comes back to the Key screen cannot be paid for again
+    Given the Key screen offers a mint and the chain will take the mint later
+    When he taps Mint, leaves the Key screen and comes back
+    Then the Mint button is disabled and the screen says it is minting
+    When the held mint goes through
+    Then the screen shows the pending mint and offers no mint
+    And the chain was asked to mint once
+
+  Scenario: mw-06ggew.123 AC-1: a mint that fails after he has come back leaves Mint to be tapped again
+    Given the Key screen offers a mint and the chain will take the mint later
+    When he taps Mint, leaves the Key screen and comes back
+    Then the Mint button is disabled and the screen says it is minting
+    When the held mint fails
+    Then the Mint button can be tapped again and the screen no longer says it is minting
+    And one toast says the mint failed
+    And the chain was asked to mint once
+
+  Scenario: mw-06ggew.123 sweep: the mint offered beside an old licence is disabled the same way
+    Given the Key screen with an old licence offers a mint and the chain will take the mint later
+    When he taps Mint in postern, leaves the Key screen and comes back
+    Then the Mint in postern button is disabled and the screen says it is minting
+
+  Scenario: mw-06ggew.123 AC-2: an API only mark still saving when he comes back keeps that holder's switch disabled
+    Given two held licences on the Key screen and a backend that holds the mark
+    When he turns API only on for the first holder, leaves the Key screen and comes back
+    Then the first holder's API only switch is disabled and the second holder's is not
+    When the held mark is saved
+    Then the first holder's switch shows API only and can be tapped
+
+  Scenario: mw-06ggew.123 AC-2: an API only mark that fails after he has come back shows the old value
+    Given two held licences on the Key screen and a backend that holds the mark
+    When he turns API only on for the first holder, leaves the Key screen and comes back
+    Then the first holder's API only switch is disabled and the second holder's is not
+    When the held mark fails
+    Then the first holder's switch shows the old value and can be tapped
+    And one toast says the billing mark failed for the first holder

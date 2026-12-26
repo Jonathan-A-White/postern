@@ -20,16 +20,11 @@ import { plainMessage } from '../services/chainBusy';
 import { MyPublicKey } from './KeyQr';
 import { useAlive } from 'pwa-kit/alive';
 import { sayWriteFailed } from '../ui/writeFailed';
+import { beginMint, endMint, mintShown, useIssuerWork } from './issuerWork';
 
 type CopyStatus = 'idle' | 'copied' | 'unavailable';
 
 const WHATSONCHAIN_TESTNET_TX_URL = 'https://test.whatsonchain.com/tx/';
-
-type MintOutcome =
-  | { name: 'idle' }
-  | { name: 'minting' }
-  | { name: 'success'; txid: string }
-  | { name: 'error'; message: string };
 
 type BalanceState =
   | { name: 'loading' }
@@ -179,10 +174,16 @@ export function KeyVault() {
   const [addressCopyStatus, setAddressCopyStatus] = useState<CopyStatus>('idle');
   const [balanceState, setBalanceState] = useState<BalanceState>({ name: 'loading' });
   const [balanceRefreshToken, setBalanceRefreshToken] = useState(0);
-  const [mintOutcome, setMintOutcome] = useState<MintOutcome>({ name: 'idle' });
+  const [mintError, setMintError] = useState<string | null>(null);
   const [licenceState, setLicenceState] = useState<LicenceState>({ name: 'checking' });
   const [licenceRefreshToken, setLicenceRefreshToken] = useState(0);
   const alive = useAlive();
+  // A mint in flight, or gone through, which outlives this screen (issuerWork.ts).
+  const work = useIssuerWork(screen.name === 'unlocked' ? publicKeyHexFromMasterKey(screen.key) : '');
+  // A mint that has gone through shows as waiting until the chain shows its licence, whichever
+  // screen it was tapped on.
+  const licence: LicenceState =
+    work.minted && licenceState.name !== 'licensed' ? { name: 'mint-pending', txid: work.minted } : licenceState;
 
   // Each read below drops its answer once the screen has closed or the read is replaced (mw-ev7oyy.21).
   useEffect(() => {
@@ -221,8 +222,10 @@ export function KeyVault() {
 
   useEffect(() => {
     if (screen.name !== 'unlocked') return;
+    const publicKeyHex = publicKeyHexFromMasterKey(screen.key);
     let cancelled = false;
-    void determineLicenceState(publicKeyHexFromMasterKey(screen.key)).then((next) => {
+    void determineLicenceState(publicKeyHex).then((next) => {
+      if (next.name === 'licensed') mintShown(publicKeyHex);
       if (!cancelled) setLicenceState(next);
     });
     return () => {
@@ -242,14 +245,17 @@ export function KeyVault() {
   }
 
   async function handleMint(key: Uint8Array) {
-    setMintOutcome({ name: 'minting' });
+    const publicKeyHex = publicKeyHexFromMasterKey(key);
+    // Refused too in the tick before the first tap's re-render: a second tap must not pay for a second licence.
+    if (!beginMint(publicKeyHex)) return;
+    setMintError(null);
+    let txid: string | undefined;
     try {
-      const result = await chain.mint(key);
-      if (!alive()) return;
-      setMintOutcome({ name: 'success', txid: result.txid });
-      setLicenceState({ name: 'mint-pending', txid: result.txid });
+      ({ txid } = await chain.mint(key));
     } catch (err) {
-      sayWriteFailed(alive(), plainMessage(err), (message) => setMintOutcome({ name: 'error', message }), 'Licence mint failed');
+      sayWriteFailed(alive(), plainMessage(err), setMintError, 'Licence mint failed');
+    } finally {
+      endMint(publicKeyHex, txid);
     }
   }
 
@@ -257,17 +263,20 @@ export function KeyVault() {
   // pending marker (mint.ts) are the same whichever collection the old licence is in.
   function renderMintButton(label: string, key: Uint8Array) {
     return (
-      <button
-        className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-4 font-semibold text-accent-fg disabled:opacity-45"
-        disabled={
-          balanceState.name !== 'loaded' ||
-          balanceState.satoshis < chain.mintCost() ||
-          mintOutcome.name === 'minting'
-        }
-        onClick={() => void handleMint(key)}
-      >
-        {label}
-      </button>
+      <>
+        <button
+          className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-4 font-semibold text-accent-fg disabled:opacity-45"
+          disabled={balanceState.name !== 'loaded' || balanceState.satoshis < chain.mintCost() || work.minting}
+          onClick={() => void handleMint(key)}
+        >
+          {label}
+        </button>
+        {work.minting && (
+          <p role="status" className="text-sm text-muted">
+            Minting your licence…
+          </p>
+        )}
+      </>
     );
   }
 
@@ -522,7 +531,7 @@ export function KeyVault() {
           {balanceState.name === 'loaded' && (
             <>
               <p>Balance: {balanceState.satoshis} sats</p>
-              {(licenceState.name === 'not-licensed' || licenceState.name === 'licensed-legacy') &&
+              {(licence.name === 'not-licensed' || licence.name === 'licensed-legacy') &&
                 balanceState.satoshis < chain.mintCost() && (
                 <p>
                   Needs {chain.mintCost().toLocaleString('en-US')} testnet sats; this key holds{' '}
@@ -548,31 +557,31 @@ export function KeyVault() {
             </>
           )}
 
-          {licenceState.name === 'licensed' || licenceState.name === 'licensed-legacy' ? (
+          {licence.name === 'licensed' || licence.name === 'licensed-legacy' ? (
             <>
               <p>Licensed</p>
               <p>
                 Minted:{' '}
-                <a className="break-all font-mono underline" href={`${WHATSONCHAIN_TESTNET_TX_URL}${licenceState.txid}`}>
-                  {licenceState.txid}
+                <a className="break-all font-mono underline" href={`${WHATSONCHAIN_TESTNET_TX_URL}${licence.txid}`}>
+                  {licence.txid}
                 </a>
               </p>
-              {licenceState.name === 'licensed-legacy' && (
+              {licence.name === 'licensed-legacy' && (
                 <>
                   <p>This licence is in the old collection (spell-forge's). Mint one in postern.</p>
                   {renderMintButton('Mint my licence in postern', screen.key)}
                 </>
               )}
             </>
-          ) : licenceState.name === 'mint-pending' ? (
+          ) : licence.name === 'mint-pending' ? (
             <p>
               Minted:{' '}
-              <a className="break-all font-mono underline" href={`${WHATSONCHAIN_TESTNET_TX_URL}${licenceState.txid}`}>
-                {licenceState.txid}
+              <a className="break-all font-mono underline" href={`${WHATSONCHAIN_TESTNET_TX_URL}${licence.txid}`}>
+                {licence.txid}
               </a>
               , waiting for the chain
             </p>
-          ) : licenceState.name === 'unreachable' ? (
+          ) : licence.name === 'unreachable' ? (
             <>
               <p role="alert">
                 Could not reach WhatsOnChain to check the licence, so no mint is offered until it can be checked.
@@ -584,7 +593,7 @@ export function KeyVault() {
                 Check the licence again
               </button>
             </>
-          ) : licenceState.name === 'checking' ? (
+          ) : licence.name === 'checking' ? (
             <p>Checking the licence…</p>
           ) : (
             <>
@@ -593,7 +602,7 @@ export function KeyVault() {
             </>
           )}
 
-          {mintOutcome.name === 'error' && <p className="[overflow-wrap:anywhere]">{mintOutcome.message}</p>}
+          {mintError && <p className="[overflow-wrap:anywhere]">{mintError}</p>}
 
           {chain.screens.IssueLicences && <chain.screens.IssueLicences issuerKey={screen.key} />}
         </div>

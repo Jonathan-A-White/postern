@@ -15,6 +15,7 @@ import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { chainConfig, encodeTypedRecordScript } from 'spell-forge-bsv';
 import { KeyVault } from '../../src/key';
+import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { COCKPIT_COLLECTION, LEGACY_LICENCE_COLLECTION } from '../../src/services/collections';
 import { db } from '../../src/data/db';
 import { addressForPublicKey, checkLicence, getCachedLicenceStatus, getMintPending } from '../../src/services/licence';
@@ -77,6 +78,7 @@ async function freshScreen(): Promise<void> {
   await db.settings.clear();
   await db.pendingSpends.clear();
   lock();
+  forgetIssuerWork(); // a new page load: no mint of an earlier scenario is remembered
   fakeProvider = new FakeChainProvider();
   resetSharedChainReads(); // the same txid carries different bytes in another scenario
   buildContractMintTransactionMock.mockReset();

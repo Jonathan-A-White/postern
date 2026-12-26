@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.207",
+    "date": "2026-12-26",
+    "story": "mw-06ggew.122",
+    "kind": "fixed",
+    "text": "A device's last use is now noted even when it comes just after the computer wakes from sleep."
+  },
+  {
     "version": "0.8.205",
     "date": "2026-12-26",
     "story": "mw-wn2cic4",

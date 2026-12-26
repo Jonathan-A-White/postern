@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.207
+_2026-12-26_
+- Fixed: A device's last use is now noted even when it comes just after the computer wakes from sleep.
+
 ## 0.8.205
 _2026-12-26_
 - Fixed: if the server goes silent while Postern is checking what a new version brings, the Update ready banner now still appears.

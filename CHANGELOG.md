@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.194
+_2026-12-25_
+- Fixed: The sign-up limits now lift on time even if the server has been asleep.
+
 ## 0.8.193
 _2026-12-26_
 - Fixed: In Search, looking up one id no longer stops the spinner or hides the answer of an id you looked up after it.

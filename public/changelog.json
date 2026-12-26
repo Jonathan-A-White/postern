@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.194",
+    "date": "2026-12-25",
+    "story": "mw-06ggew.106",
+    "kind": "fixed",
+    "text": "The sign-up limits now lift on time even if the server has been asleep."
+  },
+  {
     "version": "0.8.193",
     "date": "2026-12-26",
     "story": "mw-06ggew.111",

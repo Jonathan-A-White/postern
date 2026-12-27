@@ -86,3 +86,56 @@ Feature: The key vault
     Then the error says "Unlock cancelled. Tap Unlock to try again."
     And the raw browser sentence and the w3.org link never appear
     And "Unlock with your fingerprint" is still offered
+
+  Scenario: mw-06ggew.148 AC1: two taps on "Restore" save the key once and ask for one passkey
+    Given the restore screen holds a recovery phrase on a fingerprint phone, and the save is held
+    When "Restore" is tapped twice
+    Then "Restore" and the phrase box are disabled
+    And once the save is let go the key is unlocked, after one save and one passkey
+
+  Scenario: mw-06ggew.148 AC2: two taps on "I've written it down" save the key once and ask for one passkey
+    Given a new key is shown on a fingerprint phone, and the save is held
+    When "I've written it down" is tapped twice
+    Then "I've written it down" is disabled
+    And once the save is let go the key is unlocked, after one save and one passkey
+
+  Scenario: mw-06ggew.148 AC2: two taps on "Unlock" derive from the phrase once
+    Given the phrase-locked screen holds the recovery phrase, and the derivation is held
+    When "Unlock" is tapped twice
+    Then "Unlock" and the phrase box are disabled
+    And once the derivation is let go the key is unlocked, after one derivation
+
+  Scenario: mw-06ggew.148 AC2: two taps on "Unlock with your fingerprint" ask for the fingerprint once
+    Given the fingerprint-locked screen is open, and the fingerprint prompt is held
+    When "Unlock with your fingerprint" is tapped twice
+    Then "Unlock with your fingerprint" is disabled
+    And once the prompt is answered the key is unlocked, after one prompt
+
+  Scenario: mw-06ggew.148 AC3: a refused save leaves "Restore" live and the phrase in the box
+    Given the restore screen holds a recovery phrase, and the phone refuses the first save
+    When "Restore" is tapped and the save is refused
+    Then the error says what the save said
+    And "Restore" and the phrase box are live, with the phrase still in the box
+    And a second tap on "Restore" unlocks the key
+
+  Scenario: mw-06ggew.148 AC3: a refused save leaves "I've written it down" live
+    Given a new key is shown, and the phone refuses the first save
+    When "I've written it down" is tapped and the save is refused
+    Then the error says what the save said
+    And "I've written it down" is live again, and a second tap unlocks the key
+
+  Scenario: mw-06ggew.148 AC3: a phrase with a wrong word leaves "Restore" live and the phrase in the box
+    Given the restore screen holds a phrase containing the word "Aple"
+    When "Restore" is tapped
+    Then the error names "Aple" as not a word of the recovery list
+    And "Restore" and the phrase box are live, with the phrase still in the box
+    And correcting the phrase and tapping "Restore" again unlocks the key
+
+  Scenario: mw-06ggew.148 AC3: a wrong word, then a wrong phrase, leave "Unlock" live
+    Given the phrase-locked screen is open
+    When a phrase containing the word "Aple" is used to unlock
+    Then the error names "Aple" as not a word of the recovery list
+    And "Unlock" and the phrase box are live, with the phrase still in the box
+    When another valid phrase is used to unlock
+    Then the error says that recovery phrase did not unlock the key
+    And "Unlock" and the phrase box are still live, with the second phrase in the box

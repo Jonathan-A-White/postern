@@ -5,7 +5,7 @@
 // scenarios render the same KeyVault component in this one file and the
 // automatic per-test cleanup is disabled.
 import '@testing-library/react/dont-cleanup-after-each';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
@@ -14,7 +14,11 @@ import { db } from '../../src/data/db';
 import { vaultRepo } from '../../src/data/repositories';
 import { createMnemonic, deriveMasterKey, publicKeyHexFromMasterKey } from '../../src/services/vault';
 import { lock } from '../../src/services/keySession';
-import { installMockAuthenticator, removeMockAuthenticator } from '../../tests/support/webauthn-mock';
+import {
+  installMockAuthenticator,
+  removeMockAuthenticator,
+  type MockAuthenticator,
+} from '../../tests/support/webauthn-mock';
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes)
@@ -24,9 +28,73 @@ function toHex(bytes: Uint8Array): string {
 
 async function freshScreen() {
   cleanup();
+  vi.restoreAllMocks();
   removeMockAuthenticator();
   await db.vault.clear();
   lock();
+}
+
+/** A promise the step resolves, to hold a piece of work half done. */
+function gate() {
+  let open = () => {};
+  const passed = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { passed, open };
+}
+
+/** Both taps land before a render, as two quick taps can: the button is still live for the second one. */
+function tapTwice(name: string) {
+  const button = screen.getByRole('button', { name });
+  act(() => {
+    fireEvent.click(button);
+    fireEvent.click(button);
+  });
+}
+
+function holdSave(held: Promise<void>) {
+  const save = vaultRepo.save.bind(vaultRepo);
+  return vi.spyOn(vaultRepo, 'save').mockImplementation(async (row) => {
+    await held;
+    await save(row);
+  });
+}
+
+function refuseFirstSave() {
+  return vi.spyOn(vaultRepo, 'save').mockRejectedValueOnce(new Error('The phone is full'));
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+const phraseBox = () => screen.getByLabelText('Recovery phrase');
+const enterPhrase = (phrase: string) => fireEvent.change(phraseBox(), { target: { value: phrase } });
+const APLE_PHRASE = 'Aple ' + 'abandon '.repeat(10) + 'about';
+
+async function openRestore(phrase: string) {
+  render(<KeyVault />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Restore from a phrase' }));
+  enterPhrase(phrase);
+}
+
+async function openReveal() {
+  render(<KeyVault />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Generate a new key' }));
+  await screen.findAllByTestId('mnemonic-word');
+}
+
+/** Stores a new key on this phone, locks it, and opens the screen on it. Returns its phrase. */
+async function openLocked(unlockName: string) {
+  await openReveal();
+  const mnemonic = screen
+    .getAllByTestId('mnemonic-word')
+    .map((word) => word.textContent)
+    .join(' ');
+  await userEvent.click(button("I've written it down"));
+  await screen.findByText('Key unlocked');
+  cleanup();
+  lock();
+  render(<KeyVault />);
+  await screen.findByRole('button', { name: unlockName });
+  return mnemonic;
 }
 
 const feature = await loadFeature('features/key-vault.feature');
@@ -446,6 +514,262 @@ describeFeature(feature, ({ Scenario }) => {
       });
     },
   );
+
+  Scenario(
+    'mw-06ggew.148 AC1: two taps on "Restore" save the key once and ask for one passkey',
+    ({ Given, When, Then, And }) => {
+      const held = gate();
+      let save: ReturnType<typeof holdSave>;
+      let passkey: MockAuthenticator;
+
+      Given('the restore screen holds a recovery phrase on a fingerprint phone, and the save is held', async () => {
+        await freshScreen();
+        passkey = installMockAuthenticator({ prfSupported: true });
+        await openRestore(createMnemonic());
+        save = holdSave(held.passed);
+      });
+
+      When('"Restore" is tapped twice', async () => {
+        tapTwice('Restore');
+        await waitFor(() => expect(save).toHaveBeenCalled());
+      });
+
+      Then('"Restore" and the phrase box are disabled', () => {
+        expect(button('Restore')).toBeDisabled();
+        expect(phraseBox()).toBeDisabled();
+      });
+
+      And('once the save is let go the key is unlocked, after one save and one passkey', async () => {
+        held.open();
+        await screen.findByText('Key unlocked');
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(passkey.create).toHaveBeenCalledTimes(1);
+      });
+    },
+  );
+
+  Scenario(
+    'mw-06ggew.148 AC2: two taps on "I\'ve written it down" save the key once and ask for one passkey',
+    ({ Given, When, Then, And }) => {
+      const held = gate();
+      let save: ReturnType<typeof holdSave>;
+      let passkey: MockAuthenticator;
+
+      Given('a new key is shown on a fingerprint phone, and the save is held', async () => {
+        await freshScreen();
+        passkey = installMockAuthenticator({ prfSupported: true });
+        await openReveal();
+        save = holdSave(held.passed);
+      });
+
+      When('"I\'ve written it down" is tapped twice', async () => {
+        tapTwice("I've written it down");
+        await waitFor(() => expect(save).toHaveBeenCalled());
+      });
+
+      Then('"I\'ve written it down" is disabled', () => {
+        expect(button("I've written it down")).toBeDisabled();
+      });
+
+      And('once the save is let go the key is unlocked, after one save and one passkey', async () => {
+        held.open();
+        await screen.findByText('Key unlocked');
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(passkey.create).toHaveBeenCalledTimes(1);
+      });
+    },
+  );
+
+  Scenario('mw-06ggew.148 AC2: two taps on "Unlock" derive from the phrase once', ({ Given, When, Then, And }) => {
+    const held = gate();
+    let derive: ReturnType<typeof vi.spyOn<SubtleCrypto, 'deriveKey'>>;
+
+    Given('the phrase-locked screen holds the recovery phrase, and the derivation is held', async () => {
+      await freshScreen();
+      enterPhrase(await openLocked('Unlock'));
+      const deriveKey = crypto.subtle.deriveKey.bind(crypto.subtle);
+      derive = vi.spyOn(crypto.subtle, 'deriveKey').mockImplementation(async (...args) => {
+        await held.passed;
+        return deriveKey(...args);
+      });
+    });
+
+    When('"Unlock" is tapped twice', async () => {
+      tapTwice('Unlock');
+      await waitFor(() => expect(derive).toHaveBeenCalled());
+    });
+
+    Then('"Unlock" and the phrase box are disabled', () => {
+      expect(button('Unlock')).toBeDisabled();
+      expect(phraseBox()).toBeDisabled();
+    });
+
+    And('once the derivation is let go the key is unlocked, after one derivation', async () => {
+      held.open();
+      await screen.findByText('Key unlocked');
+      expect(derive).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  Scenario(
+    'mw-06ggew.148 AC2: two taps on "Unlock with your fingerprint" ask for the fingerprint once',
+    ({ Given, When, Then, And }) => {
+      const held = gate();
+      let passkey: MockAuthenticator;
+
+      Given('the fingerprint-locked screen is open, and the fingerprint prompt is held', async () => {
+        await freshScreen();
+        passkey = installMockAuthenticator({ prfSupported: true });
+        await openLocked('Unlock with your fingerprint');
+        const answer = passkey.get.getMockImplementation()!;
+        passkey.get.mockClear();
+        passkey.get.mockImplementation(async () => {
+          await held.passed;
+          return answer();
+        });
+      });
+
+      When('"Unlock with your fingerprint" is tapped twice', async () => {
+        tapTwice('Unlock with your fingerprint');
+        await waitFor(() => expect(passkey.get).toHaveBeenCalled());
+      });
+
+      Then('"Unlock with your fingerprint" is disabled', () => {
+        expect(button('Unlock with your fingerprint')).toBeDisabled();
+      });
+
+      And('once the prompt is answered the key is unlocked, after one prompt', async () => {
+        held.open();
+        await screen.findByText('Key unlocked');
+        expect(passkey.get).toHaveBeenCalledTimes(1);
+      });
+    },
+  );
+
+  Scenario(
+    'mw-06ggew.148 AC3: a refused save leaves "Restore" live and the phrase in the box',
+    ({ Given, When, Then, And }) => {
+      const mnemonic = createMnemonic();
+
+      Given('the restore screen holds a recovery phrase, and the phone refuses the first save', async () => {
+        await freshScreen();
+        await openRestore(mnemonic);
+        refuseFirstSave();
+      });
+
+      When('"Restore" is tapped and the save is refused', async () => {
+        await userEvent.click(button('Restore'));
+      });
+
+      Then('the error says what the save said', async () => {
+        await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The phone is full'));
+      });
+
+      And('"Restore" and the phrase box are live, with the phrase still in the box', async () => {
+        await waitFor(() => expect(button('Restore')).toBeEnabled());
+        expect(phraseBox()).toBeEnabled();
+        expect(phraseBox()).toHaveValue(mnemonic);
+      });
+
+      And('a second tap on "Restore" unlocks the key', async () => {
+        await userEvent.click(button('Restore'));
+        expect(await screen.findByText('Key unlocked')).toBeInTheDocument();
+      });
+    },
+  );
+
+  Scenario('mw-06ggew.148 AC3: a refused save leaves "I\'ve written it down" live', ({ Given, When, Then, And }) => {
+    Given('a new key is shown, and the phone refuses the first save', async () => {
+      await freshScreen();
+      await openReveal();
+      refuseFirstSave();
+    });
+
+    When('"I\'ve written it down" is tapped and the save is refused', async () => {
+      await userEvent.click(button("I've written it down"));
+    });
+
+    Then('the error says what the save said', async () => {
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The phone is full'));
+    });
+
+    And('"I\'ve written it down" is live again, and a second tap unlocks the key', async () => {
+      await waitFor(() => expect(button("I've written it down")).toBeEnabled());
+      await userEvent.click(button("I've written it down"));
+      expect(await screen.findByText('Key unlocked')).toBeInTheDocument();
+    });
+  });
+
+  Scenario(
+    'mw-06ggew.148 AC3: a phrase with a wrong word leaves "Restore" live and the phrase in the box',
+    ({ Given, When, Then, And }) => {
+      Given('the restore screen holds a phrase containing the word "Aple"', async () => {
+        await freshScreen();
+        await openRestore(APLE_PHRASE);
+      });
+
+      When('"Restore" is tapped', async () => {
+        await userEvent.click(button('Restore'));
+      });
+
+      Then('the error names "Aple" as not a word of the recovery list', async () => {
+        await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent("'Aple' is not a word of the recovery list."));
+      });
+
+      And('"Restore" and the phrase box are live, with the phrase still in the box', async () => {
+        await waitFor(() => expect(button('Restore')).toBeEnabled());
+        expect(phraseBox()).toBeEnabled();
+        expect(phraseBox()).toHaveValue(APLE_PHRASE);
+      });
+
+      And('correcting the phrase and tapping "Restore" again unlocks the key', async () => {
+        enterPhrase(createMnemonic());
+        await userEvent.click(button('Restore'));
+        expect(await screen.findByText('Key unlocked')).toBeInTheDocument();
+      });
+    },
+  );
+
+  Scenario('mw-06ggew.148 AC3: a wrong word, then a wrong phrase, leave "Unlock" live', ({ Given, When, Then, And }) => {
+    let typed = '';
+    const liveWithThePhrase = async () => {
+      await waitFor(() => expect(button('Unlock')).toBeEnabled());
+      expect(phraseBox()).toBeEnabled();
+      expect(phraseBox()).toHaveValue(typed);
+    };
+    const unlockWith = async (phrase: string) => {
+      typed = phrase;
+      enterPhrase(phrase);
+      await userEvent.click(button('Unlock'));
+    };
+
+    Given('the phrase-locked screen is open', async () => {
+      await freshScreen();
+      await openLocked('Unlock');
+    });
+
+    When('a phrase containing the word "Aple" is used to unlock', async () => {
+      await unlockWith(APLE_PHRASE);
+    });
+
+    Then('the error names "Aple" as not a word of the recovery list', async () => {
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent("'Aple' is not a word of the recovery list."));
+    });
+
+    And('"Unlock" and the phrase box are live, with the phrase still in the box', liveWithThePhrase);
+
+    When('another valid phrase is used to unlock', async () => {
+      await unlockWith(createMnemonic());
+    });
+
+    Then('the error says that recovery phrase did not unlock the key', async () => {
+      await waitFor(() =>
+        expect(screen.getByRole('alert')).toHaveTextContent('That recovery phrase did not unlock the key.'),
+      );
+    });
+
+    And('"Unlock" and the phrase box are still live, with the second phrase in the box', liveWithThePhrase);
+  });
 });
 
 afterAll(() => {

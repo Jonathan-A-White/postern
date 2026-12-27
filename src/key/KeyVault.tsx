@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { vaultRepo } from '../data/repositories';
 import type { PrfFallbackReason, VaultRow } from '../data/db';
 import { isWebAuthnAvailable, createPrfPasskey, getPrfSecret, describeUnlockError } from '../services/webauthnPrf';
@@ -178,6 +178,10 @@ export function KeyVault() {
   const [licenceState, setLicenceState] = useState<LicenceState>({ name: 'checking' });
   const [licenceRefreshToken, setLicenceRefreshToken] = useState(0);
   const alive = useAlive();
+  // One slow piece of work at a time: storing the key (which asks the phone for a new passkey) or unlocking it.
+  // The ref refuses a second tap that comes before the re-render; the state disables the button and the phrase box.
+  const working = useRef(false);
+  const [busy, setBusy] = useState(false);
   // A mint in flight, or gone through, which outlives this screen (issuerWork.ts).
   const work = useIssuerWork(screen.name === 'unlocked' ? publicKeyHexFromMasterKey(screen.key) : '');
   // A mint that has gone through shows as waiting until the chain shows its licence, whichever
@@ -316,6 +320,18 @@ export function KeyVault() {
     }
   }
 
+  async function oneAtATime(task: () => Promise<void>) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    try {
+      await task();
+    } finally {
+      working.current = false;
+      if (alive()) setBusy(false);
+    }
+  }
+
   async function handleConfirmWritten(mnemonic: string, key: Uint8Array) {
     setError(null);
     try {
@@ -444,8 +460,9 @@ export function KeyVault() {
           </button>
           {copyStatus === 'unavailable' && <p>Copy is not available here: select the words by hand</p>}
           <button
-            className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-raised px-4 text-[15px] hover:border-line-strong"
-            onClick={() => void handleConfirmWritten(screen.mnemonic, screen.key)}
+            className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-raised px-4 text-[15px] hover:border-line-strong disabled:opacity-45"
+            disabled={busy}
+            onClick={() => void oneAtATime(() => handleConfirmWritten(screen.mnemonic, screen.key))}
           >
             I&apos;ve written it down
           </button>
@@ -458,9 +475,14 @@ export function KeyVault() {
           <textarea
             id="recovery-phrase"
             value={phraseInput}
+            disabled={busy}
             onChange={(e) => setPhraseInput(e.target.value)}
           />
-          <button className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-raised px-4 text-[15px] hover:border-line-strong" onClick={() => void handleRestore()}>
+          <button
+            className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-raised px-4 text-[15px] hover:border-line-strong disabled:opacity-45"
+            disabled={busy}
+            onClick={() => void oneAtATime(handleRestore)}
+          >
             Restore
           </button>
         </div>
@@ -470,8 +492,9 @@ export function KeyVault() {
         <div className="flex flex-col gap-2">
           <p>The key is locked.</p>
           <button
-            className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-raised px-4 text-[15px] hover:border-line-strong"
-            onClick={() => void handleUnlockWithFingerprint(screen.vault)}
+            className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-raised px-4 text-[15px] hover:border-line-strong disabled:opacity-45"
+            disabled={busy}
+            onClick={() => void oneAtATime(() => handleUnlockWithFingerprint(screen.vault))}
           >
             Unlock with your fingerprint
           </button>
@@ -489,11 +512,13 @@ export function KeyVault() {
           <textarea
             id="recovery-phrase"
             value={phraseInput}
+            disabled={busy}
             onChange={(e) => setPhraseInput(e.target.value)}
           />
           <button
-            className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-raised px-4 text-[15px] hover:border-line-strong"
-            onClick={() => void handleUnlockWithPhrase(screen.vault)}
+            className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-raised px-4 text-[15px] hover:border-line-strong disabled:opacity-45"
+            disabled={busy}
+            onClick={() => void oneAtATime(() => handleUnlockWithPhrase(screen.vault))}
           >
             Unlock
           </button>

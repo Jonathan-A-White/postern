@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.215
+_2026-12-27_
+- Fixed: A message or Talk turn with pictures now stays with the account you sent it from, even if you switch accounts at once.
+
 ## 0.8.214
 _2026-12-27_
 - Fixed: a reply on a Needs you card, and a new filter's name, can no longer be changed or sent twice while they are being sent or saved.

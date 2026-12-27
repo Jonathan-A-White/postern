@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.215",
+    "date": "2026-12-27",
+    "story": "mw-06ggew.136",
+    "kind": "fixed",
+    "text": "A message or Talk turn with pictures now stays with the account you sent it from, even if you switch accounts at once."
+  },
+  {
     "version": "0.8.214",
     "date": "2026-12-27",
     "story": "mw-06ggew.133",

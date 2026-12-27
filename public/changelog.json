@@ -4,7 +4,7 @@
     "date": "2026-12-27",
     "story": "mw-06ggew.146",
     "kind": "fixed",
-    "text": "Lock now tells you when this phone could not forget your key, so opening the app again today may not ask for your fingerprint."
+    "text": "Lock now tells you when your phone could not forget your key, so you know the app may open unlocked later that day."
   },
   {
     "version": "0.8.219",

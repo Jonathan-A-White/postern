@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.220
+_2026-12-27_
+- Fixed: Lock now tells you when your phone could not forget your key, so you know the app may open unlocked later that day.
+
 ## 0.8.219
 _2026-12-27_
 - Fixed: The balance on the Key screen now takes off what you have just spent, straight away.

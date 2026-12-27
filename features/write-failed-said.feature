@@ -393,3 +393,43 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     Given a refused row on the screen and a phone that holds the outbox remove
     When he taps Discard, the mark goes and the write fails
     Then one toast says the unsent item was not saved
+
+  Scenario: mw-06ggew.133 AC-1: while a reply on a Needs you card is being sent its box and Send are disabled, and once gone the box is closed and empty
+    Given a Needs you card with "Reply" opened and a phone that holds the send
+    When he types a reply and taps Send
+    Then the box "Your reply" and Send are disabled
+    When the send goes through
+    Then the reply box is closed, and empty when he opens it again
+
+  Scenario: mw-06ggew.133 AC-1: while an answer in words is being sent its box and Send are disabled, and once gone the box is closed
+    Given a Needs you question with "Answer in words" opened and a phone that holds the send
+    When he types a reply and taps Send
+    Then the box "Your reply" and Send are disabled
+    When the send goes through
+    Then the reply box is closed and the card says he answered
+
+  Scenario: mw-06ggew.133 AC-2: a reply that is refused leaves the box enabled, with his words and the cursor in it
+    Given a Needs you card with "Reply" opened and a phone that holds the send
+    When he types a reply and taps Send
+    And the keyboard closes and the send is refused
+    Then the box "Your reply" is enabled, holds his words and has the focus
+
+  Scenario: mw-06ggew.133 AC-2: an answer in words that is refused leaves the box enabled, with his words and the cursor in it
+    Given a Needs you question with "Answer in words" opened and a phone that holds the send
+    When he types a reply and taps Send
+    And the keyboard closes and the send is refused
+    Then the box "Your reply" is enabled, holds his words and has the focus
+
+  Scenario: mw-06ggew.133 AC-3: while a filter is being saved the name box and Save are disabled, and it is saved once
+    Given a filter is being named and the settings write is held
+    When he names it "mine" and taps Save twice
+    Then the box "Filter name" and Save are disabled
+    When the save goes through
+    Then it was saved once and the naming box is closed
+
+  Scenario: mw-06ggew.133 AC-3: a refused save of a filter leaves the name, says why and puts the cursor back
+    Given a filter is being named and the settings write is held
+    When he names it "mine" and taps Save twice
+    And the keyboard closes and the save is refused
+    Then the box "Filter name" is enabled, holds "mine" and has the focus
+    And the filter bar says why it was not saved

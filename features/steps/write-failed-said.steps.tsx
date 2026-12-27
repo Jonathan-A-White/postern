@@ -16,7 +16,9 @@ import { Conversation } from '../../src/cockpit/Conversation';
 import { OutboxMark } from '../../src/cockpit/OutboxMark';
 import { IdeasOnlySection } from '../../src/cockpit/IdeasOnlySection';
 import { IdeasOnlyBanner } from '../../src/cockpit/IdeasOnlyBanner';
+import { NeedCard } from '../../src/cockpit/NeedCard';
 import { NeedsScreen } from '../../src/cockpit/NeedsScreen';
+import { forgetTaps } from '../../src/cockpit/oneTap';
 import { WaitingNote } from '../../src/cockpit/WaitingNote';
 import { describeUntil, recordedWords, untilClock } from '../../src/model/ideasOnly';
 import { addAccount, resetAccounts, switchAccount } from '../../src/services/accounts';
@@ -631,6 +633,30 @@ const tapMark = async (name: string) => {
 };
 /** The alerts whose whole text is the words: a refused row's own alert holds more. */
 const notSavedAlerts = () => screen.queryAllByRole('alert').filter((alert) => alert.textContent === NOT_SAVED);
+
+// mw-06ggew.133: a field whose words are on their way is disabled.
+const REPLY = 'Postpone it until Friday';
+const replyBox = () => screen.getByRole('textbox', { name: 'Your reply' });
+let sendHeld: ReturnType<typeof held<number>>;
+
+async function replyCard(kind: 'review' | 'question'): Promise<void> {
+  await fresh();
+  forgetTaps();
+  sendHeld = held<number>();
+  vi.spyOn(outboxRepo, 'add').mockImplementationOnce(() => sendHeld.promise);
+  render(<NeedCard need={{ kind, bead: 'mw-abc.1', epic: '', title: 'Digest', since: new Date(Date.now() - 60 * 60_000).toISOString(), text: 'Which?', recommended: '', options: ['Rebase', 'Merge'], blocks: 0, steps: [] }} />);
+  fireEvent.click(screen.getByRole('button', { name: kind === 'question' ? 'Answer in words' : 'Reply' }));
+  await settle();
+}
+const typeAndSend = async () => {
+  fireEvent.change(replyBox(), { target: { value: REPLY } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await settle();
+};
+const replyDisabled = () => {
+  expect(replyBox()).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+};
 
 describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
   AfterEachScenario(() => {
@@ -1586,5 +1612,113 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
       await fail(REFUSAL);
     });
     Then('one toast says the unsent item was not saved', () => oneToast(`Unsent item: ${NOT_SAVED}`));
+  });
+
+  for (const [title, kind, given] of [
+    [
+      'mw-06ggew.133 AC-1: while a reply on a Needs you card is being sent its box and Send are disabled, and once gone the box is closed and empty',
+      'review',
+      'a Needs you card with "Reply" opened and a phone that holds the send',
+    ],
+    [
+      'mw-06ggew.133 AC-1: while an answer in words is being sent its box and Send are disabled, and once gone the box is closed',
+      'question',
+      'a Needs you question with "Answer in words" opened and a phone that holds the send',
+    ],
+  ] as const) {
+    Scenario(title, ({ Given, When, Then }) => {
+      Given(given, () => replyCard(kind));
+      When('he types a reply and taps Send', typeAndSend);
+      Then('the box "Your reply" and Send are disabled', replyDisabled);
+      When('the send goes through', () => sendHeld.pass(1));
+      if (kind === 'review') {
+        Then('the reply box is closed, and empty when he opens it again', async () => {
+          await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Your reply' })).toBeNull());
+          fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+          expect(replyBox()).toHaveValue('');
+          expect(replyBox()).toBeEnabled();
+        });
+      } else {
+        Then('the reply box is closed and the card says he answered', async () => {
+          await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Your reply' })).toBeNull());
+          expect(screen.getByRole('status')).toHaveTextContent(`Answered: ${REPLY}`);
+        });
+      }
+    });
+  }
+
+  for (const [title, kind, given] of [
+    [
+      'mw-06ggew.133 AC-2: a reply that is refused leaves the box enabled, with his words and the cursor in it',
+      'review',
+      'a Needs you card with "Reply" opened and a phone that holds the send',
+    ],
+    [
+      'mw-06ggew.133 AC-2: an answer in words that is refused leaves the box enabled, with his words and the cursor in it',
+      'question',
+      'a Needs you question with "Answer in words" opened and a phone that holds the send',
+    ],
+  ] as const) {
+    Scenario(title, ({ Given, When, Then, And }) => {
+      Given(given, () => replyCard(kind));
+      When('he types a reply and taps Send', typeAndSend);
+      And('the keyboard closes and the send is refused', async () => {
+        // A phone takes the focus off a disabled box; jsdom does not.
+        screen.getByRole('button', { name: 'Talk' }).focus();
+        await sendHeld.fail(REFUSAL);
+      });
+      Then('the box "Your reply" is enabled, holds his words and has the focus', () => {
+        expect(replyBox()).toBeEnabled();
+        expect(replyBox()).toHaveValue(REPLY);
+        expect(replyBox()).toHaveFocus();
+      });
+    });
+  }
+
+  const filterName = () => screen.getByRole('textbox', { name: 'Filter name' });
+  let saveHeld: ReturnType<typeof held<void>>;
+  let saves: ReturnType<typeof vi.spyOn>;
+  const holdFilterSave = async () => {
+    await fresh();
+    saveHeld = held<void>();
+    saves = vi.spyOn(settingsRepo, 'set').mockImplementation(() => saveHeld.promise);
+    await filterBar();
+  };
+  const saveTwice = async () => {
+    await nameAndSave('mine');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await settle();
+  };
+
+  Scenario('mw-06ggew.133 AC-3: while a filter is being saved the name box and Save are disabled, and it is saved once', ({ Given, When, Then }) => {
+    Given('a filter is being named and the settings write is held', holdFilterSave);
+    When('he names it "mine" and taps Save twice', saveTwice);
+    Then('the box "Filter name" and Save are disabled', () => {
+      expect(filterName()).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    });
+    When('the save goes through', () => saveHeld.pass());
+    Then('it was saved once and the naming box is closed', () => {
+      expect(saves).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('textbox', { name: 'Filter name' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Save filter' })).toBeEnabled();
+    });
+  });
+
+  Scenario('mw-06ggew.133 AC-3: a refused save of a filter leaves the name, says why and puts the cursor back', ({ Given, When, Then, And }) => {
+    Given('a filter is being named and the settings write is held', holdFilterSave);
+    When('he names it "mine" and taps Save twice', saveTwice);
+    And('the keyboard closes and the save is refused', async () => {
+      screen.getByRole('button', { name: 'Cancel' }).focus();
+      await saveHeld.fail(REFUSAL);
+    });
+    Then('the box "Filter name" is enabled, holds "mine" and has the focus', () => {
+      expect(filterName()).toBeEnabled();
+      expect(filterName()).toHaveValue('mine');
+      expect(filterName()).toHaveFocus();
+    });
+    And('the filter bar says why it was not saved', () => {
+      expect(within(screen.getByTestId('filter-bar')).getByRole('alert')).toHaveTextContent(`Could not save the filter: ${REFUSAL}`);
+    });
   });
 });

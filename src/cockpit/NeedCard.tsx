@@ -3,9 +3,10 @@
 // other answer one tap further. A question is answered (§6), an approval or a
 // verification is an action applied at once (§13), a step for his hands or a
 // demo is acknowledged on the bead's thread, and anything can be discussed.
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Button, Chip, Icon, IconButton, TimeAgo, cx, useAlive } from '../ui';
-import { focusOnMount } from '../ui/focus';
+import { focusOnMount, focusQuietly } from '../ui/focus';
 import { Markdown } from '../markdown';
 import { NEED_META } from './labels';
 import { beadHref, type Route } from '../nav/route';
@@ -133,6 +134,13 @@ export function NeedCard({ need, epicTitle, compact, index, status }: NeedCardPr
   const [notSent, setNotSent] = useState(false);
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState('');
+  // While his reply is on its way the box is disabled, so a success cannot clear words typed meanwhile (mw-06ggew.133).
+  const [sending, setSending] = useState(false);
+  const replyBox = useRef<HTMLTextAreaElement | null>(null);
+  const mountReplyBox = useCallback((el: HTMLTextAreaElement | null) => {
+    replyBox.current = el;
+    focusOnMount(el);
+  }, []);
   const alive = useAlive();
   const [expanded, setExpanded] = useState(false);
 
@@ -173,6 +181,7 @@ export function NeedCard({ need, epicTitle, compact, index, status }: NeedCardPr
     const text = reply.trim();
     if (!text) return;
     setNotSent(false);
+    setSending(true);
     const accountId = activeAccountDbId();
     const sent =
       need.kind === 'question'
@@ -182,8 +191,13 @@ export function NeedCard({ need, epicTitle, compact, index, status }: NeedCardPr
     if (!alive()) return sent === undefined ? keepFailedWords(draftsRepo.keyFor(thread), { body: text, words: text }, accountId) : undefined;
     if (asks && sent === undefined) setNotSent(true);
     if (sent) {
+      setSending(false);
       setReply('');
       setReplying(false);
+    } else {
+      // a phone closes the keyboard on a disabled box: enable it first, then put the cursor back
+      flushSync(() => setSending(false));
+      focusQuietly(replyBox.current);
     }
   }
 
@@ -347,13 +361,15 @@ export function NeedCard({ need, epicTitle, compact, index, status }: NeedCardPr
             rows={3}
             aria-label="Your reply"
             placeholder={need.kind === 'question' ? 'Answer in your own words…' : 'Tell the Mayor…'}
-            ref={focusOnMount}
+            ref={mountReplyBox}
+            disabled={sending}
+            className="disabled:opacity-45"
           />
           <div className="flex justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => setReplying(false)}>
               Cancel
             </Button>
-            <Button variant="primary" size="sm" icon="send" busy={busy} disabled={!reply.trim() || answered} onClick={() => void sendReply()}>
+            <Button variant="primary" size="sm" icon="send" busy={busy} disabled={sending || !reply.trim() || answered} onClick={() => void sendReply()}>
               Send
             </Button>
           </div>

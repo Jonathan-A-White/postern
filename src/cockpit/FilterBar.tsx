@@ -1,9 +1,10 @@
 // src/cockpit/FilterBar.tsx — the one filter the map and search share (plans/0021
 // decisions 9 and 13): words, the board's columns, rigs and hosts, and a name to
 // save it under for next time.
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Button, Icon, cx, useAlive } from '../ui';
-import { focusOnMount } from '../ui/focus';
+import { focusOnMount, focusQuietly } from '../ui/focus';
 import { BUCKETS, type Bucket } from '../model/tree';
 import { isEmptyFilter, type BeadFilter } from '../model/filter';
 import { saveFilter, useSavedFilters } from './savedFilters';
@@ -46,6 +47,13 @@ export function FilterBar({
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
   const [failed, setFailed] = useState<string>();
+  // While the filter is being saved its name box and Save are disabled, so success cannot clear words typed meanwhile (mw-06ggew.133).
+  const [saving, setSaving] = useState(false);
+  const nameBox = useRef<HTMLInputElement | null>(null);
+  const mountNameBox = useCallback((el: HTMLInputElement | null) => {
+    nameBox.current = el;
+    focusOnMount(el);
+  }, []);
   const saved = useSavedFilters();
   const alive = useAlive();
 
@@ -53,14 +61,20 @@ export function FilterBar({
     const trimmed = name.trim();
     if (!trimmed) return;
     setFailed(undefined);
+    setSaving(true);
     try {
       await saveFilter({ name: trimmed, filter });
     } catch (err) {
       sayWriteFailed(alive(), `Could not save the filter: ${err instanceof Error ? err.message : String(err)}`, setFailed, `“${trimmed}”`);
+      if (!alive()) return;
+      // a phone closes the keyboard on a disabled box: enable it first, then put the cursor back
+      flushSync(() => setSaving(false));
+      focusQuietly(nameBox.current);
       return;
     }
     toast(`Saved “${trimmed}”`);
     if (!alive()) return;
+    setSaving(false);
     setNaming(false);
     setName('');
   }
@@ -111,8 +125,8 @@ export function FilterBar({
         <div className="flex items-center gap-2">
           {naming ? (
             <>
-              <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name this filter" aria-label="Filter name" className="h-8 flex-1 text-sm" ref={focusOnMount} />
-              <Button size="sm" variant="primary" onClick={() => void save()} disabled={!name.trim()}>
+              <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name this filter" aria-label="Filter name" className="h-8 flex-1 text-sm disabled:opacity-45" ref={mountNameBox} disabled={saving} />
+              <Button size="sm" variant="primary" onClick={() => void save()} disabled={saving || !name.trim()}>
                 Save
               </Button>
               <Button

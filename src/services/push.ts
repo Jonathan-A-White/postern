@@ -12,18 +12,58 @@ import { FIRST_ACCOUNT_ID } from '../data/db';
 import { scopeForAccount } from '../push/accountScope';
 import { apiFetch } from './apiAuth';
 import { onAccountRemoved } from './accounts';
-import { ApiTimeoutError, withTimeout } from './timedFetch';
+import { API_TIMEOUT_MS, ApiTimeoutError, withTimeout } from './timedFetch';
 
 const NOT_READY = 'The app is not ready to receive notifications yet. Try again in a moment.';
+const SERVICE_SILENT = 'Your phone’s notification service did not answer. Try again in a moment.';
 
 /** How long each wait on the service worker may take (pwa-kit's push allows the same). */
 const WORKER_LIMIT_MS = 10_000;
 
-/** `work`, rejected with NOT_READY after WORKER_LIMIT_MS: where no worker is registered, `ready` never settles. */
-function workerWithin<T>(work: Promise<T>): Promise<T> {
-  return withTimeout(work, false, WORKER_LIMIT_MS).catch((err) => {
-    throw err instanceof ApiTimeoutError ? new Error(NOT_READY) : err;
+/** `work`, rejected with `words` after `ms`. */
+function within<T>(work: Promise<T>, ms: number, words: string): Promise<T> {
+  return withTimeout(work, false, ms).catch((err) => {
+    throw err instanceof ApiTimeoutError ? new Error(words) : err;
   });
+}
+
+/** A wait on the service worker: where no worker is registered, `ready` never settles. */
+function workerWithin<T>(work: Promise<T>): Promise<T> {
+  return within(work, WORKER_LIMIT_MS, NOT_READY);
+}
+
+/** A wait on the push manager: subscribe asks the browser's push service over the network. */
+function serviceWithin<T>(work: Promise<T>): Promise<T> {
+  return within(work, API_TIMEOUT_MS, SERVICE_SILENT);
+}
+
+/** Tries at subscribe still waiting in time on each push manager, and the endpoints of those answered in time. The browser
+ * gives a second try the same subscription as the first, so the first one's late answer must not take it from under the second. */
+const triesWaiting = new WeakMap<PushManager, number>();
+const endpointsTaken = new Set<string>();
+
+/** pushManager.subscribe, given up on after API_TIMEOUT_MS. A subscription that comes later, where the browser held none
+ * before, is unsubscribed: the backend is never told of it, yet isPushSubscribed would say notifications are on. */
+async function subscribeWithin(pushManager: PushManager, options: PushSubscriptionOptionsInit): Promise<PushSubscription> {
+  const held = await serviceWithin(pushManager.getSubscription());
+  const coming = pushManager.subscribe(options);
+  triesWaiting.set(pushManager, (triesWaiting.get(pushManager) ?? 0) + 1);
+  try {
+    const subscription = await serviceWithin(coming);
+    endpointsTaken.add(subscription.endpoint);
+    return subscription;
+  } catch (err) {
+    if (!held) {
+      void coming
+        .then(async (late) => {
+          if (!triesWaiting.get(pushManager) && !endpointsTaken.has(late.endpoint)) await late.unsubscribe();
+        })
+        .catch(() => undefined);
+    }
+    throw err;
+  } finally {
+    triesWaiting.set(pushManager, (triesWaiting.get(pushManager) ?? 1) - 1);
+  }
 }
 
 function base64UrlToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
@@ -54,7 +94,7 @@ async function registrationFor(accountId: string): Promise<ServiceWorkerRegistra
   if (accountId === FIRST_ACCOUNT_ID) return main;
   const script = (main.active ?? main.waiting ?? main.installing)?.scriptURL;
   if (!script) throw new Error(NOT_READY);
-  const own = await navigator.serviceWorker.register(script, { scope: scopeForAccount(accountId) });
+  const own = await workerWithin(navigator.serviceWorker.register(script, { scope: scopeForAccount(accountId) }));
   await activated(own);
   return own;
 }
@@ -106,7 +146,7 @@ export async function subscribeToPush(params: SubscribeToPushParams): Promise<vo
   const { publicKey } = (await keyResponse.json()) as { publicKey: string };
 
   const registration = await registrationFor(accountId);
-  const subscription = await registration.pushManager.subscribe({
+  const subscription = await subscribeWithin(registration.pushManager, {
     userVisibleOnly: true,
     applicationServerKey: base64UrlToUint8Array(publicKey),
   });

@@ -29,7 +29,10 @@ function installServiceWorkerMock(): void {
   Object.defineProperty(navigator, 'serviceWorker', {
     value: {
       ready: Promise.resolve({
-        pushManager: { subscribe: vi.fn(async () => ({ toJSON: () => FAKE_SUBSCRIPTION_JSON })) },
+        pushManager: {
+          getSubscription: vi.fn(async () => null),
+          subscribe: vi.fn(async () => ({ toJSON: () => FAKE_SUBSCRIPTION_JSON })),
+        },
       }),
     },
     configurable: true,
@@ -279,6 +282,69 @@ describeFeature(feature, ({ Scenario }) => {
 
     Then('subscribing fails with {string}', (_c, text: string) => {
       expect(said).toBe(text);
+    });
+  });
+
+  const SERVICE_SILENT = 'Your phone’s notification service did not answer. Try again in a moment.';
+
+  /** A push service that answers only when `answer` is called, and the app's try at subscribing to it. */
+  function silentService() {
+    const late = { endpoint: 'https://push.example/late', unsubscribe: vi.fn(async () => true) };
+    const run = { late, answer: () => {}, said: undefined as string | undefined };
+    let reach!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    const install = () => {
+      installNotificationMock('granted');
+      vi.stubGlobal('fetch', installFetchMock());
+      const subscribe = () =>
+        new Promise((resolve) => {
+          run.answer = () => resolve(late);
+          reach();
+        });
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: { ready: Promise.resolve({ pushManager: { getSubscription: async () => null, subscribe } }) },
+        configurable: true,
+        writable: true,
+      });
+    };
+    const subscribeAndWait = async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      void subscribeToPush({ publicKeyHex: PUBLIC_KEY_HEX }).catch((err: Error) => {
+        run.said = err.message;
+      });
+      await reached;
+      await vi.advanceTimersByTimeAsync(30_000);
+      vi.useRealTimers();
+    };
+    return { run, install, subscribeAndWait };
+  }
+
+  Scenario("mw-ezd6y6w AC-1: subscribing gives up when the phone's notification service never answers", ({ Given, When, Then, And }) => {
+    const { run, install, subscribeAndWait } = silentService();
+
+    Given('notification permission will be granted and the notification service is silent', install);
+    When('this phone subscribes to push and thirty seconds pass', subscribeAndWait);
+    Then('subscribing fails with {string}', (_c, text: string) => {
+      expect(text).toBe(SERVICE_SILENT);
+      expect(run.said).toBe(text);
+    });
+    And('no subscription is posted', () => {
+      expect(subscribeBody).toBeNull();
+    });
+  });
+
+  Scenario('mw-ezd6y6w AC-2: a subscription that comes after the app gave up is taken down', ({ Given, When, And, Then }) => {
+    const { run, install, subscribeAndWait } = silentService();
+
+    Given('notification permission will be granted and the notification service is silent', install);
+    When('this phone subscribes to push and thirty seconds pass', subscribeAndWait);
+    And('the notification service answers after all', () => {
+      run.answer();
+    });
+    Then('the late subscription is cancelled', async () => {
+      await vi.waitFor(() => expect(run.late.unsubscribe).toHaveBeenCalledOnce());
     });
   });
 });

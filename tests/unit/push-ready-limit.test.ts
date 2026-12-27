@@ -14,6 +14,7 @@ import { challengeResponse, isChallengeRequest } from '../support/challenge-fetc
 import { installPushRegistrations } from '../support/push-registrations';
 
 const NOT_READY = 'The app is not ready to receive notifications yet. Try again in a moment.';
+const SERVICE_SILENT = 'Your phone’s notification service did not answer. Try again in a moment.';
 const KEY = PrivateKey.fromRandom();
 const MASTER = new Uint8Array(Utils.toArray(KEY.toHex(), 'hex'));
 const PUBKEY = KEY.toPublicKey().toString();
@@ -148,5 +149,154 @@ describe('mw-ft7ivqi AC-2: Me, after a worker that is not ready', () => {
     installPushRegistrations();
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
     await waitFor(() => expect(currentToasts().map((t) => t.text)).toContain('Notifications are on'));
+  });
+});
+
+/** How many times the backend was sent a subscription. */
+function subscriptionsPosted(): number {
+  return vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/push/subscribe')).length;
+}
+
+/** A subscription as the browser hands one out. */
+function subscriptionAt(endpoint: string) {
+  return { endpoint, unsubscribe: vi.fn(async () => true), toJSON: () => ({ endpoint, keys: { p256dh: 'p', auth: 'a' } }) };
+}
+
+/** The app's own registration with a push service that answers only when the test says: `answer[n]` settles the nth subscribe. */
+function silentPushService() {
+  const { registrations } = installPushRegistrations();
+  const { pushManager } = registrations[0];
+  const answer: ((subscription: ReturnType<typeof subscriptionAt>) => void)[] = [];
+  const { reached, reach } = signal();
+  pushManager.subscribe.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        answer.push(resolve);
+        reach();
+      }),
+  );
+  return { pushManager, answer, reached };
+}
+
+/** A first try the app has given up on, the push service still silent. */
+async function gaveUp(service: ReturnType<typeof silentPushService>): Promise<void> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const outcome = watch(push.subscribeToPush({ publicKeyHex: PUBKEY, unlockedKey: MASTER }));
+  await service.reached;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(outcome.said).toBe(SERVICE_SILENT);
+}
+
+describe('mw-ezd6y6w AC-1: subscribeToPush gives up on a silent browser', () => {
+  it("rejects after 10 s when a second account's register never settles", async () => {
+    await addAccount({ id: '2', name: 'Luke', backendUrl: 'https://luke.example/api' });
+    const { reached, reach } = signal();
+    install({
+      ready: Promise.resolve({ active: { scriptURL: 'https://postern.allmymind.org/sw.js' } }),
+      register: vi.fn(() => {
+        reach();
+        return new Promise(() => undefined);
+      }),
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    const outcome = watch(push.subscribeToPush({ publicKeyHex: PUBKEY, unlockedKey: MASTER, accountId: '2' }));
+    await reached;
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(outcome.said).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome.said).toBe(NOT_READY);
+  });
+
+  it('rejects after 30 s when subscribe never settles, and tells the backend nothing', async () => {
+    const service = silentPushService();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    const outcome = watch(push.subscribeToPush({ publicKeyHex: PUBKEY, unlockedKey: MASTER }));
+    await service.reached;
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(outcome.said).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome.said).toBe(SERVICE_SILENT);
+    expect(subscriptionsPosted()).toBe(0);
+  });
+});
+
+describe('mw-ezd6y6w AC-2: a subscription that comes after the app gave up', () => {
+  it('is unsubscribed where the browser held none before', async () => {
+    const service = silentPushService();
+    await gaveUp(service);
+
+    const late = subscriptionAt('https://push.example/late');
+    service.answer[0](late);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late.unsubscribe).toHaveBeenCalledOnce();
+    expect(subscriptionsPosted()).toBe(0);
+  });
+
+  it('is left alone where the browser held one before', async () => {
+    const service = silentPushService();
+    const held = subscriptionAt('https://push.example/held');
+    service.pushManager.getSubscription.mockResolvedValue(held);
+    await gaveUp(service);
+
+    service.answer[0](held);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(held.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('is left alone where a second try has since had it and told the backend', async () => {
+    const service = silentPushService();
+    await gaveUp(service);
+
+    // The browser gives a second try the same subscription.
+    const same = subscriptionAt('https://push.example/retried');
+    const second = watch(push.subscribeToPush({ publicKeyHex: PUBKEY, unlockedKey: MASTER }));
+    await vi.waitFor(() => expect(service.answer).toHaveLength(2));
+    service.answer[1](same);
+    await vi.waitFor(() => expect(second.said).toBe('subscribed'));
+    service.answer[0](same);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(same.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('is left alone while a second try is still waiting for it', async () => {
+    const service = silentPushService();
+    await gaveUp(service);
+
+    const same = subscriptionAt('https://push.example/awaited');
+    const second = watch(push.subscribeToPush({ publicKeyHex: PUBKEY, unlockedKey: MASTER }));
+    await vi.waitFor(() => expect(service.answer).toHaveLength(2));
+    service.answer[0](same);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(same.unsubscribe).not.toHaveBeenCalled();
+    service.answer[1](same);
+    await vi.waitFor(() => expect(second.said).toBe('subscribed'));
+  });
+
+  it("is unsubscribed though another account's try is still waiting on its own registration", async () => {
+    await addAccount({ id: '2', name: 'Luke', backendUrl: 'https://luke.example/api' });
+    const service = silentPushService();
+    await gaveUp(service);
+
+    const { reached, reach } = signal();
+    const luke = {
+      active: {},
+      pushManager: {
+        getSubscription: async () => null,
+        subscribe: () => {
+          reach();
+          return new Promise(() => undefined);
+        },
+      },
+    };
+    vi.mocked(navigator.serviceWorker.register).mockResolvedValueOnce(luke as unknown as ServiceWorkerRegistration);
+    watch(push.subscribeToPush({ publicKeyHex: PUBKEY, unlockedKey: MASTER, accountId: '2' }));
+    await reached;
+
+    const late = subscriptionAt('https://push.example/first-account');
+    service.answer[0](late);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late.unsubscribe).toHaveBeenCalledOnce();
   });
 });

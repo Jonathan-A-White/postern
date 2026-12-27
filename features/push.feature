@@ -47,3 +47,15 @@ Feature: Classified push notifications
     Given notification permission will be granted and the app's worker is never ready
     When this phone subscribes to push and ten seconds pass
     Then subscribing fails with "The app is not ready to receive notifications yet. Try again in a moment."
+
+  Scenario: mw-ezd6y6w AC-1: subscribing gives up when the phone's notification service never answers
+    Given notification permission will be granted and the notification service is silent
+    When this phone subscribes to push and thirty seconds pass
+    Then subscribing fails with "Your phone’s notification service did not answer. Try again in a moment."
+    And no subscription is posted
+
+  Scenario: mw-ezd6y6w AC-2: a subscription that comes after the app gave up is taken down
+    Given notification permission will be granted and the notification service is silent
+    When this phone subscribes to push and thirty seconds pass
+    And the notification service answers after all
+    Then the late subscription is cancelled

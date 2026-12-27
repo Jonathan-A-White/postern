@@ -56,8 +56,11 @@ npm run test:e2e     # playwright, against `npm run preview`
   They end an utterance, open a recogniser and play a clip in time, as Android Chrome does.
 - End-to-end tests live in `tests/e2e/`, outside the gate command (run by hand with
   `npm run test:e2e`).
-- `npm run gate:shots` (the Laptop's gate) runs the shots project at 390x844, then (scripts/gate-shots-sizes.mjs)
-  the `tests/e2e/*.spec.ts` the branch changed at 360x640 and 1280x800 too; no changed spec, no extra run.
+- `npm run gate:shots` (the Laptop's gate; scripts/gate-shots.mjs) builds and runs the shots project at 390x844, then
+  (scripts/gate-shots-sizes.mjs) the `tests/e2e/*.spec.ts` the branch changed at 360x640 and 1280x800 too; no changed
+  spec, no extra run. When no file changed since the merge-base with origin/main can change a picture
+  (scripts/shots-needed.mjs: server/, docs/, tests/unit/, features/, *.md, a landing's version files) it builds and
+  runs nothing and says so in one line; with no origin/main or no changed file it runs everything.
 - A context or page still not set up at 30 s puts a `page-setup-watch:` line in the run's output (`tests/support/page-setup-watch.ts`):
   the calls with no answer, the browser's processes, the host's load and memory. Read that line in the gate log first after a
   `while setting up "page"` timeout. A setup whose page target detaches (`Inspector.detached`, 'Render process gone.') is

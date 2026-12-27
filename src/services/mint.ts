@@ -56,12 +56,18 @@ export function mintCostSatoshis(config: ChainConfig = chainConfig): number {
   return (config.mintFuelSatoshis ?? 0) + LICENSE_TOKEN_SATOSHIS + mintMarginSatoshis(config);
 }
 
-/** The key's own testnet balance: the sum of its UTXOs, from the same provider a mint would spend from. */
+/**
+ * The key's own testnet balance: the sum of its UTXOs, less those a pending spend used and plus
+ * the change it made (spendable.ts withPendingSpends), as a mint counts them. It takes no turn: a
+ * balance shown never waits for a spend.
+ */
 export async function fetchBalanceSatoshis(
   publicKeyHex: string,
   provider: ChainProvider = sharedChainReads(),
 ): Promise<number> {
-  const utxos = await provider.getUtxos(addressForPublicKey(publicKeyHex));
+  const accountId = activeAccountDbId(); // that account's pending spends, though the app switch while the coins are listed
+  const listed = await provider.getUtxos(addressForPublicKey(publicKeyHex));
+  const utxos = await withPendingSpends(listed, new Date(), accountId);
   return utxos.reduce((sum, utxo) => sum + utxo.satoshis, 0);
 }
 

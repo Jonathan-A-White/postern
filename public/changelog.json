@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.219",
+    "date": "2026-12-27",
+    "story": "mw-06ggew.140",
+    "kind": "fixed",
+    "text": "The balance on the Key screen now takes off what you have just spent, straight away."
+  },
+  {
     "version": "0.8.216",
     "date": "2026-12-27",
     "story": "mw-ft7ivqi",

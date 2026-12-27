@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.219
+_2026-12-27_
+- Fixed: The balance on the Key screen now takes off what you have just spent, straight away.
+
 ## 0.8.216
 _2026-12-27_
 - Fixed: Turning notifications on now tells you when the app is not ready, instead of waiting for ever.

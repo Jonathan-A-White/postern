@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.216",
+    "date": "2026-12-27",
+    "story": "mw-ft7ivqi",
+    "kind": "fixed",
+    "text": "Turning notifications on now tells you when the app is not ready, instead of waiting for ever."
+  },
+  {
     "version": "0.8.215",
     "date": "2026-12-27",
     "story": "mw-06ggew.136",

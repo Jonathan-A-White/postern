@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.216
+_2026-12-27_
+- Fixed: Turning notifications on now tells you when the app is not ready, instead of waiting for ever.
+
 ## 0.8.215
 _2026-12-27_
 - Fixed: A message or Talk turn with pictures now stays with the account you sent it from, even if you switch accounts at once.

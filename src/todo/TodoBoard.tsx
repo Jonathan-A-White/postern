@@ -13,16 +13,18 @@
 // a Listen in Audible button, its link built by audible-kit when tapped (mw-ev7oyy.24); one with a 'Text:' line shows a Text button first, which opens his
 // texting app to the person with the message filled in (mw-ev7oyy.22); one with an 'Email:' line shows an Email button after it, which opens his mail app to the
 // person with the subject and the draft filled in (mw-ev7oyy.26). A card's back has a Size row (Quick, an Hour, a Half day: a tap sets one, a second clears it) and a Then line, and its front a small size mark (Q, 1h, half) when set (mw-ht6gsw.4). Draws only what a TodoStore gives it.
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Button, Chip, EmptyState, Icon, IconButton, LengthNote, Spinner, cx, isTooLong } from '../ui';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { Button, Chip, EmptyState, Icon, IconButton, LengthNote, Spinner, cx, isTooLong, useAlive } from '../ui';
 import { useNow } from '../ui/useNow';
 import { copyText } from '../ui/copyText';
 import { toast } from '../ui/toastStore';
-import { focusOnMount } from '../ui/focus';
+import { focusOnMount, focusQuietly } from '../ui/focus';
+import { NOT_SAVED, sayWriteFailed } from '../ui/writeFailed';
 import { Markdown } from '../markdown/Markdown';
 import { beadHref } from '../nav/route';
 import { dueToInput, dueWords, inputToDue, isOverdue, sortByDue } from './due';
-import { moveFor, realIndex } from './edits';
+import { moveFor, realIndex, type TodoCardEdit, type TodoMove } from './edits';
 import { isRowOpen, keepRowOpen, readRowsOpen, type FoldedRow, type RowsOpen } from './kept';
 import { googleCalendarHref, icsHref, parseWhen, type When } from './calendar';
 import { copyNotice, emailHref, needsNumber, emailLabel, linkCopyDraft, linkProps, listenHref, openLinkLabel, openLinkName, parseEmailAction, parseListenAction, parseOpenLinks, parseTextAction, textCopyDraft, textHref, textLabel, type EmailAction, type ListenAction, type OpenLink, type TextAction } from './links';
@@ -31,6 +33,14 @@ import { usePosternTodoStore } from './posternStore';
 import { TextNumber } from './TextNumber';
 import type { TodoDone, TodoStore } from './store';
 import { useCardDrag, type DragState } from './useDrag';
+
+/** The store as the board's controls write to it (mw-06ggew.147): a change the phone's database refuses is said by the board,
+ * once for them all, and the call answers whether it was taken, so a box or form keeps what he typed until it was. */
+interface BoardStore extends Omit<TodoStore, 'add' | 'edit' | 'move'> {
+  add: (list: string, title: string) => Promise<boolean>;
+  edit: (card: string, change: TodoCardEdit) => Promise<boolean>;
+  move: (card: string, to: TodoMove) => Promise<boolean>;
+}
 
 /** Where a card stands on the board, for the ways of moving it. */
 interface Place {
@@ -197,10 +207,7 @@ function DueField({ card, onSet }: { card: TodoCard; onSet: (due: string) => voi
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => {
-            setValue('');
-            onSet('');
-          }}
+          onClick={() => onSet('')}
         >
           Clear due
         </Button>
@@ -316,7 +323,7 @@ function LinkChips({ links, text, email, listen, calendar }: { links: OpenLink[]
 
 /** The chips of a card whose view summary may be cut short: the whole notes, once the store has them, decide (the summary's links stand in until then;
  * the Text and Email buttons wait for them, as a cut summary may have cut its draft). */
-function FullNotesChips({ store, card }: { store: TodoStore; card: TodoCard }) {
+function FullNotesChips({ store, card }: { store: BoardStore; card: TodoCard }) {
   const back = store.useBack(card.id);
   return back.status === 'ready' ? (
     <>
@@ -329,11 +336,11 @@ function FullNotesChips({ store, card }: { store: TodoStore; card: TodoCard }) {
 }
 
 /** A Text: line with a name and no number gets, under the chips, the home's reason and the field that adds the number (TextNumber, mw-ev7oyy.35). */
-function NumberUnderText({ store, card, text }: { store: TodoStore; card: TodoCard; text?: TextAction }) {
+function NumberUnderText({ store, card, text }: { store: BoardStore; card: TodoCard; text?: TextAction }) {
   return needsNumber(text) ? <TextNumber store={store} card={card} text={text} /> : null;
 }
 
-function CardLinks({ store, card }: { store: TodoStore; card: TodoCard }) {
+function CardLinks({ store, card }: { store: BoardStore; card: TodoCard }) {
   return card.summaryCut ? (
     <FullNotesChips store={store} card={card} />
   ) : (
@@ -423,39 +430,59 @@ function DoneStatus({ state: { waiting, note } }: { state: TodoDone }) {
   );
 }
 
-function EditCard({ card, notes, notesKnown, onSave, onCancel }: { card: TodoCard; notes: string; notesKnown: boolean; onSave: (change: { title?: string; notes?: string }) => void; onCancel: () => void }) {
+function EditCard({ card, notes, notesKnown, onSave, onClose }: { card: TodoCard; notes: string; notesKnown: boolean; onSave: (change: TodoCardEdit) => Promise<boolean>; onClose: () => void }) {
   const [title, setTitle] = useState(card.title);
   const [text, setText] = useState(notes);
   const trimmed = title.trim();
   const change = { ...(trimmed !== card.title ? { title: trimmed } : {}), ...(notesKnown && text !== notes ? { notes: text } : {}) };
   const changed = Object.keys(change).length > 0;
+  // While the change is being written the form is disabled and stays; refused, it comes back with his words (mw-06ggew.147).
+  const [saving, setSaving] = useState(false);
+  const titleBox = useRef<HTMLInputElement | null>(null);
+  const mountTitleBox = useCallback((el: HTMLInputElement | null) => {
+    titleBox.current = el;
+    focusOnMount(el);
+  }, []);
+  const alive = useAlive();
+  async function save() {
+    setSaving(true);
+    const taken = await onSave(change);
+    if (!alive()) return;
+    if (taken) {
+      onClose();
+      return;
+    }
+    // a phone closes the keyboard on a disabled box: enable it first, then put the cursor back
+    flushSync(() => setSaving(false));
+    focusQuietly(titleBox.current);
+  }
   return (
     <form
       aria-label={`Edit ${card.title}`}
       className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (trimmed && changed) onSave(change);
+        if (trimmed && changed && !saving) void save();
       }}
     >
       <label className="flex flex-col gap-1 text-[12.5px] text-muted">
         Title
-        <input value={title} onChange={(event) => setTitle(event.target.value)} className="h-10 w-full text-[15px] text-text" ref={focusOnMount} />
+        <input value={title} onChange={(event) => setTitle(event.target.value)} className="h-10 w-full text-[15px] text-text disabled:opacity-45" ref={mountTitleBox} disabled={saving} />
       </label>
       {notesKnown ? (
         <label className="flex flex-col gap-1 text-[12.5px] text-muted">
           Notes
-          <textarea value={text} onChange={(event) => setText(event.target.value)} rows={4} className="w-full text-[14px] text-text" />
+          <textarea value={text} onChange={(event) => setText(event.target.value)} rows={4} className="w-full text-[14px] text-text disabled:opacity-45" disabled={saving} />
         </label>
       ) : (
         <p className="text-[12.5px] text-muted">The notes could not be loaded, so only the title can be changed now.</p>
       )}
       {!trimmed && <p className="text-[12.5px] text-danger">A card needs a title.</p>}
       <div className="flex gap-2">
-        <Button size="sm" variant="primary" icon="save" type="submit" disabled={!trimmed || !changed}>
+        <Button size="sm" variant="primary" icon="save" type="submit" disabled={saving || !trimmed || !changed}>
           Save
         </Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>
+        <Button size="sm" variant="ghost" onClick={onClose} disabled={saving}>
           Cancel
         </Button>
       </div>
@@ -464,7 +491,7 @@ function EditCard({ card, notes, notesKnown, onSave, onCancel }: { card: TodoCar
 }
 
 /** The keyboard's way to move a card (and a screen reader's): one step up or down its list, or to the foot of another list. */
-function MoveControls({ store, card, place }: { store: TodoStore; card: TodoCard; place: Place }) {
+function MoveControls({ store, card, place }: { store: BoardStore; card: TodoCard; place: Place }) {
   const { lists, list, index } = place;
   const others = lists.filter((candidate) => candidate.epic && candidate.id !== list.id);
   const send = (to: string, at: number) => {
@@ -525,7 +552,7 @@ function MoveControls({ store, card, place }: { store: TodoStore; card: TodoCard
   );
 }
 
-function CardBack({ store, card, place, onBack }: { store: TodoStore; card: TodoCard; place: Place; onBack: () => void }) {
+function CardBack({ store, card, place, onBack }: { store: BoardStore; card: TodoCard; place: Place; onBack: () => void }) {
   const back = store.useBack(card.id);
   const [editing, setEditing] = useState(false);
   const named = beadsNamed(card.id, [back.description, ...back.comments.map((comment) => comment.text)]);
@@ -553,11 +580,8 @@ function CardBack({ store, card, place, onBack }: { store: TodoStore; card: Todo
           card={card}
           notes={back.description}
           notesKnown={back.status === 'ready'}
-          onCancel={() => setEditing(false)}
-          onSave={(change) => {
-            setEditing(false);
-            void store.edit(card.id, change);
-          }}
+          onClose={() => setEditing(false)}
+          onSave={(change) => store.edit(card.id, change)}
         />
       )}
       {!editing && back.status === 'loading' && (
@@ -630,7 +654,7 @@ function LetGoActions({ card, state: { waiting, note, done }, onKeep }: { card: 
   );
 }
 
-function Card({ store, card, place, drag, onPress, wasDragged, showList, letGo }: { store: TodoStore; card: TodoCard; place: Place; drag?: DragState; onPress?: (event: React.PointerEvent<HTMLElement>) => void; wasDragged: () => boolean; showList?: boolean; letGo?: boolean }) {
+function Card({ store, card, place, drag, onPress, wasDragged, showList, letGo }: { store: BoardStore; card: TodoCard; place: Place; drag?: DragState; onPress?: (event: React.PointerEvent<HTMLElement>) => void; wasDragged: () => boolean; showList?: boolean; letGo?: boolean }) {
   const [over, setOver] = useState(false);
   const state = store.useDone(card.id, letGo ? 'let-go' : undefined);
   const held = drag?.card === card.id;
@@ -718,10 +742,18 @@ function Card({ store, card, place, drag, onPress, wasDragged, showList, letGo }
   );
 }
 
-function AddCard({ store, list }: { store: TodoStore; list: TodoList }) {
+function AddCard({ store, list }: { store: BoardStore; list: TodoList }) {
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState('');
   const trimmed = title.trim();
+  // While the card is being written the box is disabled and stays; refused, it comes back with his words (mw-06ggew.147).
+  const [saving, setSaving] = useState(false);
+  const titleBox = useRef<HTMLInputElement | null>(null);
+  const mountTitleBox = useCallback((el: HTMLInputElement | null) => {
+    titleBox.current = el;
+    focusOnMount(el);
+  }, []);
+  const alive = useAlive();
   if (!adding) {
     return (
       <div className="px-2 pb-2" data-nodrag>
@@ -735,23 +767,34 @@ function AddCard({ store, list }: { store: TodoStore; list: TodoList }) {
     setAdding(false);
     setTitle('');
   };
+  async function add() {
+    setSaving(true);
+    const taken = await store.add(list.id, trimmed);
+    if (!alive()) return;
+    if (taken) {
+      setSaving(false);
+      close();
+      return;
+    }
+    // a phone closes the keyboard on a disabled box: enable it first, then put the cursor back
+    flushSync(() => setSaving(false));
+    focusQuietly(titleBox.current);
+  }
   return (
     <form
       aria-label={`Add a card to ${list.name}`}
       className="flex flex-col gap-2 px-2 pb-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!trimmed) return;
-        void store.add(list.id, trimmed);
-        close();
+        if (trimmed && !saving) void add();
       }}
     >
-      <input value={title} onChange={(event) => setTitle(event.target.value)} onKeyDown={(event) => event.key === 'Escape' && close()} placeholder="What needs doing?" aria-label="Title of the new card" className="h-10 w-full text-[15px]" ref={focusOnMount} />
+      <input value={title} onChange={(event) => setTitle(event.target.value)} onKeyDown={(event) => event.key === 'Escape' && close()} placeholder="What needs doing?" aria-label="Title of the new card" className="h-10 w-full text-[15px] disabled:opacity-45" ref={mountTitleBox} disabled={saving} />
       <div className="flex gap-2">
-        <Button size="sm" variant="primary" type="submit" disabled={!trimmed}>
+        <Button size="sm" variant="primary" type="submit" disabled={saving || !trimmed}>
           Add
         </Button>
-        <Button size="sm" variant="ghost" onClick={close}>
+        <Button size="sm" variant="ghost" onClick={close} disabled={saving}>
           Cancel
         </Button>
       </div>
@@ -827,7 +870,7 @@ function Column({
   onPress,
   wasDragged,
 }: {
-  store: TodoStore;
+  store: BoardStore;
   lists: TodoList[];
   list: TodoList;
   /** The ids of the cards under Later. */
@@ -867,7 +910,7 @@ function Column({
 }
 
 /** Do now or Make time: its name over its cards (each naming its list), or one quiet line when it holds none. */
-function CardRow({ store, lists, name, empty, entries, later, wasDragged }: { store: TodoStore; lists: TodoList[]; name: string; empty: string; entries: RowCard[]; later: ReadonlySet<string>; wasDragged: () => boolean }) {
+function CardRow({ store, lists, name, empty, entries, later, wasDragged }: { store: BoardStore; lists: TodoList[]; name: string; empty: string; entries: RowCard[]; later: ReadonlySet<string>; wasDragged: () => boolean }) {
   return (
     <section aria-label={name} className="flex flex-col gap-2">
       <h2 className="px-1.5 text-[14px] font-semibold">{name}</h2>
@@ -892,12 +935,34 @@ export function Board({ store }: { store: TodoStore }) {
   const [swiped, setSwiped] = useState(hasSwiped);
   const [opened, setOpened] = useState<RowsOpen>(readRowsOpen);
   const rows = useMemo(() => boardRows(lists ?? []), [lists]);
+  const [failed, setFailed] = useState<string>();
+  const alive = useAlive();
+  // Every change a control of the board writes goes through here (mw-06ggew.147): a write the phone refuses is said on the board,
+  // or in a toast naming the card once he has left it.
+  const writes = useMemo<BoardStore>(() => {
+    const taken = async (name: string, write: () => Promise<void>) => {
+      setFailed(undefined);
+      try {
+        await write();
+        return true;
+      } catch {
+        sayWriteFailed(alive(), NOT_SAVED, setFailed, `“${name}”`);
+        return false;
+      }
+    };
+    return {
+      ...store,
+      add: (list, title) => taken(title, () => store.add(list, title)),
+      edit: (card, change) => taken(store.titleOf(card) ?? card, () => store.edit(card, change)),
+      move: (card, to) => taken(store.titleOf(card) ?? card, () => store.move(card, to)),
+    };
+  }, [store, alive]);
   const { drag, startDrag, wasDragged } = useCardDrag(scroller, (card, list, index) => {
     // the index counts the cards on screen; the cards in the rows are not in a column, so it is turned into a place among them all
     const target = lists?.find((candidate) => candidate.id === list);
     const real = target ? realIndex(target, card, index, (other) => rows.later.has(other.id)) : index;
     const move = lists && !byDue.has(list) ? moveFor(lists, card, list, real) : undefined;
-    if (move) void store.move(card, move);
+    if (move) void writes.move(card, move);
   });
   if (!lists) {
     return (
@@ -912,16 +977,21 @@ export function Board({ store }: { store: TodoStore }) {
   const letGoOpen = isRowOpen(opened, 'let-go');
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {store.notices.length > 0 && (
+      {(failed || store.notices.length > 0) && (
         <div className="flex shrink-0 flex-col gap-1 px-4 pt-2">
+          {failed && (
+            <p role="alert" className="text-[12.5px] text-danger">
+              {failed}
+            </p>
+          )}
           {store.notices.map((notice) => (
             <div key={notice.id}>{notice.note}</div>
           ))}
         </div>
       )}
       <div data-testid="todo-board" className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <CardRow store={store} lists={lists} name="Do now" empty="Nothing due soon" entries={rows.doNow} later={rows.later} wasDragged={wasDragged} />
-        <CardRow store={store} lists={lists} name="Make time" empty="Nothing waiting" entries={rows.makeTime} later={rows.later} wasDragged={wasDragged} />
+        <CardRow store={writes} lists={lists} name="Do now" empty="Nothing due soon" entries={rows.doNow} later={rows.later} wasDragged={wasDragged} />
+        <CardRow store={writes} lists={lists} name="Make time" empty="Nothing waiting" entries={rows.makeTime} later={rows.later} wasDragged={wasDragged} />
         <section aria-label="Later" className="flex flex-col gap-2">
           <FoldHeader name="Later" count={rows.laterCount} open={laterOpen} onToggle={() => toggle('later')} />
           {laterOpen && lists.length > 1 && !swiped && <p className="px-1.5 text-[12px] text-faint lg:hidden">Swipe sideways for the next list. Hold a card to move it.</p>}
@@ -939,7 +1009,7 @@ export function Board({ store }: { store: TodoStore }) {
               {lists.map((list) => (
                 <Column
                   key={list.id}
-                  store={store}
+                  store={writes}
                   lists={lists}
                   list={list}
                   later={rows.later}
@@ -966,7 +1036,7 @@ export function Board({ store }: { store: TodoStore }) {
             {letGoOpen && (
               <ul className="flex flex-col gap-2 lg:grid lg:grid-cols-3">
                 {rows.letGo.map(({ card, list }) => (
-                  <Card key={card.id} store={store} card={card} place={{ lists, list, index: 0, shown: 0, isLater: (other) => rows.later.has(other.id), inRow: true, sorted: false }} wasDragged={wasDragged} showList letGo />
+                  <Card key={card.id} store={writes} card={card} place={{ lists, list, index: 0, shown: 0, isLater: (other) => rows.later.has(other.id), inRow: true, sorted: false }} wasDragged={wasDragged} showList letGo />
                 ))}
               </ul>
             )}

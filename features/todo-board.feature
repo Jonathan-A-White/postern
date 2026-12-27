@@ -377,3 +377,70 @@ Feature: The To do board holds the Governor's own outside things, a column per l
     And the card "mw-list.1" has long notes, longer than the view's summary, ending "When: 2026-10-23 07:30"
     When the To do tab opens
     Then the Add to Google Calendar tap opens Google's new event for "Title of mw-list.1" from "20261023T073000" to "20261023T080000" naming the bead "mw-list.1" in a new tab
+
+  Scenario: mw-06ggew.147 AC-1: a card he adds stays in its box when the phone refuses to write it
+    Given a view with a list "mw-list" holding two open cards, a closed card and a card that is not a to do
+    And the phone holds the next write
+    When the To do tab opens
+    And he types "Buy bin bags" at the foot of the list "Title of mw-list" and taps Add
+    Then the new card's box and its Add and Cancel buttons are disabled
+    And a second tap on Add writes nothing
+    When the phone refuses the held write
+    Then the board says the change was not saved
+    And the new card's box still holds "Buy bin bags" with the cursor in it
+    When he taps Add again
+    Then a todo_add for the list "mw-list" titled "Buy bin bags" waits in the outbox
+    And the list "Title of mw-list" shows the card "Buy bin bags" once
+    And the board no longer says the change was not saved
+
+  Scenario: mw-06ggew.147 AC-2: an edited title and notes stay in the form when the phone refuses to write them
+    Given a view with a list "mw-list" holding two open cards, a closed card and a card that is not a to do
+    And the card "mw-list.1" has the notes "Old notes"
+    And the phone holds the next write
+    When the To do tab opens
+    And he edits "Title of mw-list.1" to the title "Renamed card" with the notes "New notes" and taps Save
+    Then the Title, the Notes, Save and Cancel are disabled
+    And a second tap on Save writes nothing
+    When the phone refuses the held write
+    Then the board says the change was not saved
+    And the form still holds "Renamed card" and "New notes" with the cursor in the Title box
+    When he taps Save again
+    Then a todo_edit for "mw-list.1" with the title "Renamed card" and the notes "New notes" waits in the outbox
+    And the edit form is closed
+
+  Scenario: mw-06ggew.147 AC-3: a move the phone refuses to write is said
+    Given a view with a list "mw-list" holding two open cards, a closed card and a card that is not a to do
+    And the phone refuses the next write
+    When the To do tab opens
+    And he taps the card "Title of mw-list.1"
+    And he taps Move down on the card
+    Then the board says the change was not saved
+    And nothing waits in the outbox
+
+  Scenario: mw-06ggew.147 AC-3: a due time the phone refuses to write is said
+    Given a view with a list "mw-list" holding two open cards, a closed card and a card that is not a to do
+    And the phone refuses the next write
+    When the To do tab opens
+    And he taps the card "Title of mw-list.1"
+    And he picks tomorrow at 17:00 as the due time and taps Set due
+    Then the board says the change was not saved
+    And nothing waits in the outbox
+
+  Scenario: mw-06ggew.147: a due time he clears stays in its field when the phone refuses the write
+    Given a view with a list "mw-list" holding two open cards, a closed card and a card that is not a to do
+    And the card "mw-list.1" is due tomorrow at 9:00
+    And the phone refuses the next write
+    When the To do tab opens
+    And he taps the card "Title of mw-list.1"
+    And he taps Clear due on the card
+    Then the board says the change was not saved
+    And the Due field still shows tomorrow at 9:00
+
+  Scenario: mw-06ggew.147: a change refused after he has left To do is said in a toast
+    Given a view with a list "mw-list" holding two open cards, a closed card and a card that is not a to do
+    And the phone holds the next write
+    When the To do tab opens
+    And he taps the star on "Title of mw-list.2"
+    And he leaves To do
+    And the phone refuses the held write
+    Then a toast says the change to "Title of mw-list.2" was not saved

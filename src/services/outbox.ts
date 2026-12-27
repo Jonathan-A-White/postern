@@ -166,11 +166,11 @@ function viewSeqOf(row: OutboxRow): number | undefined {
   return typeof row.payload.viewSeq === 'number' ? row.payload.viewSeq : undefined;
 }
 
-/** Writes one thing he did to the outbox and wakes the sender; resolves once it is written, not once it is sent. */
-export async function enqueue(row: { kind: OutboxKind; bead?: string; payload: Record<string, unknown>; thread?: string; label?: string; recorded?: string }): Promise<number> {
+/** Writes one thing he did to the outbox and wakes the sender; resolves once it is written, not once it is sent.
+ * The row goes to `accountId`'s outbox: a caller that awaits first names the account he tapped in (mw-06ggew.136). */
+export async function enqueue(row: { kind: OutboxKind; bead?: string; payload: Record<string, unknown>; thread?: string; label?: string; recorded?: string }, accountId: string = activeAccountDbId()): Promise<number> {
   // What he taps is judged against the view he was shown: its seq travels with the row (docs/protocol.md §13).
   // The row is the account's he tapped in, whichever is active when the view has been read (mw-06ggew.125).
-  const accountId = activeAccountDbId();
   const viewSeq = row.kind === 'action' || row.kind === 'answer' || (row.kind === 'message' && typeof row.payload.settles === 'string') ? await shownViewSeq(accountId) : undefined;
   const id = await outboxRepo.add({ kind: row.kind, bead: row.bead ?? '', payload: viewSeq !== undefined ? { ...row.payload, viewSeq } : row.payload, ...(row.thread !== undefined ? { thread: row.thread } : {}), ...(row.label !== undefined ? { label: row.label } : {}), ...(row.recorded !== undefined ? { recorded: row.recorded } : {}) }, accountId);
   markSend('queued');

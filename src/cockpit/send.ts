@@ -5,7 +5,9 @@
 // An answer, an action, a message, a Talk turn and a Call me are written to the
 // phone's outbox first and these return at once (mw-jrx0s.10): src/services/outbox.ts
 // sends them in order, with retries, and the screens show each pending until it has gone.
+// What he sends is the account's he sent it in: a sender that awaits before it writes names that account (mw-06ggew.136).
 import { useState } from 'react';
+import { activeAccountDbId } from '../data/db';
 import { deliverAction, deliverMoveHome, type Delivered } from '../services/deliver';
 import { ApiTimeoutError } from '../services/apiAuth';
 import { plainMessage } from '../services/chainBusy';
@@ -41,9 +43,10 @@ export interface Queued {
 }
 
 /** His answer to a question on `bead` (docs/protocol.md §6), queued: `answer` is what the card says he tapped,
- * `re` the txid of the question card he tapped it on, so two cards on one bead stay separate. */
-export async function sendAnswer(bead: string, answer: string, re?: string): Promise<Queued> {
-  return { id: await enqueue({ kind: 'answer', bead, payload: { answer, ...(re !== undefined ? { re } : {}) }, label: answer }) };
+ * `re` the txid of the question card he tapped it on, so two cards on one bead stay separate. `accountId` is the one he
+ * tapped in, for a caller that had something to read first. */
+export async function sendAnswer(bead: string, answer: string, re?: string, accountId?: string): Promise<Queued> {
+  return { id: await enqueue({ kind: 'answer', bead, payload: { answer, ...(re !== undefined ? { re } : {}) }, label: answer }, accountId) };
 }
 
 /** A one-tap action (docs/protocol.md §13), queued. Once it has gone it is remembered like an
@@ -54,10 +57,10 @@ export async function sendAction(action: GovernorAction): Promise<Queued> {
 
 /** Queues one turn of the Talk line (docs/protocol.md §20): class `talk`, straight to the backend once it answers.
  * Pictures and files go with it, in the order given: kept whole in the outbox and uploaded first when the turn's turn comes. */
-export async function sendTurn(turn: TalkTurn, files: OutgoingFile[] = []): Promise<Queued> {
+export async function sendTurn(turn: TalkTurn, files: OutgoingFile[] = [], accountId: string = activeAccountDbId()): Promise<Queued> {
   const queued = await Promise.all(files.map(async ({ name, type, bytes }) => ({ name, type, data: await packFile(bytes) })));
   const label = turn.text || (files.length > 1 ? `${files.length} files` : files.length === 1 ? (files[0].type.startsWith('image/') ? 'Picture' : files[0].name) : '');
-  return { id: await enqueue({ kind: 'turn', payload: { turn, ...(queued.length ? { files: queued } : {}) }, label }) };
+  return { id: await enqueue({ kind: 'turn', payload: { turn, ...(queued.length ? { files: queued } : {}) }, label }, accountId) };
 }
 
 /** Queues a Call me request (docs/protocol.md §21): class `call`. `at` is Unix seconds. */
@@ -102,11 +105,13 @@ export function refuseFile(file: { name: string; type: string; size: number }): 
  * message's turn comes its pictures are cut down (mw-8xe671n) and every file uploaded first,
  * so nothing is sent until every file is up. */
 export async function sendToThread(thread: ThreadRef | undefined, text: string, files: OutgoingFile[] = [], re?: string, settles?: string): Promise<Queued[]> {
+  const accountId = activeAccountDbId();
+  // While Ideas only is on the message goes out as always, and its row remembers it was recorded for later. Asked at once,
+  // while the key in hand is this account's.
+  const recorded = await recordedNoteNow(accountId);
   const queued = await Promise.all(files.map(async ({ name, type, bytes }) => ({ name, type, data: await packFile(bytes), ...(type.startsWith('image/') ? { shrink: true as const } : {}) })));
   const payload: QueuedMessage = { text, files: queued, ...(thread !== undefined ? { thread } : {}), ...(re !== undefined ? { re } : {}), ...(settles !== undefined ? { settles } : {}) };
-  // While Ideas only is on the message goes out as always, and its row remembers it was recorded for later.
-  const recorded = await recordedNoteNow();
-  return [{ id: await enqueue({ kind: 'message', bead: thread && 'bead' in thread ? thread.bead : '', payload: payload as unknown as Record<string, unknown>, thread: threadKey(thread), ...(recorded !== undefined ? { recorded } : {}) }) }];
+  return [{ id: await enqueue({ kind: 'message', bead: thread && 'bead' in thread ? thread.bead : '', payload: payload as unknown as Record<string, unknown>, thread: threadKey(thread), ...(recorded !== undefined ? { recorded } : {}) }, accountId) }];
 }
 
 /** His Verified tap (docs/protocol.md §13): a channel message to the bead that begins VERIFIED and says where he tapped.

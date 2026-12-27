@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.224",
+    "date": "2026-12-27",
+    "story": "mw-ezd6y6w",
+    "kind": "fixed",
+    "text": "Turning notifications on no longer waits for ever when your phone's notification service does not answer; it says so and you can try again."
+  },
+  {
     "version": "0.8.223",
     "date": "2026-12-27",
     "story": "mw-ncb3zqc",

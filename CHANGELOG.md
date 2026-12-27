@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.224
+_2026-12-27_
+- Fixed: Turning notifications on no longer waits for ever when your phone's notification service does not answer; it says so and you can try again.
+
 ## 0.8.223
 _2026-12-27_
 - Fixed: something you say just before switching account now goes from the account you said it in, not the one you switched to.

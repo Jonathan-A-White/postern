@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.214",
+    "date": "2026-12-27",
+    "story": "mw-06ggew.133",
+    "kind": "fixed",
+    "text": "a reply on a Needs you card, and a new filter's name, can no longer be changed or sent twice while they are being sent or saved."
+  },
+  {
     "version": "0.8.213",
     "date": "2026-12-26",
     "story": "mw-06ggew.127",

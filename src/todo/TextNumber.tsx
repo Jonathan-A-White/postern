@@ -5,12 +5,13 @@
 import { useState } from 'react';
 import { Button } from '../ui';
 import { parsePhoneNumber, parseTextAction, textNumberLabel, withTextNumber, type TextAction } from './links';
+import type { TodoCardEdit } from './edits';
 import type { TodoCard } from './lists';
 import type { TodoStore } from './store';
 
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
-export function TextNumber({ store, card, text }: { store: TodoStore; card: TodoCard; text: TextAction & { name: string } }) {
+export function TextNumber({ store, card, text }: { store: Pick<TodoStore, 'useBack'> & { edit: (card: string, change: TodoCardEdit) => Promise<unknown> }; card: TodoCard; text: TextAction & { name: string } }) {
   const back = store.useBack(card.id);
   const [typed, setTyped] = useState('');
   const [problem, setProblem] = useState<string>();

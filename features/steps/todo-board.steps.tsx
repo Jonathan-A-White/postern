@@ -11,9 +11,10 @@ import { Shell } from '../../src/cockpit/Shell';
 import { TodoScreen } from '../../src/cockpit/TodoScreen';
 import { forgetTaps } from '../../src/cockpit/oneTap';
 import { db } from '../../src/data/db';
-import { viewRepo } from '../../src/data/repositories';
+import { outboxRepo, viewRepo } from '../../src/data/repositories';
 import { forgetOutboxState } from '../../src/services/outbox';
 import { currentToasts, dismissAllToasts } from '../../src/ui/toastStore';
+import { NOT_SAVED } from '../../src/ui/writeFailed';
 import { settlePhone } from '../../tests/support/empty-phone';
 import { fixtureView } from '../../tests/support/cockpit-fixture';
 import type { BeadDetail, ViewBead } from '../../src/model/view';
@@ -1097,5 +1098,177 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario, AfterEachScenario }) =
     And("the card {string} has long notes, longer than the view's summary, ending {string}", longNotesEnding);
     When('the To do tab opens', tabOpens);
     Then("the Add to Google Calendar tap opens Google's new event for {string} from {string} to {string} naming the bead {string} in a new tab", googleOpens);
+  });
+
+  // mw-06ggew.147: a write the phone's database refuses is said, and what he typed is kept.
+  let refuse: (error: Error) => void;
+  let writes: { mock: { calls: unknown[] } };
+  const phoneHolds = () => {
+    const write = new Promise<number>((_resolve, reject) => {
+      refuse = reject;
+    });
+    writes = vi.spyOn(outboxRepo, 'add').mockImplementationOnce(() => write);
+  };
+  const phoneRefuses = () => {
+    vi.spyOn(outboxRepo, 'add').mockRejectedValueOnce(new Error('QuotaExceededError'));
+  };
+  const refusesHeld = async () => {
+    // jsdom leaves the focus on a disabled box: put it elsewhere, or coming back would not be seen
+    screen.queryAllByRole('button', { name: 'List menu' })[0]?.focus();
+    await act(async () => refuse(new Error('QuotaExceededError')));
+  };
+  const heldIsUnderWay = () => waitFor(() => expect(writes.mock.calls).toHaveLength(1));
+  const saysNotSaved = async () => {
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(NOT_SAVED));
+  };
+  const nothingQueued = async () => expect(await db.outbox.count()).toBe(0);
+  const newCardBox = () => screen.getByLabelText('Title of the new card');
+  const formButton = (name: string) => screen.getByRole('button', { name });
+
+  Scenario('mw-06ggew.147 AC-1: a card he adds stays in its box when the phone refuses to write it', ({ Given, When, And, Then }) => {
+    Given('a view with a list {string} holding two open cards, a closed card and a card that is not a to do', aList);
+    And('the phone holds the next write', phoneHolds);
+    When('the To do tab opens', tabOpens);
+    And('he types {string} at the foot of the list {string} and taps Add', async (_c, title: string, list: string) => {
+      const column = await listNamed(list);
+      await userEvent.click(within(column).getByRole('button', { name: 'Add a card' }));
+      await userEvent.type(newCardBox(), title);
+      await userEvent.click(formButton('Add'));
+      await heldIsUnderWay();
+    });
+    Then("the new card's box and its Add and Cancel buttons are disabled", () => {
+      expect(newCardBox()).toBeDisabled();
+      expect(formButton('Add')).toBeDisabled();
+      expect(formButton('Cancel')).toBeDisabled();
+    });
+    And('a second tap on Add writes nothing', async () => {
+      await userEvent.click(formButton('Add'));
+      expect(writes.mock.calls).toHaveLength(1);
+    });
+    When('the phone refuses the held write', refusesHeld);
+    Then('the board says the change was not saved', saysNotSaved);
+    And("the new card's box still holds {string} with the cursor in it", (_c, title: string) => {
+      expect(newCardBox()).toHaveValue(title);
+      expect(newCardBox()).toBeEnabled();
+      expect(newCardBox()).toHaveFocus();
+    });
+    When('he taps Add again', async () => {
+      await userEvent.click(formButton('Add'));
+    });
+    Then('a todo_add for the list {string} titled {string} waits in the outbox', async (_c, list: string, title: string) => {
+      await waitFor(async () => expect(await outboxActions()).toEqual([{ action: 'todo_add', list, title }]));
+    });
+    And('the list {string} shows the card {string} once', async (_c, list: string, title: string) => {
+      const column = await listNamed(list);
+      await waitFor(() => expect(within(column).getAllByText(title)).toHaveLength(1));
+      expect(screen.queryByLabelText('Title of the new card')).toBeNull();
+    });
+    And('the board no longer says the change was not saved', () => {
+      expect(screen.queryByText(NOT_SAVED)).toBeNull();
+    });
+  });
+
+  Scenario('mw-06ggew.147 AC-2: an edited title and notes stay in the form when the phone refuses to write them', ({ Given, When, And, Then }) => {
+    Given('a view with a list {string} holding two open cards, a closed card and a card that is not a to do', aList);
+    And('the card {string} has the notes {string}', hasNotes);
+    And('the phone holds the next write', phoneHolds);
+    When('the To do tab opens', tabOpens);
+    And('he edits {string} to the title {string} with the notes {string} and taps Save', async (_c, name: string, title: string, text: string) => {
+      await userEvent.click(await screen.findByRole('button', { name }));
+      const edit = await screen.findByRole('button', { name: 'Edit' });
+      await waitFor(() => expect(edit).toBeEnabled());
+      await userEvent.click(edit);
+      await userEvent.clear(screen.getByLabelText('Title'));
+      await userEvent.type(screen.getByLabelText('Title'), title);
+      await userEvent.clear(screen.getByLabelText('Notes'));
+      await userEvent.type(screen.getByLabelText('Notes'), text);
+      await userEvent.click(formButton('Save'));
+      await heldIsUnderWay();
+    });
+    Then('the Title, the Notes, Save and Cancel are disabled', () => {
+      expect(screen.getByLabelText('Title')).toBeDisabled();
+      expect(screen.getByLabelText('Notes')).toBeDisabled();
+      expect(formButton('Save')).toBeDisabled();
+      expect(formButton('Cancel')).toBeDisabled();
+    });
+    And('a second tap on Save writes nothing', async () => {
+      await userEvent.click(formButton('Save'));
+      expect(writes.mock.calls).toHaveLength(1);
+    });
+    When('the phone refuses the held write', refusesHeld);
+    Then('the board says the change was not saved', saysNotSaved);
+    And('the form still holds {string} and {string} with the cursor in the Title box', (_c, title: string, text: string) => {
+      expect(screen.getByLabelText('Title')).toHaveValue(title);
+      expect(screen.getByLabelText('Notes')).toHaveValue(text);
+      expect(screen.getByLabelText('Title')).toBeEnabled();
+      expect(screen.getByLabelText('Title')).toHaveFocus();
+    });
+    When('he taps Save again', async () => {
+      await userEvent.click(formButton('Save'));
+    });
+    Then('a todo_edit for {string} with the title {string} and the notes {string} waits in the outbox', async (_c, bead: string, title: string, text: string) => {
+      await waitFor(async () => expect(await outboxActions()).toEqual([{ action: 'todo_edit', bead, title, notes: text }]));
+    });
+    And('the edit form is closed', async () => {
+      await waitFor(() => expect(screen.queryByRole('form', { name: /^Edit / })).toBeNull());
+    });
+  });
+
+  Scenario('mw-06ggew.147 AC-3: a move the phone refuses to write is said', ({ Given, When, And, Then }) => {
+    Given('a view with a list {string} holding two open cards, a closed card and a card that is not a to do', aList);
+    And('the phone refuses the next write', phoneRefuses);
+    When('the To do tab opens', tabOpens);
+    And('he taps the card {string}', tapCard);
+    And('he taps Move down on the card', async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Move down' }));
+    });
+    Then('the board says the change was not saved', saysNotSaved);
+    And('nothing waits in the outbox', nothingQueued);
+  });
+
+  Scenario('mw-06ggew.147 AC-3: a due time the phone refuses to write is said', ({ Given, When, And, Then }) => {
+    Given('a view with a list {string} holding two open cards, a closed card and a card that is not a to do', aList);
+    And('the phone refuses the next write', phoneRefuses);
+    When('the To do tab opens', tabOpens);
+    And('he taps the card {string}', tapCard);
+    And('he picks tomorrow at 17:00 as the due time and taps Set due', async () => {
+      fireEvent.change(await screen.findByLabelText('Due'), { target: { value: inputValue(dayAt(1, 17, 0)) } });
+      await userEvent.click(await screen.findByRole('button', { name: 'Set due' }));
+    });
+    Then('the board says the change was not saved', saysNotSaved);
+    And('nothing waits in the outbox', nothingQueued);
+  });
+
+  Scenario('mw-06ggew.147: a due time he clears stays in its field when the phone refuses the write', ({ Given, When, And, Then }) => {
+    Given('a view with a list {string} holding two open cards, a closed card and a card that is not a to do', aList);
+    And('the card {string} is due tomorrow at 9:00', dueTomorrowAt9);
+    And('the phone refuses the next write', phoneRefuses);
+    When('the To do tab opens', tabOpens);
+    And('he taps the card {string}', tapCard);
+    And('he taps Clear due on the card', async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Clear due' }));
+    });
+    Then('the board says the change was not saved', saysNotSaved);
+    And('the Due field still shows tomorrow at 9:00', () => {
+      expect(screen.getByLabelText('Due')).toHaveValue(inputValue(dayAt(1, 9, 0)));
+    });
+  });
+
+  Scenario('mw-06ggew.147: a change refused after he has left To do is said in a toast', ({ Given, When, And, Then }) => {
+    Given('a view with a list {string} holding two open cards, a closed card and a card that is not a to do', aList);
+    And('the phone holds the next write', phoneHolds);
+    When('the To do tab opens', tabOpens);
+    And('he taps the star on {string}', async (_c, name: string) => {
+      await tapStar(_c, name);
+      await heldIsUnderWay();
+    });
+    And('he leaves To do', () => {
+      dismissAllToasts();
+      cleanup();
+    });
+    And('the phone refuses the held write', refusesHeld);
+    Then('a toast says the change to {string} was not saved', async (_c, name: string) => {
+      await waitFor(() => expect(currentToasts().map((toast) => toast.text)).toContain(`“${name}”: ${NOT_SAVED}`));
+    });
   });
 });

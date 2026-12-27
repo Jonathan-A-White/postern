@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.222
+_2026-12-27_
+- Fixed: a card you add or edit on To do is no longer lost without a word if the phone cannot save it.
+
 ## 0.8.221
 _2026-12-27_
 - Fixed: Tapping twice on the key screen's restore, unlock or confirm buttons now does the work only once, so your phone is not asked for a second passkey.

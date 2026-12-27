@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.222",
+    "date": "2026-12-27",
+    "story": "mw-06ggew.147",
+    "kind": "fixed",
+    "text": "a card you add or edit on To do is no longer lost without a word if the phone cannot save it."
+  },
+  {
     "version": "0.8.221",
     "date": "2026-12-27",
     "story": "mw-06ggew.148",

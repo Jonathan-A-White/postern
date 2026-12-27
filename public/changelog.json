@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.223",
+    "date": "2026-12-27",
+    "story": "mw-ncb3zqc",
+    "kind": "fixed",
+    "text": "something you say just before switching account now goes from the account you said it in, not the one you switched to."
+  },
+  {
     "version": "0.8.222",
     "date": "2026-12-27",
     "story": "mw-06ggew.147",

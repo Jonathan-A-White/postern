@@ -19,7 +19,7 @@ import { holdAwake } from '../services/wakeLock';
 import { holdVoiceAlive } from '../services/silentLoop';
 import { holdWhileActive, type IdleHold } from '../services/idleHold';
 import { announceAnswer, clearAnnouncement } from '../services/talkAnswerNotice';
-import { refuseFile, sendTurn, toastWordsNotSent } from './send';
+import { refuseFile, sendTurn, toastWordsNotSent, type OutgoingFile } from './send';
 import { sayWriteFailed } from '../ui/writeFailed';
 import { toPicked } from './pickedFile';
 import { toast } from '../ui/toastStore';
@@ -38,6 +38,13 @@ const NO_ROWS: never[] = [];
 
 /** The speech key of 'Recorded for after 21:00' said over a turn, apart from the Mayor's answer's. */
 const RECORDED_KEY = 'talk-recorded';
+
+/** A turn too long for one record goes as its parts, queued in order; the files go with part 1 (docs/protocol.md §20).
+ * Every part is the account's he spoke in, though he switches while an earlier one is written (mw-06ggew.136). */
+async function queueTurn(turn: TalkTurn, files: OutgoingFile[], accountId: string): Promise<void> {
+  const records = turnRecords(turn, files.length);
+  for (const [index, record] of records.entries()) await sendTurn(record, index === 0 ? files : undefined, accountId);
+}
 
 /** What begin() says: the line took the turn, or did not and says why in the words the screen shows. */
 export type WordsBegin = { taken: true } | { taken: false; status: string };
@@ -138,15 +145,7 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
   useEffect(() => {
     if (!outgoing || sending.current === outgoing) return;
     sending.current = outgoing;
-    // A turn too long for one record goes as its parts, queued in order; the files go with part 1 (docs/protocol.md §20).
-    const queue = async () => {
-      const files = outgoingPictures ?? [];
-      const records = turnRecords(outgoing, files.length);
-      // every part is the account's he spoke in, though he switches while an earlier one is written (mw-06ggew.136)
-      const spokenIn = activeAccountDbId();
-      for (const [index, record] of records.entries()) await sendTurn(record, index === 0 ? files : undefined, spokenIn);
-    };
-    queue().then(
+    queueTurn(outgoing, outgoingPictures ?? [], accountId).then(
       () => {
         const recorded = recordedNow.current;
         feed({ type: 'sent', at: now(), here: hereNow.current, ...(recorded !== undefined ? { recorded } : {}) });
@@ -158,7 +157,22 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
         else toastWordsNotSent(outgoing.text);
       },
     );
-  }, [outgoing, outgoingPictures, feed, alive]);
+  }, [outgoing, outgoingPictures, accountId, feed, alive]);
+
+  // The line as last drawn, for words that come back once the screen has gone.
+  const lineNow = useRef(line);
+  useEffect(() => {
+    lineNow.current = line;
+  }, [line]);
+
+  /** Words that come back after a switch of account has taken the line: it takes no feed, so the turn it would have made
+   * is queued as the account it was spoken in (mw-ncb3zqc). True when that was so. */
+  function sendLeftTurn(text: string): boolean {
+    if (alive() || activeAccountDbId() === accountId) return false;
+    const { outgoing, outgoingPictures } = talkLine(lineNow.current, { type: 'release', text });
+    if (outgoing) queueTurn(outgoing, outgoingPictures ?? [], accountId).catch(() => toastWordsNotSent(outgoing.text));
+    return true;
+  }
 
   // The Mayor's answers arrive as stored records. An answer that comes before the
   // line knows his turn went out waits until it does.
@@ -362,6 +376,7 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
     send(text) {
       setWordsOn(false);
       setWordsHeard('');
+      if (text.trim() && sendLeftTurn(text)) return;
       feed(text.trim() ? { type: 'release', text } : { type: 'cancel' });
     },
     cancel() {
@@ -415,6 +430,7 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
       return;
     }
     // words the recogniser showed but did not settle ('kept') still go: the line has no box to keep them in
+    if (sendLeftTurn(released.text)) return;
     feed({ type: 'release', text: released.text });
   }
 

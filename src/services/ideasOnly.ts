@@ -132,12 +132,15 @@ export async function onIdeasOnlyEvent(key: Uint8Array, data: string): Promise<v
 }
 
 /** 'Recorded for after 21:00' when Ideas only is on for this phone's key right now, else undefined: what a send writes on its row.
- * `accountId` is the account the message is sent in; the key in hand when this is called must be its own. */
+ * `accountId` is the account the message is sent in. The key in hand is asked about only while that account is the active
+ * one: of one he has left, the note is read from its own stored record, under the key that record was heard by (mw-ncb3zqc). */
 export async function recordedNoteNow(accountId: string = accountsRepo.activeNow().id): Promise<string | undefined> {
-  const key = getKey();
-  if (!key) return undefined;
-  const keyHex = publicKeyHexFromMasterKey(key);
+  const left = accountId !== accountsRepo.activeNow().id;
+  const key = left ? undefined : getKey();
+  if (!left && !key) return undefined;
   const stored = (await accountsRepo.list()).find((account) => account.id === accountId)?.ideasOnly;
+  const keyHex = key ? publicKeyHexFromMasterKey(key) : stored?.key;
+  if (!keyHex) return undefined;
   const kept = newerIdeasOnly(keyHex, stored, heardIdeasOnly(accountId, keyHex));
   const until = onUntil(kept, Date.now());
   return until === undefined ? undefined : recordedWords(until, Date.now());

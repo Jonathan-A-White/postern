@@ -5,6 +5,7 @@
 // spend picks, waiting Later taps, and what the sweep for the same fault found beside them.
 // mw-06ggew.136: a message or a Talk turn he sends is the account's he sent it in, though its files are still being packed
 // (or its parts queued, or its card read) when he switches.
+// mw-ncb3zqc: and so is what he said, though the recogniser's last words or the voice note come back after the switch.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
 import { PrivateKey, Transaction } from '@bsv/sdk';
@@ -13,6 +14,7 @@ import { createElement } from 'react';
 import { installMic } from 'voice-kit/testing/mic';
 import { chainConfig } from 'spell-forge-bsv';
 import { App } from '../../src/App';
+import { Composer } from '../../src/cockpit/Composer';
 import { NeedCard } from '../../src/cockpit/NeedCard';
 import { forgetTaps, useOneTap } from '../../src/cockpit/oneTap';
 import { sendToThread, sendTurn } from '../../src/cockpit/send';
@@ -632,5 +634,141 @@ describe('mw-06ggew.136: what he sends is the account’s he sent it in', () => 
 
     expect((await rowsOf(b.id)).map((row) => row.kind)).toEqual(['answer']);
     expect(await rowsOf('1')).toEqual([]);
+  });
+});
+
+describe('mw-ncb3zqc: a spoken message released just before the switch is the account’s he spoke in', () => {
+  let mic: ReturnType<typeof installMic>;
+  let speech: ReturnType<typeof installHonestSpeech>;
+  const onUntil = () => Math.floor(Date.now() / 1000) + 3600;
+
+  beforeEach(async () => {
+    forgetHeardIdeasOnly();
+    await accountDb('1').outbox.clear();
+    await switchAccount(b.id);
+    setKey(KEY_B);
+    mic = installMic(window);
+    speech = installHonestSpeech();
+  });
+  afterEach(() => {
+    cleanup();
+    speech.uninstall();
+    mic.uninstall();
+  });
+
+  /** Holds the fake's `stop` (the recogniser's last words, or the recording) until the gate opens. */
+  function holdStop(prototype: { stop(): void }) {
+    const gate = deferred();
+    let held = false;
+    const real = prototype.stop;
+    vi.spyOn(prototype, 'stop').mockImplementation(function (this: { stop(): void }) {
+      held = true;
+      void gate.promise.then(() => real.call(this));
+    });
+    return { gate, held: () => held };
+  }
+
+  const heardSomething = () => mic.recognitions.length > 0 && new Promise<void>((resolve) => mic.recognitions.at(-1)?.addEventListener('result', () => resolve()));
+
+  /** The real Composer, its bar held until some words have come. What `after` returns is App's key: the screen starts again. */
+  async function holdTheComposer() {
+    const view = render(createElement(Composer, { key: b.id, thread: undefined }));
+    fireEvent.click(screen.getByRole('button', { name: 'Speak a message' }));
+    fireEvent.pointerDown(await screen.findByRole('button', { name: 'Hold to talk' }));
+    await waitFor(() => expect(mic.recognitions).toHaveLength(1));
+    await act(async () => void (await heardSomething()));
+    const bar = screen.getByRole('button', { name: 'Release to send' });
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 300, bottom: 96, width: 300, height: 96, x: 0, y: 0, toJSON: () => ({}) });
+    const letGo = () => fireEvent.pointerUp(bar, { clientX: 10, clientY: 10 });
+    const leave = async () => {
+      await act(() => switchAccount('1'));
+      setKey(KEY_A);
+      view.rerender(createElement(Composer, { key: '1', thread: undefined }));
+    };
+    return { letGo, leave };
+  }
+
+  async function ideasOnlyOnForB(until: number): Promise<void> {
+    await accountsRepo.update(b.id, { ideasOnly: { key: PUB_B, setting: EMPTY_SETTING, state: { on: true, until, by: 'until' }, at: Date.now() } });
+  }
+
+  const inEitherOutbox = async () => (await rowsOf(b.id)).length + (await rowsOf('1')).length > 0;
+
+  it('the recogniser’s last words come back after the switch: the message is in the first account’s outbox, with its Ideas only note', async () => {
+    const until_ = onUntil();
+    await ideasOnlyOnForB(until_);
+    const composer = await holdTheComposer();
+    const { gate, held } = holdStop(mic.SpeechRecognition.prototype);
+    composer.letGo();
+    await until(held);
+    await composer.leave();
+    await act(async () => {
+      gate.resolve();
+      await until(inEitherOutbox);
+      await settledOutbox();
+    });
+
+    expect(await rowsOf('1')).toEqual([]);
+    expect((await rowsOf(b.id)).map((row) => [row.kind, row.recorded])).toEqual([['message', recordedWords(until_, Date.now())]]);
+  });
+
+  it('the voice note comes back after the switch: the message and its note are in the first account’s outbox', async () => {
+    // a browser that cannot list its inputs is one the hold records on (voice-kit useHold)
+    Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', { value: undefined, configurable: true });
+    const composer = await holdTheComposer();
+    await waitFor(() => expect(mic.recorders).toHaveLength(1));
+    const { gate, held } = holdStop(mic.MediaRecorder.prototype);
+    composer.letGo();
+    await until(held);
+    await composer.leave();
+    await act(async () => {
+      gate.resolve();
+      await until(inEitherOutbox);
+      await settledOutbox();
+    });
+
+    expect(await rowsOf('1')).toEqual([]);
+    const rows = await rowsOf(b.id);
+    expect(rows.map((row) => row.kind)).toEqual(['message']);
+    expect((rows[0].payload.files as { type: string }[]).map((file) => file.type)).toEqual(['audio/webm']);
+  });
+
+  it('a held Talk turn whose last words come back after the switch is in the first account’s outbox', async () => {
+    const view = renderHook(() => useTalkLine());
+    await waitFor(() => expect(view.result.current.supported).toBe(true));
+    act(() => view.result.current.press());
+    await act(() => until(() => mic.recognitions.length === 1));
+    await act(async () => void (await heardSomething()));
+    expect(view.result.current.transcript).not.toBe('');
+    const { gate, held } = holdStop(mic.SpeechRecognition.prototype);
+    let released!: Promise<void>;
+    act(() => void (released = view.result.current.release()));
+    await until(held);
+    await act(() => switchAccount('1'));
+    view.unmount();
+    gate.resolve();
+    await released;
+    await letStorageRun(300);
+    await settledOutbox();
+
+    expect(await rowsOf('1')).toEqual([]);
+    const rows = await rowsOf(b.id);
+    expect(rows.map((row) => row.kind)).toEqual(['turn']);
+    expect((rows[0].payload.turn as { text: string }).text).not.toBe('');
+  });
+
+  it('a Talk turn from words sent after the switch took the line is in the first account’s outbox', async () => {
+    const view = renderHook(() => useTalkLine());
+    await waitFor(() => expect(view.result.current.supported).toBe(true));
+    act(() => void view.result.current.words.begin());
+    const { words } = view.result.current;
+    await act(() => switchAccount('1'));
+    view.unmount();
+    words.send('which day');
+    await letStorageRun(300);
+    await settledOutbox();
+
+    expect(await rowsOf('1')).toEqual([]);
+    expect((await rowsOf(b.id)).map((row) => row.label)).toEqual(['which day']);
   });
 });

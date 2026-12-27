@@ -1,6 +1,6 @@
 // tests/unit/stamp.test.ts — mw-zuju64.1: reading a chain stamp (millwright docs/chain-stamps.md) back:
 // the comment that names it, its commitment, and whether the record on chain checks out.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Utils } from '@bsv/sdk';
 import { commitmentOf, parseStampComments, verifyStamp, type StampChain } from '../../src/services/stamp';
 import { publicKeyOf, stampTransaction } from '../support/chain-record';
@@ -134,5 +134,41 @@ describe('verifyStamp', () => {
     const result = await verifyStamp({ txid: tx.txid, rig: RIG, commit: COMMIT }, chain, KEY);
     expect(result.status).toBe('checks-out');
     expect(result.blockTime).toBeUndefined();
+  });
+});
+
+describe('mw-ft7ivqi: a block time WhatsOnChain never gives is given up on after 30 s', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each<[string, () => Promise<Response>]>([
+    ['never answers', () => new Promise<Response>(() => undefined)],
+    ['has a body that never ends', async () => new Response(new ReadableStream(), { status: 200 })],
+  ])('a /tx/hash/ request that %s makes blockTime reject, and the check behind it then runs', async (_name, silent) => {
+    // A module of its own for each case: the limiter's queue is the module's, and one silent answer holds it.
+    vi.resetModules();
+    const stamp = await import('../../src/services/stamp');
+    const held = 'aa'.repeat(32);
+    const tx = stampOnChain();
+    const chain = stamp.wocStampChain((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/tx/hash/${held}`)) return silent();
+      return new Response(url.endsWith('/hex') ? tx.hex : JSON.stringify({ blocktime: 1_790_000_100 }), { status: 200 });
+    }) as typeof fetch);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+
+    let first: unknown;
+    let behind: unknown;
+    void chain.blockTime(held).then(
+      () => (first = 'answered'),
+      (err: Error) => (first = err.name),
+    );
+    void stamp.verifyStamp({ txid: tx.txid, rig: RIG, commit: COMMIT }, chain, KEY).then((result) => (behind = result));
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(first).toBeUndefined();
+    expect(behind).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(first).toBe('ApiTimeoutError');
+    await vi.advanceTimersByTimeAsync(stamp.stampLimiter.gapMs);
+    await vi.waitFor(() => expect(behind).toMatchObject({ status: 'checks-out', blockTime: 1_790_000_100 }));
   });
 });

@@ -8,6 +8,7 @@ import { chainConfig, decodeRecordScript } from 'spell-forge-bsv';
 import type { BeadComment } from '../model/view';
 import { ChainBusyError, HEX_GAP_MS, fetchRawTransaction } from './chainRead';
 import { decryptMessage } from './messages';
+import { fetchWithin } from './timedFetch';
 
 export interface StampRef {
   txid: string;
@@ -78,7 +79,8 @@ export function wocStampChain(fetchImpl?: typeof fetch): StampChain {
     rawHex: (txid) => limited(() => fetchRawTransaction(txid, call)),
     blockTime: (txid) =>
       limited(async () => {
-        const response = await call(`${chainConfig.providerBaseUrl}/tx/hash/${txid}`);
+        // Given up on if it goes silent: every stamp check behind this one waits for it.
+        const response = await fetchWithin(call, `${chainConfig.providerBaseUrl}/tx/hash/${txid}`, undefined, false);
         if (!response.ok) throw new ChainBusyError(`WhatsOnChain gave no info for ${txid.slice(0, 8)}… (it answered ${response.status}).`, response.status);
         const info = (await response.json()) as { blocktime?: unknown };
         return typeof info.blocktime === 'number' && info.blocktime > 0 ? info.blocktime : null;

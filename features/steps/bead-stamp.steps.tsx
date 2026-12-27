@@ -83,4 +83,32 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       expect(within(found).queryByText(text)).toBeNull();
     });
   });
+
+  Scenario("mw-ft7ivqi: a block time that never comes does not hold the stamp's answer", ({ Given, When, Then }) => {
+    let asked: Promise<void>;
+
+    Given('a stamp that checks out, on a chain that never answers for its block time', async () => {
+      await stampedBead(COMMIT);
+      const chain = globalThis.fetch;
+      asked = new Promise((reach) => {
+        vi.stubGlobal('fetch', ((input: RequestInfo | URL, init?: RequestInit) => {
+          if (!String(input).includes('/tx/hash/')) return chain(input, init);
+          reach();
+          return new Promise<Response>(() => undefined);
+        }) as typeof fetch);
+      });
+    });
+    When('he opens the bead page and thirty seconds pass', async () => {
+      // shouldAdvanceTime: the phone's database needs its own timeouts to run while the page loads.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      render(<BeadScreen id={BEAD} />);
+      await asked;
+      await vi.advanceTimersByTimeAsync(30_000);
+      vi.useRealTimers();
+    });
+    Then('the Stamp section shows {string}', async (_c, text: string) => {
+      const found = await section();
+      await waitFor(() => expect(within(found).getByText(text)).toBeInTheDocument());
+    });
+  });
 });

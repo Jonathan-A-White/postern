@@ -11,3 +11,8 @@ Feature: A bead page checks the chain stamp a landing left on it (mw-zuju64.1)
     When he opens the bead page
     Then the Stamp section shows "The commitment on chain does not match this commit"
     And the Stamp section does not show "Checks out"
+
+  Scenario: mw-ft7ivqi: a block time that never comes does not hold the stamp's answer
+    Given a stamp that checks out, on a chain that never answers for its block time
+    When he opens the bead page and thirty seconds pass
+    Then the Stamp section shows "Checks out"

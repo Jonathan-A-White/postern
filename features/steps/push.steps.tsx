@@ -245,6 +245,42 @@ describeFeature(feature, ({ Scenario }) => {
       expect(thrown?.message).toBe('Licence required');
     });
   });
+
+  Scenario("mw-ft7ivqi: subscribing gives up when the app's worker is never ready", ({ Given, When, Then }) => {
+    let said: string | undefined;
+    let reached: Promise<void>;
+
+    Given("notification permission will be granted and the app's worker is never ready", () => {
+      installNotificationMock('granted');
+      vi.stubGlobal('fetch', installFetchMock());
+      reached = new Promise((reach) => {
+        Object.defineProperty(navigator, 'serviceWorker', {
+          value: {
+            get ready() {
+              reach();
+              return new Promise(() => undefined);
+            },
+          },
+          configurable: true,
+          writable: true,
+        });
+      });
+    });
+
+    When('this phone subscribes to push and ten seconds pass', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      void subscribeToPush({ publicKeyHex: PUBLIC_KEY_HEX }).catch((err: Error) => {
+        said = err.message;
+      });
+      await reached;
+      await vi.advanceTimersByTimeAsync(10_000);
+      vi.useRealTimers();
+    });
+
+    Then('subscribing fails with {string}', (_c, text: string) => {
+      expect(said).toBe(text);
+    });
+  });
 });
 
 afterAll(() => {

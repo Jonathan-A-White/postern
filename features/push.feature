@@ -42,3 +42,8 @@ Feature: Classified push notifications
     Given a pushed message titled "Message in general" with the words "Closing six now..."
     Then the notification is titled "Message in general" and its body is "Closing six now..."
     And a pushed message with neither is titled "Message" with no body
+
+  Scenario: mw-ft7ivqi: subscribing gives up when the app's worker is never ready
+    Given notification permission will be granted and the app's worker is never ready
+    When this phone subscribes to push and ten seconds pass
+    Then subscribing fails with "The app is not ready to receive notifications yet. Try again in a moment."

@@ -12,6 +12,19 @@ import { FIRST_ACCOUNT_ID } from '../data/db';
 import { scopeForAccount } from '../push/accountScope';
 import { apiFetch } from './apiAuth';
 import { onAccountRemoved } from './accounts';
+import { ApiTimeoutError, withTimeout } from './timedFetch';
+
+const NOT_READY = 'The app is not ready to receive notifications yet. Try again in a moment.';
+
+/** How long each wait on the service worker may take (pwa-kit's push allows the same). */
+const WORKER_LIMIT_MS = 10_000;
+
+/** `work`, rejected with NOT_READY after WORKER_LIMIT_MS: where no worker is registered, `ready` never settles. */
+function workerWithin<T>(work: Promise<T>): Promise<T> {
+  return withTimeout(work, false, WORKER_LIMIT_MS).catch((err) => {
+    throw err instanceof ApiTimeoutError ? new Error(NOT_READY) : err;
+  });
+}
 
 function base64UrlToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64Url.length % 4)) % 4);
@@ -37,28 +50,30 @@ export interface SubscribeToPushParams {
 /** The registration an account's pushes come through: the app's own for account 1, else a push-only one made (from the same
  * worker script) on first use. A subscription can only be made on a registration whose worker is active, so this waits for it. */
 async function registrationFor(accountId: string): Promise<ServiceWorkerRegistration> {
-  const main = await navigator.serviceWorker.ready;
+  const main = await workerWithin(navigator.serviceWorker.ready);
   if (accountId === FIRST_ACCOUNT_ID) return main;
   const script = (main.active ?? main.waiting ?? main.installing)?.scriptURL;
-  if (!script) throw new Error('The app is not ready to receive notifications yet. Try again in a moment.');
+  if (!script) throw new Error(NOT_READY);
   const own = await navigator.serviceWorker.register(script, { scope: scopeForAccount(accountId) });
   await activated(own);
   return own;
 }
 
-/** Resolves once the registration has an active worker. */
+/** Resolves once the registration has an active worker; gives up after WORKER_LIMIT_MS. */
 function activated(registration: ServiceWorkerRegistration): Promise<void> {
   if (registration.active) return Promise.resolve();
   const installing = registration.installing ?? registration.waiting;
   if (!installing) return Promise.reject(new Error('Notifications could not be set up for this account.'));
-  return new Promise((resolve, reject) => {
-    const settle = () => {
+  let settle = () => {};
+  const activation = new Promise<void>((resolve, reject) => {
+    settle = () => {
       if (installing.state === 'activated') resolve();
       else if (installing.state === 'redundant') reject(new Error('Notifications could not be set up for this account.'));
     };
     installing.addEventListener('statechange', settle);
     settle();
   });
+  return workerWithin(activation).finally(() => installing.removeEventListener('statechange', settle));
 }
 
 /** An account's own registration if it has one now (account 1's is the app's), without making one. */

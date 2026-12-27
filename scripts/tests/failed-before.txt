@@ -1,0 +1,32 @@
+# The test files that have turned a landing or a check red (npm run test:reached, docs/test-reached.md): those a change reaches run before the rest of what it reaches.
+# Seeded 2026-12-27 from tests/fixtures/reached/landings.json; the number is how many each turned red, then the last story. Add a file when it turns one red.
+features/steps/cockpit.steps.tsx                        # 5, the last mw-qtu3zvz.329
+features/steps/outbox.steps.tsx                         # 4, the last mw-8ifimx.11
+features/steps/bead-thread-read-before-empty.steps.tsx  # 3, the last mw-gq6.908
+features/steps/build-stamp-chunks.steps.ts              # 2, the last mw-ev7oyy.113
+features/steps/history-tidy.steps.ts                    # 2, the last mw-6ww.175.11
+features/steps/slack-words.steps.tsx                    # 2, the last mw-06ggew.110
+features/steps/talk-turn-order.steps.tsx                # 2, the last mw-ev7oyy.106
+features/steps/view-throttle.steps.tsx                  # 2, the last mw-ev7oyy.24
+features/steps/answered-conversation.steps.tsx          # 1, the last mw-ev7oyy.28
+features/steps/build-version.steps.tsx                  # 1, the last mw-a0ih0.12
+features/steps/ideas-only-recorded.steps.tsx            # 1, the last mw-njb33n.2
+features/steps/issue-busy.steps.tsx                     # 1, the last mw-s6387p.1
+features/steps/licence.steps.tsx                        # 1, the last mw-dxy1c.1
+features/steps/live-card.steps.tsx                      # 1, the last mw-gq6.684
+features/steps/messages.steps.tsx                       # 1, the last mw-f758y.22.2
+features/steps/needs-at-size.steps.tsx                  # 1, the last mw-06ggew.117
+features/steps/read-aloud-stop.steps.tsx                # 1, the last mw-q6n8m0.10
+features/steps/search-bead-id.steps.tsx                 # 1, the last mw-qtu3zvz.49.23
+features/steps/share-thread.steps.tsx                   # 1, the last mw-qtu3zvz.324
+features/steps/share-where.steps.tsx                    # 1, the last mw-ev7oyy.23
+features/steps/view-busy-factory.steps.tsx              # 1, the last mw-hgtlf5.2
+tests/unit/bead-screen-release.test.tsx                 # 1, the last mw-o14xubc
+tests/unit/key-screen-reads.test.ts                     # 1, the last mw-xhtcup.11
+tests/unit/key-vault.test.tsx                           # 1, the last mw-46z0my.10
+tests/unit/outbox-stuck-rows.test.ts                    # 1, the last mw-06ggew.75
+tests/unit/site-issuer-golden.test.ts                   # 1, the last mw-ev7oyy.104
+tests/unit/step-files-settle.test.ts                    # 1, the last mw-06ggew.127
+tests/unit/vite-contract-decorators.test.ts             # 1, the last mw-tfne4.33
+tests/unit/vite-events-alias.test.ts                    # 1, the last mw-tfne4.33
+tests/unit/whats-new.test.tsx                           # 1, the last mw-ev7oyy.104

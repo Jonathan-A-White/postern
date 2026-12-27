@@ -39,6 +39,7 @@ npm run lint         # eslint
 npm test             # vitest run (unit tests and feature specs)
 npm run test:watch   # vitest watch mode
 npm run test:bdd     # vitest run, features/ only
+npm run test:reached -- <changed files>  # only the tests they can reach, smoke first; --list says why each
 npm run test:e2e     # playwright, against `npm run preview`
 ```
 
@@ -54,6 +55,8 @@ npm run test:e2e     # playwright, against `npm run preview`
   `voice-kit/testing/mic`), never a hand-made one: `tests/support/honest-speech.ts` puts the synthesiser
   on a clock the test moves (`advance`, `finish`); Playwright adds `speechInitScript()`/`micInitScript()`.
   They end an utterance, open a recogniser and play a clip in time, as Android Chrome does.
+- `npm run test:reached` (docs/test-reached.md; `scripts/test-reached.ts` on `pwa-kit/test-reached`) stops at the first red stage.
+  A test that turns a landing red joins `scripts/tests/failed-before.txt`. It is not the gate: the gate runs everything.
 - End-to-end tests live in `tests/e2e/`, outside the gate command (run by hand with
   `npm run test:e2e`).
 - `npm run gate:shots` (the Laptop's gate; scripts/gate-shots.mjs) builds and runs the shots project at 390x844, then

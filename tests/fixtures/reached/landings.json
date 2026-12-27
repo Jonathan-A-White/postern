@@ -1,0 +1,439 @@
+[
+ {
+  "batch": "mw-f758y.22.2 landing",
+  "base": "9800a0e280bb1401314df910c117698e913595c6",
+  "tip": "688a2a92fb904951523127c7ff6d0acb18025a0c",
+  "failed": [
+   "features/steps/messages.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-dxy1c.1 landing",
+  "base": "88dfa55f8c644fbacb0fa86ff46f761963db3d28",
+  "tip": "c46280ed66c47328435070b44629435638ac439e",
+  "failed": [
+   "features/steps/licence.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/licence.steps.tsx"
+  ],
+  "why": "The change is Go only (server/), which no vitest file loads; the Mint button was not enabled in time."
+ },
+ {
+  "batch": "mw-tfne4.33 landing",
+  "base": "ec0e2436443595b3cfae22e0b8613f8c6525183a",
+  "tip": "09caa0613b1e732524ebae48fa7e312b0ca1590c",
+  "failed": [
+   "tests/unit/vite-contract-decorators.test.ts",
+   "tests/unit/vite-events-alias.test.ts"
+  ],
+  "out_of_reach": [
+   "tests/unit/vite-contract-decorators.test.ts",
+   "tests/unit/vite-events-alias.test.ts"
+  ],
+  "why": "Two real vite builds timed out at 30 s and 20 s beside other gates; the change is src/services/send.ts, which neither builds."
+ },
+ {
+  "batch": "mw-gq6.166 landing",
+  "base": "cb386ac41aa37b9e5dcd7e9626f210e09ecbf516",
+  "tip": "5b20676e82d29745a17c4518a41f4d0ef83d5478",
+  "failed": [
+   "features/steps/slack-words.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-j0f2d.7 landing",
+  "base": "edb1f823599484d522376672181b430d58b5bf41",
+  "tip": "360f03b2a2f7a46bc8d57455a84a64a95ddafb87",
+  "failed": [
+   "features/steps/cockpit.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-gq6.199 landing",
+  "base": "e7ab30f2a1b8abf160d93ed368180ebd7a7e8e05",
+  "tip": "1304e8f44181dcfaf35a0902aa8f4f064eeb2383",
+  "failed": [
+   "features/steps/outbox.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-gq6.204 landing",
+  "base": "fb08d7523fe1e5a9f1e625992136b4b72774607a",
+  "tip": "f1265d37a11a020a4ee3a63f3faedbd84056dc76",
+  "failed": [
+   "features/steps/outbox.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/outbox.steps.tsx"
+  ],
+  "why": "The change is one test file, search-bead-id.test.tsx; the outbox scenario's wait ran out, as in mw-gq6.199 and mw-gq6.214 that day."
+ },
+ {
+  "batch": "mw-gq6.214 landing",
+  "base": "fb08d7523fe1e5a9f1e625992136b4b72774607a",
+  "tip": "f7dc751e90811afa9e8f9362aa1fdb60e7b2edb8",
+  "failed": [
+   "features/steps/outbox.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-a0ih0.12 landing",
+  "base": "9c85a91e20a8d369982e0ec472650bd2a16e351f",
+  "tip": "d3e32d4f712c3898621f2cabb511a893927c4157",
+  "failed": [
+   "features/steps/build-version.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-xhtcup.11 landing",
+  "base": "6442543d32c755b786d6e8a6b1a4f59252833d32",
+  "tip": "17d6766a5aef5c5e157ebc1df258c3796c161216",
+  "failed": [
+   "tests/unit/key-screen-reads.test.ts"
+  ],
+  "out_of_reach": [
+   "tests/unit/key-screen-reads.test.ts"
+  ],
+  "why": "The change is four test files; the gap between two requests came out at -2815 ms, the desktop's clock stepping back."
+ },
+ {
+  "batch": "mw-q6n8m0.10 landing",
+  "base": "822f494947685e11aa0a87af6493cdf7901518d0",
+  "tip": "3c28d3533892be272989d780fe6c67c899ec5d40",
+  "failed": [
+   "features/steps/read-aloud-stop.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-s6387p.1 landing 1",
+  "base": "8da28f5c4271d3d11c6eb95cb0a01eea80b79859",
+  "tip": "09101627276309c035a5b30a045d2e6b0ac22609",
+  "failed": [
+   "features/steps/issue-busy.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/issue-busy.steps.tsx"
+  ],
+  "why": "The change is the pictures' scripts and specs; a wait of the issue-busy scenario ran out."
+ },
+ {
+  "batch": "mw-46z0my.10 landing",
+  "base": "8d313f0aa0151c4967f1c34afd6d8a2b7036ae5a",
+  "tip": "484fdf156c9cf95b4217fed433e246a8910195f1",
+  "failed": [
+   "tests/unit/key-vault.test.tsx"
+  ],
+  "out_of_reach": [
+   "tests/unit/key-vault.test.tsx"
+  ],
+  "why": "The change is Go only (server/), which no vitest file loads; key-vault waited on the real WhatsOnChain, which mw-hvqj5c then stubbed."
+ },
+ {
+  "batch": "mw-ev7oyy.12 landing",
+  "base": "bf52ef370c2c01d650c5ffca8f09374e5fc7d7f8",
+  "tip": "da4f5bd1ee53ef0e595cee93a99b55e1ec253194",
+  "failed": [
+   "features/steps/cockpit.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-ev7oyy.14 landing 1",
+  "base": "732d955ffd47855694c53161fffecb233d1d83ed",
+  "tip": "be7a6b0754a8e183ff4449064df2ec3dcc494b85",
+  "failed": [
+   "features/steps/view-throttle.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-hgtlf5.2 landing 1",
+  "base": "0aa82edd90654417ea4b93acd12252974c79dd14",
+  "tip": "5f756c83263492104ebfb8a33076c44614aeb486",
+  "failed": [
+   "features/steps/view-busy-factory.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/view-busy-factory.steps.tsx"
+  ],
+  "why": "The change is the composer and the Talk line, which view-busy-factory does not load; two fetches came in the other order."
+ },
+ {
+  "batch": "mw-ev7oyy.23 landing 1",
+  "base": "cb4555378699529bbdf314b8637b3c4081a9828f",
+  "tip": "53ef5c22eca42a43f7363d3f670bec6506dee032",
+  "failed": [
+   "features/steps/share-where.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-ev7oyy.24 landing 1",
+  "base": "39f17a0a4a120eb65f2d78f00cd0df8c95028459",
+  "tip": "a0dcb636fa3ed18d4ac470a379c1039c4129245d",
+  "failed": [
+   "features/steps/view-throttle.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-njb33n.2 landing 3",
+  "base": "f5a7cbee773d08e3769fc3fc8f919bf9b193827f",
+  "tip": "596fd09a0cf372925eb3fd4ca9b93ebabde8bed8",
+  "failed": [
+   "features/steps/ideas-only-recorded.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-8ifimx.11 landing 1",
+  "base": "1db81db6d19902eed2cafae3a337c46f1264ad63",
+  "tip": "d378fb25804c08be3e7e030e3b47985f4e26105d",
+  "failed": [
+   "features/steps/outbox.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/outbox.steps.tsx"
+  ],
+  "why": "The change is empty-phone.ts and its two users, and outbox.steps was not one of them; a button was not enabled in time."
+ },
+ {
+  "batch": "mw-ev7oyy.28 landing 2",
+  "base": "0d04e7c8affbb17030717163b59ab0658717f91c",
+  "tip": "244641567b2bcae42213a3529bd98241f0f77d04",
+  "failed": [
+   "features/steps/answered-conversation.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-cvwm1u.9 landing 1",
+  "base": "77bb39d5761ef3a13186ecf955fdb04e1f5e1a1c",
+  "tip": "7ad9b98d177b70f1b51d2c9fddc3c74427323abc",
+  "failed": [
+   "features/steps/cockpit.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/cockpit.steps.tsx"
+  ],
+  "why": "The change is Go only (server/), which no vitest file loads; the answer carried one field more than the scenario expects."
+ },
+ {
+  "batch": "mw-gq6.684 landing 1",
+  "base": "912e479ae5d66948b8008fcad0ec743c984d6c8a",
+  "tip": "56a998f3082ef1a8e182a35554997b4aabac9823",
+  "failed": [
+   "features/steps/live-card.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/live-card.steps.tsx"
+  ],
+  "why": "The change is e2e specs and playwright.config.ts; the ticked card had not shown its status in time."
+ },
+ {
+  "batch": "mw-o14xubc landing 2",
+  "base": "cddeef9d37f7e596663c1d81439e646941192555",
+  "tip": "11a40646f0a8b1c953c6dea9d4a266f8e21d5278",
+  "failed": [
+   "tests/unit/bead-screen-release.test.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-gq6.909 landing 1",
+  "base": "8278de8e27b17c430a2e45fc15cf9e668d20dd7f",
+  "tip": "6937ca464f9af34428eb9015b1b0f61798c932d9",
+  "failed": [
+   "features/steps/bead-thread-read-before-empty.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-gq6.909 landing 2",
+  "base": "8278de8e27b17c430a2e45fc15cf9e668d20dd7f",
+  "tip": "2d612fd36b79b679847762b813ed59e374c9e69e",
+  "failed": [
+   "features/steps/bead-thread-read-before-empty.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-gq6.908 landing",
+  "base": "de550b9fa8a5eec33425f3ba97d7b2f24b32c197",
+  "tip": "7c1dcbc160f92819aeface65c93a590e93495ca2",
+  "failed": [
+   "features/steps/bead-thread-read-before-empty.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/bead-thread-read-before-empty.steps.tsx"
+  ],
+  "why": "The change is one e2e spec and its helper; the scenario was already red on mw-gq6.909's landings that day."
+ },
+ {
+  "batch": "mw-qtu3zvz.49.23 landing",
+  "base": "57adb51a1a671722797fbdd7d77911f6b0337c2d",
+  "tip": "4c25b1df8eabe27ca66a46a87b5e3c2d2f86db5e",
+  "failed": [
+   "features/steps/search-bead-id.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/search-bead-id.steps.tsx"
+  ],
+  "why": "The change is one e2e spec; Search wrote its address over the opened bead, main's own fault, mended by 19d03a42."
+ },
+ {
+  "batch": "mw-6ww.175.2 landing 1",
+  "base": "d380e6c1787ffa3d868bdcbb1e95fad968454a60",
+  "tip": "9fb9aa689045c4cd36a9152b7d4dc323737c9ff3",
+  "failed": [
+   "features/steps/history-tidy.steps.ts"
+  ],
+  "out_of_reach": [
+   "features/steps/history-tidy.steps.ts"
+  ],
+  "why": "history-tidy timed out at 40 s on 20,000 rows, main's own fault, mended by 8a227d33; it does not load src/model/cards.ts."
+ },
+ {
+  "batch": "mw-6ww.175.11 landing 1",
+  "base": "d380e6c1787ffa3d868bdcbb1e95fad968454a60",
+  "tip": "03dd94cf3ee3c0bd343900f1e41a1a39a4f6cba2",
+  "failed": [
+   "features/steps/history-tidy.steps.ts"
+  ],
+  "out_of_reach": [
+   "features/steps/history-tidy.steps.ts"
+  ],
+  "why": "history-tidy timed out at 40 s on 20,000 rows, main's own fault, mended by 8a227d33; the change is lint rules."
+ },
+ {
+  "batch": "mw-qtu3zvz.324 check part 2",
+  "base": "705477cf4ca37d95998d56138f05d59b6c767684",
+  "tip": "7f8ec999e3962143d0f76e981dec9eb13ff77b65",
+  "failed": [
+   "features/steps/talk-turn-order.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/talk-turn-order.steps.tsx"
+  ],
+  "why": "The change is Go only (server/), which no vitest file loads; the Mayor heard two turns in the other order."
+ },
+ {
+  "batch": "mw-qtu3zvz.324 check part 4",
+  "base": "705477cf4ca37d95998d56138f05d59b6c767684",
+  "tip": "7f8ec999e3962143d0f76e981dec9eb13ff77b65",
+  "failed": [
+   "features/steps/cockpit.steps.tsx",
+   "features/steps/share-thread.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/cockpit.steps.tsx",
+   "features/steps/share-thread.steps.tsx"
+  ],
+  "why": "The change is Go only (server/), which no vitest file loads; screens had not opened in time."
+ },
+ {
+  "batch": "mw-qtu3zvz.329 landing",
+  "base": "fdb61f68dcf37f97dc156a78c6d94d17662e149b",
+  "tip": "cec4233906d0bd8511d194b20b0204a5e22f7099",
+  "failed": [
+   "features/steps/cockpit.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/cockpit.steps.tsx"
+  ],
+  "why": "The change is Go only (server/), which no vitest file loads; a button had not shown in time."
+ },
+ {
+  "batch": "mw-ev7oyy.106 check part 2",
+  "base": "a2fbd25d2014196013adf5a4bd543a835d9df509",
+  "tip": "7841c73ae987635249d705fc8dc563244f9e2c3e",
+  "failed": [
+   "features/steps/talk-turn-order.steps.tsx"
+  ],
+  "out_of_reach": [
+   "features/steps/talk-turn-order.steps.tsx"
+  ],
+  "why": "The change is Go only (server/), which no vitest file loads; the Mayor heard two turns in the other order."
+ },
+ {
+  "batch": "mw-06ggew.75 check part 2",
+  "base": "cacbacb378d0d533bb92e1a819596b218e02631c",
+  "tip": "553211a8c4316a2bf08667c244487ec1563d6d2a",
+  "failed": [
+   "tests/unit/outbox-stuck-rows.test.ts"
+  ],
+  "out_of_reach": [
+   "tests/unit/outbox-stuck-rows.test.ts"
+  ],
+  "why": "The change is Go only (server/), which no vitest file loads; the test timed out at 40 s."
+ },
+ {
+  "batch": "mw-ev7oyy.104 landing 1",
+  "base": "c2024be3b13939d67ec8b91a7a980be410de6b71",
+  "tip": "8cbef3d8a804171d9873ca637dc9a437bc6960a9",
+  "failed": [
+   "features/steps/build-stamp-chunks.steps.ts"
+  ],
+  "out_of_reach": [
+   "features/steps/build-stamp-chunks.steps.ts"
+  ],
+  "why": "The change is Go only (server/), which no vitest file loads; the two real builds outran the hook's 280 s."
+ },
+ {
+  "batch": "mw-ev7oyy.104 landing 3",
+  "base": "c2024be3b13939d67ec8b91a7a980be410de6b71",
+  "tip": "83535d9665ba6c22aa24d07f673b6069353d150c",
+  "failed": [
+   "tests/unit/site-issuer-golden.test.ts",
+   "tests/unit/whats-new.test.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-ev7oyy.113 landing 1",
+  "base": "286adc68a5629946f25f32f207a60b416d66fa62",
+  "tip": "b7e16a162bed631c370c6b2f543d9bbad7588745",
+  "failed": [
+   "features/steps/build-stamp-chunks.steps.ts"
+  ],
+  "out_of_reach": [
+   "features/steps/build-stamp-chunks.steps.ts"
+  ],
+  "why": "The change is one e2e spec; the two real builds outran the hook's 280 s."
+ },
+ {
+  "batch": "mw-06ggew.110 check part 2",
+  "base": "1d3ccbf738b15a1fd6fa3627c9be6a031ad14588",
+  "tip": "5b8ba97574a494edf02e7fb0ba90116914a5b721",
+  "failed": [
+   "features/steps/slack-words.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-06ggew.117 check part 3",
+  "base": "721c11a37ceda3008c0e99568785eebb477efd59",
+  "tip": "fdd4217f8057eccf74a61536ae261b9660e4a55c",
+  "failed": [
+   "features/steps/needs-at-size.steps.tsx"
+  ],
+  "out_of_reach": []
+ },
+ {
+  "batch": "mw-06ggew.127 check part 4",
+  "base": "eed0eced16581a87c5bbbc2b479db602fcf2e24c",
+  "tip": "e893e09af4fa38806049a0d54802e6a864bda7a8",
+  "failed": [
+   "tests/unit/step-files-settle.test.ts"
+  ],
+  "out_of_reach": []
+ }
+]

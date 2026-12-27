@@ -1,0 +1,8 @@
+# The smoke run (npm run test:reached, docs/test-reached.md): these run first, whatever changed. Under 2 minutes in all.
+# A path a line, and after # why it is here. A test a night finds red joins at the end: its path, then # the date and what it caught.
+features/steps/launch-gate.steps.tsx  # the app opens at its door, and says so when it cannot
+features/steps/channel-first-paint.steps.tsx  # a channel opens with its posts
+features/steps/needs-lists.steps.tsx  # Needs you shows its cards, his apart from the Mayor's
+features/steps/answered-cards.steps.tsx  # one tap on a card's option answers it
+features/steps/kit-composer.steps.tsx  # the composer opens on its box and sends
+features/steps/composer-picture-send.steps.tsx  # a picture goes with one tap

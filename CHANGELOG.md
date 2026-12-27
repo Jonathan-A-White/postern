@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.221
+_2026-12-27_
+- Fixed: Tapping twice on the key screen's restore, unlock or confirm buttons now does the work only once, so your phone is not asked for a second passkey.
+
 ## 0.8.220
 _2026-12-27_
 - Fixed: Lock now tells you when your phone could not forget your key, so you know the app may open unlocked later that day.

@@ -103,11 +103,10 @@ export function refuseFile(file: { name: string; type: string; size: number }): 
  * file as `attachment`, two or more as `attachments` in the order given, the
  * text as its caption. The files are kept whole in the outbox, as he chose them, and when the
  * message's turn comes its pictures are cut down (mw-8xe671n) and every file uploaded first,
- * so nothing is sent until every file is up. */
-export async function sendToThread(thread: ThreadRef | undefined, text: string, files: OutgoingFile[] = [], re?: string, settles?: string): Promise<Queued[]> {
-  const accountId = activeAccountDbId();
+ * so nothing is sent until every file is up. `accountId` is the one he said it in, for a caller whose screen may be gone. */
+export async function sendToThread(thread: ThreadRef | undefined, text: string, files: OutgoingFile[] = [], re?: string, settles?: string, accountId: string = activeAccountDbId()): Promise<Queued[]> {
   // While Ideas only is on the message goes out as always, and its row remembers it was recorded for later. Asked at once,
-  // while the key in hand is this account's.
+  // before a switch can move the app on from the account named.
   const recorded = await recordedNoteNow(accountId);
   const queued = await Promise.all(files.map(async ({ name, type, bytes }) => ({ name, type, data: await packFile(bytes), ...(type.startsWith('image/') ? { shrink: true as const } : {}) })));
   const payload: QueuedMessage = { text, files: queued, ...(thread !== undefined ? { thread } : {}), ...(re !== undefined ? { re } : {}), ...(settles !== undefined ? { settles } : {}) };

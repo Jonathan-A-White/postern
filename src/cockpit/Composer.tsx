@@ -53,6 +53,9 @@ export interface ComposerProps {
 
 export function Composer({ thread, placeholder = 'Message the Mayor…', quote, onClearQuote, autoFocus, re, prefill }: ComposerProps) {
   const [text, setText] = useState(prefill ?? '');
+  // The account he is speaking in. voice-kit hands a released hold's words over once the recogniser and the voice note are
+  // done, which can be after a switch has taken this screen: they go as this account's all the same (mw-ncb3zqc).
+  const [accountId] = useState(activeAccountDbId);
   // What he has typed and not sent waits on the phone, per channel (and per post for a reply), through a lock-out or a reload.
   const draftKey = draftsRepo.keyFor(thread, re);
   const draft = useDraft(draftKey, text, setText, prefill);
@@ -105,8 +108,7 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
   function send({ text: words, files }: ComposerMessage): boolean {
     markSend('tap');
     const body = `${quote ? quoteBlock(quote) : ''}${words}`;
-    const accountId = activeAccountDbId();
-    void run(() => sendToThread(thread, body, files, re)).then((queued) => {
+    void run(() => sendToThread(thread, body, files, re, undefined, accountId)).then((queued) => {
       if (queued) return;
       // into the box now open on this channel's draft, or into the draft itself once he has left: words put there since (a
       // later hold's, or typed) stay, under the ones that failed

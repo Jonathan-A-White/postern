@@ -1,12 +1,13 @@
 import { PrivateKey, Transaction } from '@bsv/sdk';
 import { chainConfig, encodeTypedRecordScript } from 'spell-forge-bsv';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { db } from '../../src/data/db';
+import { activateAccountDb, activeAccountDbId, db } from '../../src/data/db';
 import { pendingSpendsRepo, settingsRepo } from '../../src/data/repositories';
 import { addressForPublicKey, getCachedLicenceStatus, getMintPending } from '../../src/services/licence';
 import { COCKPIT_COLLECTION } from '../../src/services/collections';
-import { mintCostSatoshis, mintMyLicence } from '../../src/services/mint';
+import { fetchBalanceSatoshis, mintCostSatoshis, mintMyLicence } from '../../src/services/mint';
 import { sendTextMessage } from '../../src/services/send';
+import { inSpendTurn } from '../../src/services/spendable';
 import { challengeResponse, isChallengeRequest } from '../support/challenge-fetch';
 import { FakeChainProvider } from '../support/fake-chain-provider';
 import { createFakeMintBuilder } from '../support/fake-mint-builder';
@@ -216,5 +217,76 @@ describe('the self-mint takes its turn and notes the coins it spent (mw-06ggew.1
     expect(txid).toBe(mints[0].id('hex'));
     expect(warn).toHaveBeenCalledWith('Could not keep the coins the mint spent on this phone:', expect.any(Error));
     expect(await getMintPending()).toMatchObject({ txid });
+  });
+});
+
+describe("the key's balance leaves out the coins a pending spend used (mw-06ggew.140)", () => {
+  const KEY = PrivateKey.fromHex('88'.repeat(32));
+  const PUBLIC_KEY_HEX = KEY.toPublicKey().toString();
+  const ADDRESS = addressForPublicKey(PUBLIC_KEY_HEX);
+  const COIN = { txid: 'a'.repeat(64), vout: 0, satoshis: 100_000 };
+
+  afterEach(() => vi.restoreAllMocks());
+
+  beforeEach(async () => {
+    await db.settings.clear();
+    await db.pendingSpends.clear();
+    buildContractMintTransactionMock.mockReset();
+    buildContractMintTransactionMock.mockImplementation(createFakeMintBuilder(encodeTypedRecordScript));
+  });
+
+  /** A provider that goes on listing the old coin after a mint spent it, and never lists the change. */
+  async function mintedWithStaleList() {
+    const provider = new FakeChainProvider();
+    provider.setUtxos(ADDRESS, [COIN]);
+    let mint!: Transaction;
+    vi.spyOn(provider, 'broadcast').mockImplementation(async (...args: unknown[]) => {
+      mint = Transaction.fromHex(args[0] as string);
+      return mint.id('hex') as string;
+    });
+    await mintMyLicence(new Uint8Array(KEY.toArray('be', 32)), provider);
+    return { provider, change: mint.outputs[3].satoshis as number };
+  }
+
+  it("is the mint's change and nothing else while the list is still the old one", async () => {
+    const { provider, change } = await mintedWithStaleList();
+
+    expect(await fetchBalanceSatoshis(PUBLIC_KEY_HEX, provider)).toBe(change);
+  });
+
+  it('is that of the account that asked, though the app switch while the coins are listed', async () => {
+    const { provider, change } = await mintedWithStaleList();
+    const asked = activeAccountDbId();
+    vi.spyOn(provider, 'getUtxos').mockImplementation(async () => {
+      activateAccountDb('2');
+      return [COIN];
+    });
+
+    try {
+      expect(await fetchBalanceSatoshis(PUBLIC_KEY_HEX, provider)).toBe(change);
+    } finally {
+      activateAccountDb(asked);
+    }
+  });
+
+  it('is the sum of the list when no spend is pending', async () => {
+    const provider = new FakeChainProvider();
+    provider.setUtxos(ADDRESS, [COIN, { txid: 'c'.repeat(64), vout: 1, satoshis: 2_500 }]);
+
+    expect(await fetchBalanceSatoshis(PUBLIC_KEY_HEX, provider)).toBe(102_500);
+  });
+
+  it('is answered without waiting for a spend that holds its turn', async () => {
+    const provider = new FakeChainProvider();
+    provider.setUtxos(ADDRESS, [COIN]);
+    let end!: () => void;
+    let ended = false;
+    const spend = inSpendTurn(ADDRESS, () => new Promise<void>((resolve) => (end = resolve))).then(() => (ended = true));
+
+    expect(await fetchBalanceSatoshis(PUBLIC_KEY_HEX, provider)).toBe(COIN.satoshis);
+    expect(ended).toBe(false);
+
+    end();
+    await spend;
   });
 });

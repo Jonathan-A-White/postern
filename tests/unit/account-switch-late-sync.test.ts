@@ -3,16 +3,26 @@
 // holds account B's sync in the middle, switches to account 1 (A), lets it go on, and reads A's store and screen.
 // mw-06ggew.132: the rest of what outlives a switch: the answer and ring bars, a queued file's upload, the coins a
 // spend picks, waiting Later taps, and what the sweep for the same fault found beside them.
+// mw-06ggew.136: a message or a Talk turn he sends is the account's he sent it in, though its files are still being packed
+// (or its parts queued, or its card read) when he switches.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
 import { PrivateKey, Transaction } from '@bsv/sdk';
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
+import { installMic } from 'voice-kit/testing/mic';
 import { chainConfig } from 'spell-forge-bsv';
 import { App } from '../../src/App';
+import { NeedCard } from '../../src/cockpit/NeedCard';
 import { forgetTaps, useOneTap } from '../../src/cockpit/oneTap';
+import { sendToThread, sendTurn } from '../../src/cockpit/send';
+import { useTalkLine } from '../../src/cockpit/useTalkLine';
 import { accountDb, activateAccountDb, db } from '../../src/data/db';
-import { messagesRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
+import { accountsRepo, messagesRepo, outboxRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
+import { EMPTY_SETTING, recordedWords } from '../../src/model/ideasOnly';
+import type { Need } from '../../src/model/view';
+import { forgetHeardIdeasOnly } from '../../src/services/ideasOnly';
+import { installHonestSpeech } from '../support/honest-speech';
 import { addAccount, loadAccounts, resetAccounts, switchAccount } from '../../src/services/accounts';
 import { lock, setKey } from '../../src/services/keySession';
 import { QUIET_LIMIT_MS, deliverOptions, getLiveState, startLive, stopLive } from '../../src/services/live';
@@ -511,5 +521,116 @@ describe('mw-06ggew.132: what the sweep found', () => {
     await act(() => switchAccount('1'));
 
     expect(renderHook(() => useOneTap('mw-1', 'release')).result.current.waiting).toBe(false);
+  });
+});
+
+/** Holds every file's packing (outbox.ts packFile) until the gate opens. */
+function holdPacking() {
+  const gate = deferred();
+  let held = false;
+  const real = FileReader.prototype.readAsDataURL;
+  vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader, blob: Blob) {
+    held = true;
+    void gate.promise.then(() => real.call(this, blob));
+  });
+  return { gate, held: () => held };
+}
+
+const PICTURE = { name: 'a.txt', type: 'text/plain', bytes: new Uint8Array([1, 2, 3]) };
+const rowsOf = (id: string) => accountDb(id).outbox.toArray();
+
+describe('mw-06ggew.136: what he sends is the account’s he sent it in', () => {
+  beforeEach(async () => {
+    forgetHeardIdeasOnly();
+    await accountDb('1').outbox.clear();
+    await switchAccount(b.id);
+    setKey(KEY_B);
+  });
+
+  it.each([
+    ['a message', () => sendToThread(undefined, 'a photo', [PICTURE])],
+    ['a Talk turn', () => sendTurn({ talk: { id: 't1', turn: 1 }, role: 'turn', text: 'a photo' }, [PICTURE])],
+  ])('%s with a file, the account switched while the file is packed: the row is in the first account’s outbox alone', async (_name, send) => {
+    const { gate, held } = holdPacking();
+    const sending = send();
+    await until(held);
+    await switchAccount('1');
+    gate.resolve();
+    await sending;
+    await settledOutbox();
+
+    expect((await rowsOf(b.id)).map((row) => row.state)).toEqual(['pending']);
+    expect(await rowsOf('1')).toEqual([]);
+  });
+
+  it('Ideas only on in the first account and off in the second, switched while the file is packed: the row carries the first account’s note', async () => {
+    const onUntil = Math.floor(Date.now() / 1000) + 3600;
+    await accountsRepo.update(b.id, { ideasOnly: { key: PUB_B, setting: EMPTY_SETTING, state: { on: true, until: onUntil, by: 'until' }, at: Date.now() } });
+    const { gate, held } = holdPacking();
+    const sending = sendToThread(undefined, 'a photo', [PICTURE]);
+    await until(held);
+    await switchAccount('1');
+    setKey(KEY_A);
+    gate.resolve();
+    await sending;
+
+    expect((await rowsOf(b.id)).map((row) => row.recorded)).toEqual([recordedWords(onUntil, Date.now())]);
+  });
+
+  it('a long Talk turn switched while its first part is written: every part is in the first account’s outbox', async () => {
+    const mic = installMic(window);
+    const speech = installHonestSpeech();
+    try {
+      const gate = deferred();
+      let held = false;
+      const real = outboxRepo.add.bind(outboxRepo);
+      vi.spyOn(outboxRepo, 'add').mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+        held = true;
+        await gate.promise;
+        return real(...args);
+      });
+      const view = renderHook(() => useTalkLine());
+      await waitFor(() => expect(view.result.current.supported).toBe(true));
+      act(() => {
+        view.result.current.words.begin();
+      });
+      act(() => view.result.current.words.send('word '.repeat(5000).trim()));
+      await until(() => held);
+      await switchAccount('1');
+      gate.resolve();
+      await until(async () => (await rowsOf(b.id)).length + (await rowsOf('1')).length > 1);
+      await letStorageRun(300);
+
+      expect((await rowsOf(b.id)).length).toBeGreaterThan(1);
+      expect(await rowsOf('1')).toEqual([]);
+      view.unmount();
+    } finally {
+      mic.uninstall();
+      speech.uninstall();
+    }
+  });
+
+  it('an answer whose card is still being read at the switch is in the first account’s outbox', async () => {
+    const gate = deferred();
+    let held = false;
+    const real = messagesRepo.inThread.bind(messagesRepo);
+    const need = { kind: 'question', bead: 'mw-1', epic: '', title: 'Which day?', since: new Date().toISOString(), text: '', recommended: '', options: ['Weekly'], blocks: 0, steps: [] } as unknown as Need;
+    render(createElement(NeedCard, { need }));
+    const option = await screen.findByRole('button', { name: /Weekly/ });
+    vi.spyOn(messagesRepo, 'inThread').mockImplementation(async (...args: Parameters<typeof real>) => {
+      held = true;
+      await gate.promise;
+      return real(...args);
+    });
+    fireEvent.click(option);
+    await until(() => held);
+    await act(() => switchAccount('1'));
+    await act(async () => {
+      gate.resolve();
+      await letStorageRun(300);
+    });
+
+    expect((await rowsOf(b.id)).map((row) => row.kind)).toEqual(['answer']);
+    expect(await rowsOf('1')).toEqual([]);
   });
 });

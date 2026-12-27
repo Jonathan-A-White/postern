@@ -3,7 +3,7 @@
 // changes it (PUT, the whole setting, only for its own key) and hears the stream's `ideas-only`
 // event. The last answer is kept in the settings table so the Settings section and the banner
 // read with no network, and held in memory too, so they read it where the phone would not keep it.
-import { accountsRepo, settingsRepo } from '../data/repositories';
+import { accountsRepo } from '../data/repositories';
 import { EMPTY_SETTING, onUntil, readAnswer, recordedWords, type IdeasOnlyKept, type IdeasOnlySetting } from '../model/ideasOnly';
 import { apiFetch } from './apiAuth';
 import { getKey } from './keySession';
@@ -131,13 +131,14 @@ export async function onIdeasOnlyEvent(key: Uint8Array, data: string): Promise<v
   if ((await applyIdeasOnlyEvent(publicKeyHexFromMasterKey(key), data, accountId)) && accountsRepo.activeNow().id === accountId) await getIdeasOnly(key);
 }
 
-/** 'Recorded for after 21:00' when Ideas only is on for this phone's key right now, else undefined: what a send writes on its row. */
-export async function recordedNoteNow(): Promise<string | undefined> {
+/** 'Recorded for after 21:00' when Ideas only is on for this phone's key right now, else undefined: what a send writes on its row.
+ * `accountId` is the account the message is sent in; the key in hand when this is called must be its own. */
+export async function recordedNoteNow(accountId: string = accountsRepo.activeNow().id): Promise<string | undefined> {
   const key = getKey();
   if (!key) return undefined;
   const keyHex = publicKeyHexFromMasterKey(key);
-  const accountId = accountsRepo.activeNow().id;
-  const kept = newerIdeasOnly(keyHex, await settingsRepo.getIdeasOnly(), heardIdeasOnly(accountId, keyHex));
+  const stored = (await accountsRepo.list()).find((account) => account.id === accountId)?.ideasOnly;
+  const kept = newerIdeasOnly(keyHex, stored, heardIdeasOnly(accountId, keyHex));
   const until = onUntil(kept, Date.now());
   return until === undefined ? undefined : recordedWords(until, Date.now());
 }

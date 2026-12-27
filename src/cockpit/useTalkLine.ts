@@ -142,7 +142,9 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
     const queue = async () => {
       const files = outgoingPictures ?? [];
       const records = turnRecords(outgoing, files.length);
-      for (const [index, record] of records.entries()) await sendTurn(record, index === 0 ? files : undefined);
+      // every part is the account's he spoke in, though he switches while an earlier one is written (mw-06ggew.136)
+      const spokenIn = activeAccountDbId();
+      for (const [index, record] of records.entries()) await sendTurn(record, index === 0 ? files : undefined, spokenIn);
     };
     queue().then(
       () => {

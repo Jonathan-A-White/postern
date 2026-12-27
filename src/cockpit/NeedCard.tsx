@@ -105,6 +105,12 @@ export function NeedCard({ need, epicTitle, compact, index, status }: NeedCardPr
   // The card's txid at the moment of the tap: the thread read above lands a beat after the post does, and an answer sent in that
   // beat would name no card (mw-s8ksjw). A phone that holds the post names it; one that does not yet, sends the answer bare.
   const cardTxidNow = async () => cardTxid ?? questionTxidOf(need, await messagesRepo.inThread(threadKey({ bead: need.bead })));
+  // That read can outlive the account he tapped in: the answer is that account's, so it is named if he has left it (mw-06ggew.136).
+  const answerCard = async (words: string) => {
+    const accountId = activeAccountDbId();
+    const re = await cardTxidNow();
+    return activeAccountDbId() === accountId ? sendAnswer(need.bead, words, re) : sendAnswer(need.bead, words, re, accountId);
+  };
   const answersSent = useAnswers();
   const sentRow = answersSent.find((row) => row.bead === need.bead && row.ts * 1000 >= Date.parse(need.since) && namesCard(row.re, cardTxid));
   // An answer the factory has heard (a card_answered event, §22, on the view's copy) is dead too, whichever device sent it.
@@ -162,9 +168,9 @@ export function NeedCard({ need, epicTitle, compact, index, status }: NeedCardPr
   async function choose(option: string) {
     if (asks) {
       setNotSent(false);
-      if ((await answerTap.tap(async () => sendAnswer(need.bead, option, await cardTxidNow()), { text: `Answered ${need.bead}: ${option}`, open: openThread }, option)) === undefined && alive()) setNotSent(true);
+      if ((await answerTap.tap(() => answerCard(option), { text: `Answered ${need.bead}: ${option}`, open: openThread }, option)) === undefined && alive()) setNotSent(true);
     }
-    else if (need.kind === 'question') await run(async () => sendAnswer(need.bead, option, await cardTxidNow()), { text: `Answered ${need.bead}: ${option}`, open: openThread });
+    else if (need.kind === 'question') await run(() => answerCard(option), { text: `Answered ${need.bead}: ${option}`, open: openThread });
     else if (need.kind === 'approve') await oneTap.tap(() => sendAction({ action: 'release', bead: need.bead }), `Released ${need.bead}`);
     else await run(() => sendToThread(thread, option), { text: `Told the Mayor in ${threadName}: ${option}`, open: openThread });
   }
@@ -176,7 +182,7 @@ export function NeedCard({ need, epicTitle, compact, index, status }: NeedCardPr
     const accountId = activeAccountDbId();
     const sent =
       need.kind === 'question'
-        ? await (asks ? answerTap.tap(async () => sendAnswer(need.bead, text, await cardTxidNow()), { text: `Answered ${need.bead}`, open: openThread }, text) : run(async () => sendAnswer(need.bead, text, await cardTxidNow()), { text: `Answered ${need.bead}`, open: openThread }))
+        ? await (asks ? answerTap.tap(() => answerCard(text), { text: `Answered ${need.bead}`, open: openThread }, text) : run(() => answerCard(text), { text: `Answered ${need.bead}`, open: openThread }))
         : await run(() => sendToThread(thread, text), { text: `Sent to the Mayor in ${threadName}`, open: openThread });
     // he has left the card: its box keeps no draft, so the words go into the thread's
     if (!alive()) return sent === undefined ? keepFailedWords(draftsRepo.keyFor(thread), { body: text, words: text }, accountId) : undefined;

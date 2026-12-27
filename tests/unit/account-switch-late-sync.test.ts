@@ -737,7 +737,9 @@ describe('mw-ncb3zqc: a spoken message released just before the switch is the ac
     const view = renderHook(() => useTalkLine());
     await waitFor(() => expect(view.result.current.supported).toBe(true));
     act(() => view.result.current.press());
-    await waitFor(() => expect(view.result.current.transcript).not.toBe(''), { timeout: 5_000 });
+    await act(() => until(() => mic.recognitions.length === 1));
+    await act(async () => void (await heardSomething()));
+    expect(view.result.current.transcript).not.toBe('');
     const { gate, held } = holdStop(mic.SpeechRecognition.prototype);
     let released!: Promise<void>;
     act(() => void (released = view.result.current.release()));

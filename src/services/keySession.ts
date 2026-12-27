@@ -75,12 +75,14 @@ export function sessionExpiresAt(): number | null {
   return getKey() ? (sessions.get(activeId())?.expiresAt ?? null) : null;
 }
 
-/** Ends the session here and on disk: the next use asks for the fingerprint. */
-export function lock(): void {
+/** Ends the session here, at once, and on disk: the next use asks for the fingerprint. Resolves false when the phone
+ * would not forget the kept key (session.ts clearSession), so the screen can say so. */
+export function lock(): Promise<boolean> {
   const id = activeId();
   const had = sessions.delete(id);
-  void clearSession(id);
+  const gone = clearSession(id);
   if (had) emit();
+  return gone;
 }
 
 /** On launch: takes back a session kept from earlier today, if there is one. */

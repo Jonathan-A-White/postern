@@ -19,6 +19,7 @@ vi.mock('../../src/services/session', () => ({
   }),
 }));
 
+import { clearSession } from '../../src/services/session';
 import { getKey, setKey, lock, resumeSession, onKeyChange, sessionExpiresAt, SESSION_MS, SESSION_HOURS } from '../../src/services/keySession';
 
 const KEY = new Uint8Array([1, 2, 3, 4]);
@@ -76,6 +77,17 @@ describe('keySession', () => {
     lock();
     expect(getKey()).toBeNull();
     expect(persisted.key).toBeUndefined();
+  });
+
+  it('Lock locks at once, and says whether the kept session is gone (mw-06ggew.146)', async () => {
+    setKey(KEY);
+    vi.mocked(clearSession).mockResolvedValueOnce(false);
+    const refused = lock();
+    expect(getKey()).toBeNull();
+    expect(await refused).toBe(false);
+    setKey(KEY);
+    vi.mocked(clearSession).mockResolvedValueOnce(true);
+    expect(await lock()).toBe(true);
   });
 
   it('resumes a session kept from earlier today, as a relaunch would', async () => {

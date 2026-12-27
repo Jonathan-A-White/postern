@@ -59,15 +59,24 @@ export async function restoreSession(now: number = Date.now(), accountId?: strin
   }
 }
 
-export async function clearSession(accountId?: string): Promise<void> {
+/** Drops the kept session, and says whether it is gone: false when the phone refused the delete twice and the wrapped
+ * key is still there, so a relaunch before its day is up would unlock without asking (mw-06ggew.146). */
+export async function clearSession(accountId?: string): Promise<boolean> {
   await afterPersist(accountId);
-  await clearRow(accountId);
+  return (await clearRow(accountId)) || clearRow(accountId);
 }
 
-async function clearRow(accountId?: string): Promise<void> {
+/** Deletes the row once. True when there is nothing left to restore. A refused delete does not mean that: a full or
+ * failing disk can refuse it and still read, so the row is read back, and only no row, or a read that fails too, counts. */
+async function clearRow(accountId?: string): Promise<boolean> {
   try {
     await sessionRepo.clear(accountId);
+    return true;
   } catch {
-    // Nothing stored, or storage unavailable: either way there is no session.
+    try {
+      return !(await sessionRepo.get(accountId));
+    } catch {
+      return true;
+    }
   }
 }

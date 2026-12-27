@@ -52,6 +52,8 @@ const SWITCHES: { key: keyof ClassNotificationSettings; label: string }[] = [
 
 const SETTINGS_NAME = 'notificationSettings';
 
+const LOCK_NOT_FORGOTTEN = 'Locked here, but this phone could not forget the key. Opening the app again today may not ask for your fingerprint.';
+
 function Notifications() {
   const key = useUnlockedKey();
   // The switches as last read this session, so the screen is as tall as it was when it mounts again (scroll memory restores into it).
@@ -236,6 +238,15 @@ export function MeScreen() {
   const viewState = useViewIndex();
   // In standby the view on the phone may be from a home that has since changed hands.
   const home = standby ? undefined : viewState?.index.view.host || undefined;
+  // Said after a Lock the phone would not write; unlocking takes it away.
+  const [lockSaid, setLockSaid] = useState<string | null>(null);
+  if (key && lockSaid !== null) setLockSaid(null);
+  const alive = useAlive();
+
+  async function lockNow() {
+    stopLive();
+    if (!(await lock())) sayWriteFailed(alive(), LOCK_NOT_FORGOTTEN, setLockSaid);
+  }
 
   return (
     <Screen title="Me" subtitle="Key, Mayor, connection, notifications">
@@ -262,18 +273,16 @@ export function MeScreen() {
                 'Locked'
               )}
             </Row>
+            {lockSaid && (
+              <p role="alert" className="px-4 py-3 text-[13px] text-danger">
+                {lockSaid}
+              </p>
+            )}
             {expires && <Row label="Stays unlocked until">{new Date(expires).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</Row>}
             {key && <Row label="Your key">{<span className="font-mono text-[12.5px]">{fingerprint(publicKeyHexFromMasterKey(key))}</span>}</Row>}
             <div className="flex flex-wrap gap-2 px-4 py-3">
               {key && (
-                <Button
-                  size="sm"
-                  icon="lock"
-                  onClick={() => {
-                    stopLive();
-                    lock();
-                  }}
-                >
+                <Button size="sm" icon="lock" onClick={() => void lockNow()}>
                   Lock now
                 </Button>
               )}

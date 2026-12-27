@@ -20,6 +20,7 @@ describe('decideShots: SKIP', () => {
     ['one server test file', ['server/internal/api/register_billing_test.go']],
     ['a docs file', ['docs/api.md']],
     ['a tests/unit file', ['tests/unit/shots-needed.test.ts']],
+    ['a features/ file', ['features/push.feature', 'features/steps/push.steps.tsx']],
     ['a *.md file', ['README.md']],
     ['a nested *.md file', ['src/notes/NOTES.md']],
     ['package.json with only the version changed', ['package.json']],

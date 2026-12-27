@@ -4,10 +4,11 @@
 // no network; scripts/shots-latest.mjs asks git and hands the answers here.
 //
 // SKIP only when every changed path is on a short list that cannot change a picture: server/**,
-// docs/**, tests/unit/**, any *.md, and package.json or package-lock.json when the only change in it
-// is the version (every landing raises it). Anything else, or anything not known, is RUN.
+// docs/**, tests/unit/**, features/**, any *.md, and package.json or package-lock.json when the only
+// change in it is the version (every landing raises it). Anything else, or anything not known, is RUN.
+// `npm run gate:shots` asks the same rule about a branch's changes (scripts/gate-shots.mjs).
 
-const NEVER_PICTURES = [/^server\//, /^docs\//, /^tests\/unit\//, /\.md$/];
+const NEVER_PICTURES = [/^server\//, /^docs\//, /^tests\/unit\//, /^features\//, /\.md$/];
 const VERSION_FILES = ['package.json', 'package-lock.json'];
 
 // A path that cannot change a picture whatever the change in it.

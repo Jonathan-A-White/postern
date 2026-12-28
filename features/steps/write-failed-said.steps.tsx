@@ -1721,4 +1721,28 @@ describeFeature(feature, ({ Scenario, AfterEachScenario }) => {
       expect(within(screen.getByTestId('filter-bar')).getByRole('alert')).toHaveTextContent(`Could not save the filter: ${REFUSAL}`);
     });
   });
+
+  Scenario("mw-06ggew.154 AC-2: a Release on a Needs you card that the phone refuses to write is said as not saved, with none of the error's words", ({ Given, When, Then, And }) => {
+    const release = () => screen.getByRole('button', { name: 'Release' });
+    Given('a Needs you approve card and a phone that cannot write the outbox', async () => {
+      await fresh();
+      forgetTaps();
+      vi.spyOn(outboxRepo, 'add').mockRejectedValue(new Error(REFUSAL));
+      render(<NeedCard need={{ kind: 'approve', bead: 'mw-abc.1', epic: '', title: 'Digest', since: new Date(Date.now() - 60 * 60_000).toISOString(), text: 'Release it?', recommended: '', options: ['Release'], blocks: 0, steps: [] }} />);
+      await settle();
+    });
+    When('he taps Release', async () => {
+      await tap(release());
+    });
+    Then("one toast says the change was not saved, with none of the error's words", async () => {
+      await waitFor(() => expect(currentToasts()).not.toEqual([]));
+      expect(currentToasts()).toEqual([expect.objectContaining({ tone: 'error', text: NOT_SAVED })]);
+    });
+    And('nothing waits in the outbox', async () => {
+      expect(await db.outbox.count()).toBe(0);
+    });
+    And('the Release button can be tapped again', () => {
+      expect(release()).toBeEnabled();
+    });
+  });
 });

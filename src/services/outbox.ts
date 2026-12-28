@@ -36,6 +36,7 @@ import { noteAfterBroadcast } from './noteAfterBroadcast';
 import { messageRecords, type Attachment, type ThreadedBody, type ThreadRef } from './threads';
 import { markSend } from './sendTiming';
 import { jpegName, prepareImage } from '../images/shrink';
+import { NOT_SAVED } from '../ui/writeFailed';
 
 /** A file waiting to go with a message: stored whole, as base64 text (so no browser or test realm can lose its bytes), uploaded when its turn comes. */
 export interface QueuedFile {
@@ -166,13 +167,26 @@ function viewSeqOf(row: OutboxRow): number | undefined {
   return typeof row.payload.viewSeq === 'number' ? row.payload.viewSeq : undefined;
 }
 
+/** The phone's own database refused to write what he did: it says NOT_SAVED, never the database's words, which are its `cause`. */
+export class NotSavedError extends Error {
+  constructor(cause: unknown) {
+    super(NOT_SAVED, { cause });
+    this.name = 'NotSavedError';
+  }
+}
+
 /** Writes one thing he did to the outbox and wakes the sender; resolves once it is written, not once it is sent.
+ * Rejects with NotSavedError when the phone refuses the write.
  * The row goes to `accountId`'s outbox: a caller that awaits first names the account he tapped in (mw-06ggew.136). */
 export async function enqueue(row: { kind: OutboxKind; bead?: string; payload: Record<string, unknown>; thread?: string; label?: string; recorded?: string }, accountId: string = activeAccountDbId()): Promise<number> {
   // What he taps is judged against the view he was shown: its seq travels with the row (docs/protocol.md §13).
   // The row is the account's he tapped in, whichever is active when the view has been read (mw-06ggew.125).
   const viewSeq = row.kind === 'action' || row.kind === 'answer' || (row.kind === 'message' && typeof row.payload.settles === 'string') ? await shownViewSeq(accountId) : undefined;
-  const id = await outboxRepo.add({ kind: row.kind, bead: row.bead ?? '', payload: viewSeq !== undefined ? { ...row.payload, viewSeq } : row.payload, ...(row.thread !== undefined ? { thread: row.thread } : {}), ...(row.label !== undefined ? { label: row.label } : {}), ...(row.recorded !== undefined ? { recorded: row.recorded } : {}) }, accountId);
+  const id = await outboxRepo
+    .add({ kind: row.kind, bead: row.bead ?? '', payload: viewSeq !== undefined ? { ...row.payload, viewSeq } : row.payload, ...(row.thread !== undefined ? { thread: row.thread } : {}), ...(row.label !== undefined ? { label: row.label } : {}), ...(row.recorded !== undefined ? { recorded: row.recorded } : {}) }, accountId)
+    .catch((err: unknown) => {
+      throw new NotSavedError(err);
+    });
   markSend('queued');
   kickOutbox();
   return id;

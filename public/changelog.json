@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.238",
+    "date": "2026-12-28",
+    "story": "mw-mr4xgrw.275",
+    "kind": "fixed",
+    "text": "if part of the app was saved wrongly on your phone, a moment without signal no longer leaves it broken offline until the next update."
+  },
+  {
     "version": "0.8.236",
     "date": "2026-12-28",
     "story": "mw-uir710e",

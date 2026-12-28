@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.238
+_2026-12-28_
+- Fixed: if part of the app was saved wrongly on your phone, a moment without signal no longer leaves it broken offline until the next update.
+
 ## 0.8.236
 _2026-12-28_
 - Fixed: when turning notifications on fails, the app no longer says after a reload that they are on.

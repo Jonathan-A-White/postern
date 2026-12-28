@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.231
+_2026-12-28_
+- Fixed: a range read aloud, such as a verse or a span of minutes, is now said with 'to' instead of 'minus'.
+
 ## 0.8.230
 _2026-12-28_
 - Fixed: If switching account fails, the Talk line no longer says the Mayor is speaking when nothing is playing.

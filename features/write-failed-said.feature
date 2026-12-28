@@ -433,3 +433,10 @@ Feature: A write that fails is said, on its screen while it is open and in a toa
     And the keyboard closes and the save is refused
     Then the box "Filter name" is enabled, holds "mine" and has the focus
     And the filter bar says why it was not saved
+
+  Scenario: mw-06ggew.154 AC-2: a Release on a Needs you card that the phone refuses to write is said as not saved, with none of the error's words
+    Given a Needs you approve card and a phone that cannot write the outbox
+    When he taps Release
+    Then one toast says the change was not saved, with none of the error's words
+    And nothing waits in the outbox
+    And the Release button can be tapped again

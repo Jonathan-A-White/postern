@@ -444,3 +444,12 @@ Feature: The To do board holds the Governor's own outside things, a column per l
     And he leaves To do
     And the phone refuses the held write
     Then a toast says the change to "Title of mw-list.2" was not saved
+
+  Scenario: mw-06ggew.154 AC-1: a Done the phone refuses to write is said as not saved, with none of the error's words
+    Given a view with a list "mw-list" holding two open cards, a closed card and a card that is not a to do
+    And the phone refuses the next write
+    When the To do tab opens
+    And he taps Done on "Title of mw-list.1"
+    Then one toast says the change was not saved, with none of the error's words
+    And nothing waits in the outbox
+    And the card "Title of mw-list.1" offers Done again

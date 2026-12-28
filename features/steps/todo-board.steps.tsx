@@ -40,6 +40,7 @@ async function fresh(): Promise<void> {
   viewSeq = undefined;
   notes.clear();
   forgetTaps();
+  dismissAllToasts();
   await settlePhone();
   forgetOutboxState();
   await Promise.all([db.settings.clear(), db.view.clear(), db.answers.clear(), db.messages.clear(), db.beadDetails.clear(), db.outbox.clear(), db.events.clear()]);
@@ -1124,6 +1125,22 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario, AfterEachScenario }) =
   const nothingQueued = async () => expect(await db.outbox.count()).toBe(0);
   const newCardBox = () => screen.getByLabelText('Title of the new card');
   const formButton = (name: string) => screen.getByRole('button', { name });
+
+  Scenario("mw-06ggew.154 AC-1: a Done the phone refuses to write is said as not saved, with none of the error's words", ({ Given, When, And, Then }) => {
+    Given('a view with a list {string} holding two open cards, a closed card and a card that is not a to do', aList);
+    And('the phone refuses the next write', phoneRefuses);
+    When('the To do tab opens', tabOpens);
+    And('he taps Done on {string}', tapDone);
+    Then("one toast says the change was not saved, with none of the error's words", async () => {
+      await waitFor(() => expect(currentToasts()).not.toEqual([]));
+      expect(currentToasts()).toEqual([expect.objectContaining({ tone: 'error', text: NOT_SAVED })]);
+    });
+    And('nothing waits in the outbox', nothingQueued);
+    And('the card {string} offers Done again', async (_c, name: string) => {
+      const el = await card(name.replace('Title of ', ''));
+      await waitFor(() => expect(within(el).getByRole('button', { name: DONE })).toBeEnabled());
+    });
+  });
 
   Scenario('mw-06ggew.147 AC-1: a card he adds stays in its box when the phone refuses to write it', ({ Given, When, And, Then }) => {
     Given('a view with a list {string} holding two open cards, a closed card and a card that is not a to do', aList);

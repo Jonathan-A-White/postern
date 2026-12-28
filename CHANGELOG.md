@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.226
+_2026-12-28_
+- Fixed: If your phone cannot forget the key when you tap Lock now, the unlock screen keeps telling you until you next unlock.
+
 ## 0.8.225
 _2026-12-28_
 - Fixed: A download that never answers on a weak connection is now given up after 30 seconds, so it no longer holds back a new version of the app.

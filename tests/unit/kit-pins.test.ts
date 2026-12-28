@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 // in dependencies has its install scripts skipped.
 const PINS: Record<string, string> = {
   'voice-kit': 'eb2239cef5d73da0d777de0f39d7195e5deb5b45',
-  'pwa-kit': '0a256528250a4390988778c309528f02c761821e',
+  'pwa-kit': '61cf5ba82fbf326538c0dad4b3dff377a5eb5434',
   'audible-kit': '273fadf8733ab4c99fbbfcde618a8eeb6d5fb0d4',
 }
 

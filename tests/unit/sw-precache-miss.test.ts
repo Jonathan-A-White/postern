@@ -8,21 +8,28 @@ const ORIGIN = window.location.origin;
 const MANIFEST = [
   { url: 'index.html', revision: '1' },
   { url: 'assets/app-1a2b.js', revision: null },
+  { url: 'assets/app-3c4d.css', revision: null },
 ];
-const FILES = [`${ORIGIN}/index.html`, `${ORIGIN}/assets/app-1a2b.js`];
+const STYLESHEET = `${ORIGIN}/assets/app-3c4d.css`;
+const FILES = [`${ORIGIN}/index.html`, `${ORIGIN}/assets/app-1a2b.js`, STYLESHEET];
 
 /** What each cache holds, by URL (the revision's query string and all). */
 let stored: Map<string, Response>;
 
 const urlOf = (request: Request | string) => (typeof request === 'string' ? request : request.url);
-const matched = async (request: Request | string) => stored.get(urlOf(request))?.clone();
+/** The stored URLs a request names, as CacheStorage reads it: with ignoreSearch the query strings do not count. */
+function named(request: Request | string, options?: CacheQueryOptions): string[] {
+  const plain = (url: string) => (options?.ignoreSearch ? url.split('?')[0] : url);
+  return [...stored.keys()].filter((url) => plain(url) === plain(urlOf(request)));
+}
+const matched = async (request: Request | string, options?: CacheQueryOptions) => stored.get(named(request, options)[0])?.clone();
 const cache = {
   match: matched,
   put: async (request: Request | string, response: Response) => void stored.set(urlOf(request), response),
-  keys: async () => [...stored.keys()].map((url) => new Request(url)),
-  delete: async (request: Request | string) => stored.delete(urlOf(request)),
+  keys: async (request?: Request, options?: CacheQueryOptions) => (request ? named(request, options) : [...stored.keys()]).map((url) => new Request(url)),
+  delete: async (request: Request | string, options?: CacheQueryOptions) => named(request, options).filter((url) => stored.delete(url)).length > 0,
 };
-const cacheStorage = { open: async () => cache, match: matched, keys: async () => [] as string[] };
+const cacheStorage = { open: async () => cache, match: matched, keys: async () => [`workbox-precache-v2-${ORIGIN}/`] };
 
 const listeners = new Map<string, Array<(event: unknown) => void>>();
 
@@ -49,7 +56,9 @@ class FakeFetchEvent extends FakeExtendableEvent {
     this.request = request;
   }
   respondWith(answer: Promise<Response>): void {
-    this.answer ??= answer;
+    // The first answer stands, as in a browser; a later one (Workbox's own, for a file the guard answers) is dropped.
+    if (this.answer) void answer.catch(() => undefined);
+    else this.answer = answer;
   }
 }
 
@@ -160,5 +169,28 @@ describe('the precache at install (mw-mr4xgrw.139)', () => {
     expect(outcome()).toBe('waiting');
     await vi.advanceTimersByTimeAsync(1);
     expect(outcome()).toBe('failed');
+  });
+});
+
+describe('a precached stylesheet that is really the app page (mw-mr4xgrw.275)', () => {
+  it('is replaced by the good one once the network answers, after a try that failed, and then served offline', async () => {
+    stored.set(STYLESHEET, new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } }));
+    let online = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        if (!online) throw new TypeError('Failed to fetch');
+        return new Response('body{}', { headers: { 'Content-Type': 'text/css' } });
+      }),
+    );
+
+    await expect(fetchFromWorker(STYLESHEET)).rejects.toThrow('Failed to fetch');
+    online = true;
+    expect(await (await fetchFromWorker(STYLESHEET)).text()).toBe('body{}');
+    online = false;
+    const third = await fetchFromWorker(STYLESHEET);
+
+    expect(third.headers.get('Content-Type')).toBe('text/css');
+    expect(await third.text()).toBe('body{}');
   });
 });

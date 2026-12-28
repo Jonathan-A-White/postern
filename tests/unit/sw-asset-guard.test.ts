@@ -1,7 +1,8 @@
 // A precached asset that is not what its extension says (mw-j0f2d.41): the site was half-deployed,
 // nginx answered a missing /assets/index-X.css with the app page (200 text/html), the service worker
 // precached that, and nosniff made the phone refuse it as a stylesheet, for good. The worker, in
-// tests/support/sw-harness.ts's real src/sw.ts, deletes such entries on activate and never serves one.
+// tests/support/sw-harness.ts's real src/sw.ts, fetches such entries again on activate and never serves one; a
+// wrong copy stays until a good one replaces it (mw-mr4xgrw.275).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadWorker, type WorkerHarness } from '../support/sw-harness';
 
@@ -12,7 +13,11 @@ const CACHE_NAME = `workbox-precache-v2-${ORIGIN}/`;
 function fakeCaches(entries: Record<string, Response>) {
   const store = new Map(Object.entries(entries));
   const cache = {
-    keys: vi.fn(async () => [...store.keys()].map((url) => new Request(url))),
+    // With a request, only the keys that name its file, as workbox's precache lookups (ignoreSearch) do.
+    keys: vi.fn(async (request?: { url: string }) => {
+      const file = (url: string) => url.split('?')[0];
+      return [...store.keys()].filter((url) => !request || file(url) === file(request.url)).map((url) => new Request(url));
+    }),
     match: vi.fn(async (request: Request | string) => {
       const url = new URL(typeof request === 'string' ? request : request.url);
       for (const [key, response] of store) {
@@ -68,7 +73,7 @@ function slowBody(ms: number, init?: RequestInit): Response {
 }
 
 describe('the worker on activate', () => {
-  it('deletes a precached .css that is text/html and fetches it from the network again', async () => {
+  it('fetches a precached .css that is text/html from the network again and replaces it, deleting nothing first', async () => {
     const fake = fakeCaches({ [`${ORIGIN}/assets/x.css`]: html() });
     vi.stubGlobal('caches', fake.storage);
     const fetchImpl = vi.fn(async () => css());
@@ -76,7 +81,7 @@ describe('the worker on activate', () => {
 
     await worker.activate();
 
-    expect(fake.cache.delete).toHaveBeenCalled();
+    expect(fake.cache.delete).not.toHaveBeenCalled();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(new Request((fetchImpl.mock.calls[0] as unknown as [Request | string])[0]).url).toBe(`${ORIGIN}/assets/x.css`);
     const kept = fake.store.get(`${ORIGIN}/assets/x.css`);
@@ -96,14 +101,15 @@ describe('the worker on activate', () => {
     expect(fake.store.size).toBe(2);
   });
 
-  it('leaves an entry out when the network answers it with the wrong type again, rather than caching the bad answer', async () => {
+  it('keeps the wrong copy, unchanged, when the network answers with the wrong type again, rather than caching the new one', async () => {
     const fake = fakeCaches({ [`${ORIGIN}/assets/x.css`]: html() });
     vi.stubGlobal('caches', fake.storage);
     vi.stubGlobal('fetch', vi.fn(async () => html()));
+    const wrong = fake.store.get(`${ORIGIN}/assets/x.css`);
 
     await worker.activate();
 
-    expect(fake.store.has(`${ORIGIN}/assets/x.css`)).toBe(false);
+    expect(fake.store.get(`${ORIGIN}/assets/x.css`)).toBe(wrong);
   });
 
   it('does not touch the app page, which is text/html by right', async () => {
@@ -190,13 +196,14 @@ describe('a network answer that does not begin (mw-mr4xgrw.118)', () => {
     vi.stubGlobal('caches', fake.storage);
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => (url.endsWith('.css') ? silence(init) : js()));
     vi.stubGlobal('fetch', fetchImpl);
+    const wrong = fake.store.get(`${ORIGIN}/assets/x.css`);
 
     let activated = false;
     void worker.activate().then(() => (activated = true));
     await vi.advanceTimersByTimeAsync(30_000);
 
     expect(activated).toBe(true);
-    expect(fake.store.has(`${ORIGIN}/assets/x.css`)).toBe(false);
+    expect(fake.store.get(`${ORIGIN}/assets/x.css`)).toBe(wrong);
     expect(fake.store.get(`${ORIGIN}/assets/y.js`)?.headers.get('Content-Type')).toBe('text/javascript');
   });
 

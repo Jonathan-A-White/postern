@@ -61,7 +61,7 @@ describeFeature(feature, ({ BeforeEachScenario, AfterEachScenario, Scenario }) =
     vi.unstubAllGlobals();
   });
 
-  Scenario('mw-j0f2d.41 AC-1: a precached stylesheet that is the app page is deleted and fetched again when the worker activates', ({ Given, When, Then }) => {
+  Scenario('mw-j0f2d.41 AC-1: a precached stylesheet that is the app page is fetched again and replaced when the worker activates', ({ Given, When, Then }) => {
     Given("the phone's precache holds a stylesheet that is really the app page", () => precacheHolds(asHtml()));
     When('the worker activates', () => worker.activate());
     Then('the stylesheet in the precache is text/css fetched from the network', () => {

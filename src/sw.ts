@@ -51,7 +51,7 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// ...and on activate, the entries already poisoned are deleted and fetched again, so a phone that
+// ...and on activate, the entries already poisoned are fetched again and replaced, so a phone that
 // holds one heals when this worker takes over, and it claims the open windows, so the page's
 // controllerchange tells it the new build is in control (mw-yxwtth.1).
 self.addEventListener('activate', (event) => {

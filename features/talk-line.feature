@@ -287,3 +287,12 @@ Feature: Talk line turns are records of their own, and the line is a small state
     When he switches back to the first account
     And he opens the Talk line again
     Then the answer is on the Talk line and it does not start by itself
+
+  Scenario: mw-06ggew.101 AC-1: a switch of account that fails leaves the Talk line idle, and the answer plays again when asked
+    Given an answer "Three things landed." he has not heard is being spoken on the first account's Talk line
+    When a switch to a second account is refused by the phone
+    Then nothing is being read aloud and there is no speaking bar
+    And the Talk line is idle, showing "Three things landed." as not being spoken
+    And the answer's row reads heard in the first account
+    When he taps "Read the answer aloud"
+    Then "Three things landed." is being read aloud

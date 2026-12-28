@@ -272,14 +272,17 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
     if (before !== undefined && before !== playing) writeBehind(messagesRepo.markHeard(before, accountId), 'that the answer was heard');
   }, [playingNow, accountId]);
   // A switch of account stops the reading (services/speech.ts), which counts as his Stop (mw-06ggew.85). It is written as the
-  // account is left, since the switch takes this screen with it and the effect above never sees the answer end.
+  // account is left, since the switch takes this screen with it and the effect above never sees the answer end. A switch the
+  // phone refuses leaves the screen where it is, so the line is told of the Stop too (mw-06ggew.101).
   useEffect(
     () =>
       onAccountLeaving(() => {
         const row = wasPlaying.current;
         if (row !== undefined) writeBehind(messagesRepo.markHeard(row, accountId), 'that the answer was heard');
+        const { phase, speaking } = lineNow.current;
+        if (phase === 'speaking' && !speaking?.unspoken) feed({ type: 'cut' });
       }),
-    [accountId],
+    [accountId, feed],
   );
 
   // An answer that came while he had left the app (Android suspends the voice of a page that is

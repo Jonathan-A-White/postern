@@ -17,7 +17,8 @@ import { TalkScreen } from '../../src/cockpit/TalkScreen';
 import { useActiveAccountId } from '../../src/cockpit/useAccounts';
 import { useRoute } from '../../src/router';
 import { accountDb, db, FIRST_ACCOUNT_ID, type MessageRow } from '../../src/data/db';
-import { addAccount, resetAccounts, switchAccount } from '../../src/services/accounts';
+import { accountsRepo } from '../../src/data/repositories';
+import { addAccount, getActiveAccount, resetAccounts, switchAccount } from '../../src/services/accounts';
 import { getSpeech, stop as stopSpeaking, TALK_ANSWER_KEY } from '../../src/services/speech';
 import { ANCHOR_ADDRESS, decryptMessage, type MessagePayload } from '../../src/services/messages';
 import { decodeTurn, deliverTurn, encodeTurn } from '../../src/services/talk';
@@ -791,5 +792,35 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       await act(async () => window.dispatchEvent(new PopStateEvent('popstate')));
     });
     Then('the answer is on the Talk line and it does not start by itself', onTheLineSilent);
+  });
+
+  Scenario('mw-06ggew.101 AC-1: a switch of account that fails leaves the Talk line idle, and the answer plays again when asked', ({ Given, When, Then, And }) => {
+    Given("an answer {string} he has not heard is being spoken on the first account's Talk line", beingSpoken);
+    When('a switch to a second account is refused by the phone', async () => {
+      const refused = vi.spyOn(accountsRepo, 'switchTo').mockRejectedValueOnce(new Error('the phone refused'));
+      await act(async () => {
+        await addAccount({ id: 'other', name: 'Other' });
+        await expect(switchAccount('other')).rejects.toThrow('the phone refused');
+      });
+      refused.mockRestore();
+      expect(getActiveAccount().id).toBe(FIRST_ACCOUNT_ID);
+    });
+    Then('nothing is being read aloud and there is no speaking bar', nothingRead);
+    And('the Talk line is idle, showing {string} as not being spoken', async (_c, text: string) => {
+      await waitFor(() => expect(screen.queryByTestId('talk-speaking')).toBeNull());
+      expect(screen.queryByText('The Mayor is speaking…')).toBeNull();
+      // the model buttons are live only on an idle line
+      for (const model of within(screen.getByRole('group', { name: 'Model for this talk' })).getAllByRole('button')) expect(model).toBeEnabled();
+      expect(screen.getByText(text)).toBeInTheDocument();
+    });
+    And("the answer's row reads heard in the first account", rowHeard);
+    When('he taps {string}', async (_c, label: string) => {
+      await act(async () => screen.getByRole('button', { name: label }).click());
+    });
+    Then('{string} is being read aloud', async (_c, text: string) => {
+      await act(async () => speech!.advance(0));
+      expect(getSpeech().status).toBe('playing');
+      expect(speech!.waiting()).toContain(text);
+    });
   });
 });

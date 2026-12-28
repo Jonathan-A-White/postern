@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.225",
+    "date": "2026-12-28",
+    "story": "mw-mr4xgrw.139",
+    "kind": "fixed",
+    "text": "A download that never answers on a weak connection is now given up after 30 seconds, so it no longer holds back a new version of the app."
+  },
+  {
     "version": "0.8.224",
     "date": "2026-12-27",
     "story": "mw-ezd6y6w",

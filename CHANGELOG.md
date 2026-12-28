@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.225
+_2026-12-28_
+- Fixed: A download that never answers on a weak connection is now given up after 30 seconds, so it no longer holds back a new version of the app.
+
 ## 0.8.224
 _2026-12-27_
 - Fixed: Turning notifications on no longer waits for ever when your phone's notification service does not answer; it says so and you can try again.

@@ -41,6 +41,7 @@ import { settingsRepo } from './data/repositories';
 import type { Route } from './nav/route';
 import { saveLastRoute } from './nav/lastRoute';
 import { setVisibleInterval } from './ui/visibleInterval';
+import { NOT_SAVED, sayWriteFailed } from './ui/writeFailed';
 import { clearDbTrouble, getDbTrouble, onDbTrouble } from './data/dbTrouble';
 import { tidyWhenIdle } from './data/tidy';
 
@@ -195,6 +196,10 @@ export function App() {
   // tap made with no window, waits in IndexedDB until the app is unlocked and the Mayor's key is known.
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    // A Later that can be neither sent nor kept is gone, so it is said (mw-06ggew.155). `keep` never rejects, so one
+    // bad write does not stop drain before the others it has already taken off the phone.
+    const keep = (ringTxid: string, accountId: string) =>
+      settingsRepo.addPendingLater(ringTxid, accountId).catch(() => sayWriteFailed(false, NOT_SAVED, () => undefined, 'Your Later'));
     // `accountId` is the account the tap was taken in: what is not sent waits in its store, and nothing is sent once the
     // app has left it (mw-06ggew.132). Nothing is awaited between that check and the send, so it goes as that account.
     const putOff = async (ringTxid: string, accountId = getActiveAccount().id) => {
@@ -202,7 +207,7 @@ export function App() {
         if (!key || getActiveAccount().id !== accountId) throw new Error('locked');
         await sendCallLater(ringTxid);
       } catch {
-        await settingsRepo.addPendingLater(ringTxid, accountId);
+        await keep(ringTxid, accountId);
       }
     };
     const drain = async () => {
@@ -214,7 +219,7 @@ export function App() {
       const data = event.data as { type?: string; ring_txid?: string; account?: string } | undefined;
       if (data?.type !== 'later' || !data.ring_txid) return;
       // A ring of another account than the one on screen waits in that account's own store for its next open.
-      if (isOtherAccount(data.account)) void settingsRepo.addPendingLater(data.ring_txid, data.account);
+      if (isOtherAccount(data.account)) void keep(data.ring_txid, data.account);
       else void putOff(data.ring_txid);
     };
     navigator.serviceWorker.addEventListener('message', onMessage);

@@ -10,6 +10,7 @@
 import { accountsRepo } from '../data/repositories/accounts-repo';
 import { FIRST_ACCOUNT_ID } from '../data/db';
 import { scopeForAccount } from '../push/accountScope';
+import { toast } from '../ui/toastStore';
 import { apiFetch } from './apiAuth';
 import { onAccountRemoved } from './accounts';
 import { API_TIMEOUT_MS, ApiTimeoutError, withTimeout } from './timedFetch';
@@ -178,19 +179,50 @@ export async function isPushSubscribed(accountId: string = accountsRepo.activeNo
   }
 }
 
-/** Takes an account's push subscription down: the subscription is cancelled with the push service (which then answers its
- * backend's next push with 410, and the backend drops it, docs/api.md), and a push-only registration is dropped with it. */
-export async function unsubscribeFromPush(accountId: string): Promise<void> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-  const registration = await existingRegistrationFor(accountId);
-  if (!registration) return;
-  await (await registration.pushManager.getSubscription())?.unsubscribe();
-  if (accountId !== FIRST_ACCOUNT_ID) await registration.unregister();
+/** Cancels what the registration is subscribed to, tried once more where the browser refuses or does not answer: false when
+ * the subscription may still be there. */
+async function cancelSubscription(registration: ServiceWorkerRegistration): Promise<boolean> {
+  // A browser with no push at all has nothing to cancel.
+  const pushManager: PushManager | undefined = registration.pushManager;
+  if (!pushManager) return true;
+  for (let tries = 0; tries < 2; tries += 1) {
+    try {
+      const subscription = await serviceWithin(pushManager.getSubscription());
+      if (subscription) await serviceWithin(subscription.unsubscribe());
+      return true;
+    } catch {
+      // tried once more
+    }
+  }
+  return false;
 }
 
-// A removed account is no longer pushed to.
+/** Takes an account's push subscription down: the subscription is cancelled with the push service (which then answers its
+ * backend's next push with 410, and the backend drops it, docs/api.md), and a push-only registration is dropped with it,
+ * which drops its subscription too where the cancel did not. Each wait is limited; it rejects only where the subscription
+ * may still be there. */
+export async function unsubscribeFromPush(accountId: string): Promise<void> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  const registration = await workerWithin(existingRegistrationFor(accountId));
+  if (!registration) return;
+  const cancelled = await cancelSubscription(registration);
+  if (accountId !== FIRST_ACCOUNT_ID) {
+    try {
+      await workerWithin(registration.unregister());
+      return;
+    } catch {
+      // a registration left behind with nothing subscribed pushes nothing
+    }
+  }
+  if (!cancelled) throw new Error('The push subscription is still there.');
+}
+
+const STILL_NOTIFIED =
+  'The account is removed, but this phone could not turn off its notifications. Turn them off for Postern in the phone\'s settings.';
+
+// A removed account is no longer pushed to; where that could not be done, it is said. The removal does not wait for it.
 onAccountRemoved((id) => {
-  void unsubscribeFromPush(id).catch(() => undefined);
+  void unsubscribeFromPush(id).catch(() => toast(STILL_NOTIFIED, 'error', 10_000));
 });
 
 export async function rememberPushSubscribed(accountId?: string): Promise<void> {

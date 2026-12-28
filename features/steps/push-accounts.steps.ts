@@ -6,8 +6,10 @@ import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { PrivateKey, Utils } from '@bsv/sdk';
 import { accountDb, db } from '../../src/data/db';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../src/push/classOptions';
-import { addAccount, removeAccount, resetAccounts } from '../../src/services/accounts';
+import { addAccount, listAccounts, removeAccount, resetAccounts } from '../../src/services/accounts';
 import { subscribeToPush } from '../../src/services/push';
+import { API_TIMEOUT_MS } from '../../src/services/timedFetch';
+import { currentToasts, dismissAllToasts, subscribeToasts } from '../../src/ui/toastStore';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 import { installPushRegistrations, type FakeRegistration } from '../../tests/support/push-registrations';
 import { fakeWindowClient, loadWorker, type WorkerHarness } from '../../tests/support/sw-harness';
@@ -45,10 +47,38 @@ function installBackends() {
   );
 }
 
+const STILL_ON = 'The account is removed, but this phone could not turn off its notifications. Turn them off for Postern in the phone\'s settings.';
+const REFUSAL = 'AbortError: the push service said no';
+
+/** Every toast said since the scenario began, the ones already gone too. */
+const said = new Set<string>();
+subscribeToasts(() => currentToasts().forEach((toast) => said.add(toast.text)));
+
+/** Two accounts with notifications on: each registration and the subscription it holds. */
+async function bothNotified() {
+  installBackends();
+  await addAccount({ id: '2', name: 'Luke', backendUrl: LUKE });
+  await subscribeToPush({ publicKeyHex: PUBKEY, unlockedKey: MASTER, accountId: '1' });
+  await subscribeToPush({ publicKeyHex: PUBKEY, unlockedKey: MASTER, accountId: '2' });
+  const [own, lukes] = registrations;
+  return { own, lukes, ownSubscription: own.subscription!, subscription: lukes.subscription! };
+}
+
+type Notified = Awaited<ReturnType<typeof bothNotified>>;
+
+/** Lets what a settled promise still has to do be done. */
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
 const feature = await loadFeature('features/push-accounts.feature');
 
-describeFeature(feature, ({ BeforeEachScenario, Scenario }) => {
+describeFeature(feature, ({ BeforeEachScenario, AfterEachScenario, Scenario }) => {
+  AfterEachScenario(() => {
+    vi.useRealTimers();
+  });
+
   BeforeEachScenario(async () => {
+    dismissAllToasts();
+    said.clear();
     await resetAccounts();
     for (const id of ['1', '2']) await accountDb(id).settings.clear();
     await db.settings.clear();
@@ -129,6 +159,121 @@ describeFeature(feature, ({ BeforeEachScenario, Scenario }) => {
       expect(subscription.unsubscribe).toHaveBeenCalledOnce();
       expect(registrations).toHaveLength(1);
       expect(registrations[0].subscription).not.toBeNull();
+    });
+  });
+
+  Scenario('mw-06ggew.151 AC1: a refused unsubscribe is tried once more, and the removed account\'s registration is dropped all the same', ({ Given, When, Then }) => {
+    let phone: Notified;
+    Given('a second account with notifications on, whose unsubscribe the browser refuses', async () => {
+      phone = await bothNotified();
+      phone.subscription.unsubscribe.mockRejectedValue(new Error(REFUSAL));
+    });
+    When('the second account is removed', async () => {
+      await removeAccount('2');
+      await settled();
+    });
+    Then('the unsubscribe was tried twice, its registration is dropped and nothing is said', async () => {
+      await vi.waitFor(() => expect(phone.lukes.unregister).toHaveBeenCalled());
+      await settled();
+      expect(phone.subscription.unsubscribe).toHaveBeenCalledTimes(2);
+      expect(registrations).toEqual([phone.own]);
+      expect([...said]).toEqual([]);
+    });
+  });
+
+  Scenario('mw-06ggew.151 AC1: a subscription the phone cannot be rid of is said in plain words', ({ Given, When, Then, And }) => {
+    let phone: Notified;
+    Given('a second account with notifications on, whose unsubscribe and registration drop the browser refuses', async () => {
+      phone = await bothNotified();
+      phone.subscription.unsubscribe.mockRejectedValue(new Error(REFUSAL));
+      phone.lukes.unregister.mockRejectedValue(new Error(REFUSAL));
+    });
+    When('the second account is removed', async () => {
+      await removeAccount('2');
+    });
+    Then('the phone says it could not turn the notifications off, with none of the browser\'s words', async () => {
+      await vi.waitFor(() => expect([...said]).toEqual([STILL_ON]));
+      expect(currentToasts()[0].tone).toBe('error');
+    });
+    And('the account is off the list', async () => {
+      expect((await listAccounts()).map((account) => account.id)).toEqual(['1']);
+    });
+  });
+
+  Scenario('mw-06ggew.151 AC1: the first account has no registration to drop, so a refused unsubscribe is said', ({ Given, When, Then }) => {
+    let phone: Notified;
+    Given('two accounts with notifications on, where the browser refuses the first one\'s unsubscribe', async () => {
+      phone = await bothNotified();
+      phone.ownSubscription.unsubscribe.mockRejectedValue(new Error(REFUSAL));
+    });
+    When('the first account is removed', async () => {
+      await removeAccount('1');
+    });
+    Then('the phone says it could not turn the notifications off, and the app\'s own registration stays', async () => {
+      await vi.waitFor(() => expect([...said]).toEqual([STILL_ON]));
+      expect(phone.ownSubscription.unsubscribe).toHaveBeenCalledTimes(2);
+      expect(phone.own.unregister).not.toHaveBeenCalled();
+      expect(registrations).toContain(phone.own);
+    });
+  });
+
+  Scenario('mw-06ggew.151 AC2: removing an account with nothing refused says nothing', ({ Given, When, Then }) => {
+    let phone: Notified;
+    Given('a second account with notifications on and a browser that refuses nothing', async () => {
+      phone = await bothNotified();
+    });
+    When('the second account is removed', async () => {
+      await removeAccount('2');
+    });
+    Then('its registration is dropped and nothing is said', async () => {
+      await vi.waitFor(() => expect(phone.lukes.unregister).toHaveBeenCalled());
+      await settled();
+      expect(phone.subscription.unsubscribe).toHaveBeenCalledOnce();
+      expect([...said]).toEqual([]);
+    });
+  });
+
+  // The two that are never answered: the take-down's limits run on a clock the steps move (the database keeps its own).
+  const removeAndWaitOut = async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await removeAccount('2');
+    await vi.advanceTimersByTimeAsync(2 * API_TIMEOUT_MS);
+  };
+
+  Scenario('mw-06ggew.151 AC4: an unsubscribe that never answers is given up on, and the registration is dropped', ({ Given, When, Then }) => {
+    let phone: Notified;
+    Given('a second account with notifications on, whose unsubscribe is never answered', async () => {
+      phone = await bothNotified();
+      phone.subscription.unsubscribe.mockImplementation(() => new Promise(() => {}));
+    });
+    When('the second account is removed and the waits run out', removeAndWaitOut);
+    Then('its registration is dropped and nothing is said of it', () => {
+      expect(registrations).toEqual([phone.own]);
+      expect([...said]).toEqual([]);
+    });
+  });
+
+  Scenario('mw-06ggew.151 AC5: a getSubscription that never answers is given up on, and the registration is dropped', ({ Given, When, Then }) => {
+    let phone: Notified;
+    Given('a second account with notifications on, whose subscription is never answered for', async () => {
+      phone = await bothNotified();
+      phone.lukes.pushManager.getSubscription.mockImplementation(() => new Promise(() => {}));
+    });
+    When('the second account is removed and the waits run out', removeAndWaitOut);
+    Then('its registration is dropped and nothing is said of it', () => {
+      expect(registrations).toEqual([phone.own]);
+      expect([...said]).toEqual([]);
+    });
+  });
+
+  Scenario('mw-06ggew.151 sweep: a registration lookup that never answers is given up on, and it is said', ({ Given, When, Then }) => {
+    Given('a second account with notifications on, whose registrations are never listed', async () => {
+      await bothNotified();
+      vi.mocked(navigator.serviceWorker.getRegistrations).mockImplementation(() => new Promise(() => {}));
+    });
+    When('the second account is removed and the waits run out', removeAndWaitOut);
+    Then('the phone says it could not turn its notifications off', () => {
+      expect([...said]).toEqual([STILL_ON]);
     });
   });
 });

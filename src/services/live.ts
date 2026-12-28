@@ -26,7 +26,9 @@
 // off and the next goes on (mw-q6n8m0.15). While the backend is out of reach it is also asked every BACK_PROBE_MS whether it
 // answers again (a GET /api/challenge, a few bytes): the moment it does, whatever the loop still waits on from the outage (a
 // call that will never be answered, a back-off) is cut short and the stream is opened at once, so Live comes back within
-// seconds of the backend, as a reopen of the app brings it, not a minute or more later (mw-gq6.1570).
+// seconds of the backend, as a reopen of the app brings it, not a minute or more later (mw-gq6.1570). The wait for
+// /api/me, at the app's opening or inside the loop, and for the stream's own opening are cut short the same way, and
+// /api/me is asked again at once: an answer to the asking given up changes nothing, however late (mw-gq6.1573).
 import { useSyncExternalStore } from 'react';
 import { apiFetch } from './apiAuth';
 import { activeBackendUrl, getActiveAccount, onAccountLeaving } from './accounts';
@@ -97,8 +99,10 @@ let current: {
   accountId: string;
   abort: AbortController;
   interrupt?: AbortController;
-  /** When the loop began what it waits on now (opening the stream, a back-off, a sync), ms. */
+  /** When the loop began what it waits on now (/api/me, opening the stream, a back-off, a sync), ms. */
   waitingSince?: number;
+  /** Whether the loop is waiting for /api/me to answer. */
+  asking?: boolean;
 } | null = null;
 let lastForeground = 0;
 /** When this session last applied an events batch (ms), 0 before the first. */
@@ -113,11 +117,13 @@ let hiddenAt = 0;
 function setState(patch: Partial<LiveState>): void {
   state = { ...state, ...patch };
   for (const listener of listeners) listener();
-  watchChainWhileDown();
+  watchWhileDown();
 }
 
 /** The chain read that runs while the backend is out of reach, and the transactions it has read this session. */
 let chainWatch: AbortController | null = null;
+/** The probe that runs while the backend is out of reach, and while /api/me is waited for. */
+let probeWatch: AbortController | null = null;
 let chainSeen = new Set<string>();
 
 /** Whether the backend cannot be reached right now: the stream dropped, or it never came up. */
@@ -125,14 +131,23 @@ function backendOutOfReach(): boolean {
   return current !== null && (state.status === 'offline' || state.status === 'reconnecting');
 }
 
-/** Starts the chain read when the backend goes out of reach and stops it the moment the stream is back (or live stops). */
-function watchChainWhileDown(): void {
-  if (backendOutOfReach() && !chainWatch) {
-    const abort = new AbortController();
-    chainWatch = abort;
-    void pollChain(abort.signal);
-    void probeBackendWhileDown(abort.signal);
-  } else if (!backendOutOfReach() && chainWatch) {
+/** Starts the chain read when the backend goes out of reach and stops it the moment the stream is back (or live stops).
+ * The probe runs as long, and also while /api/me is waited for: one probe for both, so what it saw of the backend not
+ * answering is still known when the wait ends and the line reads offline (mw-gq6.1573). */
+function watchWhileDown(): void {
+  const down = backendOutOfReach();
+  const probing = down || current?.asking === true;
+  if (probing && !probeWatch) {
+    probeWatch = new AbortController();
+    void probeBackend(probeWatch.signal, !down); // a wait for /api/me is probed from its start: the backend may be back within seconds
+  } else if (!probing && probeWatch) {
+    probeWatch.abort();
+    probeWatch = null;
+  }
+  if (down && !chainWatch) {
+    chainWatch = new AbortController();
+    void pollChain(chainWatch.signal);
+  } else if (!down && chainWatch) {
     chainWatch.abort();
     chainWatch = null;
     if (state.chainLive) setState({ chainLive: false });
@@ -182,15 +197,16 @@ async function pollChain(signal: AbortSignal): Promise<void> {
   }
 }
 
-/** Asks the backend for a sign-in code every BACK_PROBE_MS while it is out of reach and the page is on screen. When it
+/** Asks the backend for a sign-in code every BACK_PROBE_MS while it is out of reach, or /api/me is waited for, and the
+ * page is on screen; `atOnce` sends the first asking without waiting. When it
  * answers after an asking it did not answer, what the loop began waiting on before that asking went out may be a call the
  * backend will never answer, or a back-off: it is cut short, as is a sync begun before then, and the stream is opened at
  * once (mw-gq6.1570). A backend that answers every asking (a standby host, a stream that fails for another reason, a
  * sync stuck on the phone's own storage) cuts nothing, so the loop's back-off and its own cut-offs hold as they were. */
-async function probeBackendWhileDown(signal: AbortSignal): Promise<void> {
+async function probeBackend(signal: AbortSignal, atOnce: boolean): Promise<void> {
   let wasDown = false;
-  for (;;) {
-    await sleep(BACK_PROBE_MS, signal);
+  for (let first = true; ; first = false) {
+    if (!(first && atOnce)) await sleep(BACK_PROBE_MS, signal);
     const session = current;
     if (signal.aborted || !session) return;
     if (typeof document !== 'undefined' && document.hidden) continue; // the return to the app asks for itself (onForeground)
@@ -240,6 +256,25 @@ function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | un
       () => {
         signal.removeEventListener('abort', stop);
         resolve(undefined);
+      },
+    );
+  });
+}
+
+/** Settles like `work`, or rejects as soon as `signal` aborts (the work goes on, and its late answer is nobody's). */
+function orAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+    void work.then(
+      (value) => {
+        signal.removeEventListener('abort', stop);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', stop);
+        reject(err);
       },
     );
   });
@@ -476,7 +511,8 @@ export function parseEventBlock(block: string): { event: string; data: string } 
 }
 
 async function listen(key: Uint8Array, signal: AbortSignal): Promise<void> {
-  const response = await apiFetch('/events', { headers: { Accept: 'text/event-stream' }, signal }, { unlockedKey: key });
+  // The sign-in code the stream is opened with takes no signal, so the whole opening is cut with it (mw-gq6.1573).
+  const response = await orAborted(apiFetch('/events', { headers: { Accept: 'text/event-stream' }, signal }, { unlockedKey: key }), signal);
   if (!response.ok || !response.body) throw new Error(`The event stream answered ${response.status}.`);
   signal.throwIfAborted(); // answered as the session ended: the line is not this one's to say Live
   const recovered = state.status === 'reconnecting' || state.status === 'offline';
@@ -552,36 +588,61 @@ async function run(key: Uint8Array, signal: AbortSignal): Promise<void> {
   // stream and no direct road, so every turn of the loop asks again: a backend that did not answer
   // when the app opened is found the moment it does, not at the next restart (mw-gq6.276).
   let known = false;
-  /** Asks /api/me; false when the key holds no licence or live was stopped, and the loop must stop. */
-  const learnMe = async (): Promise<boolean> => {
+  /** Asks /api/me. 'stop' when the key holds no licence or live was stopped, and the loop must stop; 'cut' when the
+   * wait was cut short through `wake`: what that asking answers later is nobody's (mw-gq6.1573). */
+  const learnMe = async (wake: AbortSignal): Promise<'asked' | 'cut' | 'stop'> => {
+    if (session) {
+      session.waitingSince = Date.now();
+      session.asking = true;
+      watchWhileDown();
+    }
     try {
-      me = await fetchMe({ key });
-      known = true;
-    } catch (err) {
-      if (signal.aborted) return false;
-      if (err instanceof NoLicenceError) {
-        setState({ status: 'unlicensed', me: null, error: err.message });
-        return false;
+      try {
+        me = await orAborted(fetchMe({ key }), wake);
+        known = true;
+      } catch (err) {
+        if (signal.aborted) return 'stop';
+        if (wake.aborted) return 'cut';
+        if (err instanceof NoLicenceError) {
+          setState({ status: 'unlicensed', me: null, error: err.message });
+          return 'stop';
+        }
+        setState({ status: 'offline', reached: false, error: err instanceof Error ? err.message : String(err) });
       }
-      setState({ status: 'offline', reached: false, error: err instanceof Error ? err.message : String(err) });
+      // What follows waits on the phone's own storage, not on the backend: a probe has nothing to cut.
+      if (session) session.waitingSince = undefined;
+      if (signal.aborted) return 'stop';
+      let keys: Awaited<ReturnType<typeof reconcileMayorKey>>;
+      try {
+        keys = await withinSyncLimit(reconcileMayorKey(me.mayor, session?.accountId));
+      } catch {
+        if (signal.aborted) return 'stop';
+        // The pinned key could not be read: asked again on the next turn of the loop, as an unanswered /api/me is.
+        known = false;
+        me = LEGACY;
+        setState({ status: 'offline', error: SYNC_CUT_OFF });
+        return 'asked';
+      }
+      if (signal.aborted) return 'stop';
+      setState({ me, mayorKey: keys.pinned, offeredMayorKey: keys.offered });
+      return 'asked';
+    } finally {
+      // Only now: a failed asking has set the line offline above, so the same probe goes on.
+      if (session) session.asking = false;
+      watchWhileDown();
     }
-    if (signal.aborted) return false;
-    let keys: Awaited<ReturnType<typeof reconcileMayorKey>>;
-    try {
-      keys = await withinSyncLimit(reconcileMayorKey(me.mayor, session?.accountId));
-    } catch {
-      if (signal.aborted) return false;
-      // The pinned key could not be read: asked again on the next turn of the loop, as an unanswered /api/me is.
-      known = false;
-      me = LEGACY;
-      setState({ status: 'offline', error: SYNC_CUT_OFF });
-      return true;
-    }
-    if (signal.aborted) return false;
-    setState({ me, mayorKey: keys.pinned, offeredMayorKey: keys.offered });
-    return true;
   };
-  if (!(await learnMe())) return;
+  /** A signal aborted by the session's end, or by whatever cuts short what the loop waits on now. */
+  const newWake = (): { wake: AbortSignal; interrupt: AbortController } => {
+    // Aborted to cut a stream, a back-off or a wait for /api/me short (a return to the app, the backend answering again).
+    const interrupt = new AbortController();
+    if (session) session.interrupt = interrupt;
+    return { wake: AbortSignal.any([signal, interrupt.signal]), interrupt };
+  };
+  // Asked again at once after a cut.
+  let first = await learnMe(newWake().wake);
+  while (first === 'cut') first = await learnMe(newWake().wake);
+  if (first === 'stop') return;
   await syncAll(key, { messages: true, view: 'start' });
 
   let backoff = 1000;
@@ -589,11 +650,15 @@ async function run(key: Uint8Array, signal: AbortSignal): Promise<void> {
   // next reconnect failing as well, is the backend really unreachable.
   let recoverySyncFailed = false;
   while (!signal.aborted) {
-    // Aborted to cut a stream or a backoff short when the app returns to the foreground.
-    const interrupt = new AbortController();
-    if (session) session.interrupt = interrupt;
-    const wake = AbortSignal.any([signal, interrupt.signal]);
-    if (!known && !(await learnMe())) return;
+    const { wake, interrupt } = newWake();
+    if (!known) {
+      const asked = await learnMe(wake);
+      if (asked === 'stop') return;
+      if (asked === 'cut') {
+        backoff = 1000;
+        continue;
+      }
+    }
     if (me.features.includes('events')) {
       const opened = Date.now();
       if (session) session.waitingSince = opened;

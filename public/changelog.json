@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.234",
+    "date": "2026-12-28",
+    "story": "mw-06ggew.157",
+    "kind": "fixed",
+    "text": "what you say just before leaving a screen is no longer lost when the words come back late."
+  },
+  {
     "version": "0.8.233",
     "date": "2026-12-28",
     "story": "mw-06ggew.154",

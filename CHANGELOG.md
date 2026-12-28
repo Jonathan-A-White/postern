@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.234
+_2026-12-28_
+- Fixed: what you say just before leaving a screen is no longer lost when the words come back late.
+
 ## 0.8.233
 _2026-12-28_
 - Fixed: When your phone cannot save something you tapped or sent, the app now says it was not saved instead of showing a technical message.

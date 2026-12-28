@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.230",
+    "date": "2026-12-28",
+    "story": "mw-06ggew.101",
+    "kind": "fixed",
+    "text": "If switching account fails, the Talk line no longer says the Mayor is speaking when nothing is playing."
+  },
+  {
     "version": "0.8.229",
     "date": "2026-12-28",
     "story": "mw-gq6.1573",

@@ -7,9 +7,10 @@
 import '@testing-library/react/dont-cleanup-after-each';
 import { render, screen, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, expect, vi } from 'vitest';
+import { afterAll, expect, vi, type MockInstance } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
 import { KeyVault } from '../../src/key';
+import { forgetIssuerWork } from '../../src/key/issuerWork';
 import { db } from '../../src/data/db';
 import { vaultRepo } from '../../src/data/repositories';
 import { createMnemonic, deriveMasterKey, publicKeyHexFromMasterKey } from '../../src/services/vault';
@@ -32,6 +33,7 @@ async function freshScreen() {
   removeMockAuthenticator();
   await db.vault.clear();
   lock();
+  forgetIssuerWork();
 }
 
 /** A promise the step resolves, to hold a piece of work half done. */
@@ -769,6 +771,139 @@ describeFeature(feature, ({ Scenario }) => {
     });
 
     And('"Unlock" and the phrase box are still live, with the second phrase in the box', liveWithThePhrase);
+  });
+
+  Scenario('mw-06ggew.152 AC1: "Restore" still working stays disabled when the Key screen is opened again', ({ Given, When, Then, And }) => {
+    const held = gate();
+    let save: ReturnType<typeof holdSave>;
+    let passkey: MockAuthenticator;
+
+    Given('the restore screen holds a recovery phrase on a fingerprint phone, and the save is held', async () => {
+      await freshScreen();
+      passkey = installMockAuthenticator({ prfSupported: true });
+      await openRestore(createMnemonic());
+      save = holdSave(held.passed);
+    });
+
+    When('"Restore" is tapped, and the Key screen is left and opened again on the restore screen', async () => {
+      await userEvent.click(button('Restore'));
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      cleanup();
+      render(<KeyVault />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Restore from a phrase' }));
+    });
+
+    Then('"Restore" and the phrase box are disabled, after one save and one passkey', () => {
+      expect(button('Restore')).toBeDisabled();
+      expect(phraseBox()).toBeDisabled();
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(passkey.create).toHaveBeenCalledTimes(1);
+    });
+
+    And('once the save is let go they are live again, still after one save and one passkey', async () => {
+      held.open();
+      await waitFor(() => expect(button('Restore')).toBeEnabled());
+      expect(phraseBox()).toBeEnabled();
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(passkey.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  Scenario(
+    'mw-06ggew.152 AC2: "I\'ve written it down" still working leaves no second key work when the Key screen is opened again',
+    ({ Given, When, Then, And }) => {
+      const held = gate();
+      let save: ReturnType<typeof holdSave>;
+      let passkey: MockAuthenticator;
+
+      Given('a new key is shown on a fingerprint phone, and the save is held', async () => {
+        await freshScreen();
+        passkey = installMockAuthenticator({ prfSupported: true });
+        await openReveal();
+        save = holdSave(held.passed);
+      });
+
+      When('"I\'ve written it down" is tapped, and the Key screen is left and opened again', async () => {
+        await userEvent.click(button("I've written it down"));
+        await waitFor(() => expect(save).toHaveBeenCalled());
+        cleanup();
+        render(<KeyVault />);
+        await screen.findByRole('button', { name: 'Generate a new key' });
+      });
+
+      Then('"I\'ve written it down" on a newly generated key is disabled', async () => {
+        await userEvent.click(button('Generate a new key'));
+        await screen.findAllByTestId('mnemonic-word');
+        expect(button("I've written it down")).toBeDisabled();
+      });
+
+      And('"Restore" and the phrase box are disabled too, after one save and one passkey', async () => {
+        cleanup();
+        render(<KeyVault />);
+        await userEvent.click(await screen.findByRole('button', { name: 'Restore from a phrase' }));
+        expect(button('Restore')).toBeDisabled();
+        expect(phraseBox()).toBeDisabled();
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(passkey.create).toHaveBeenCalledTimes(1);
+      });
+
+      And('once the save is let go "Restore" and the phrase box are live again', async () => {
+        held.open();
+        await waitFor(() => expect(button('Restore')).toBeEnabled());
+        expect(phraseBox()).toBeEnabled();
+        expect(save).toHaveBeenCalledTimes(1);
+      });
+    },
+  );
+
+  /** Stores a new key, then opens the screen again with the key still unlocked. */
+  const storeNewKey = async () => {
+    await openReveal();
+    await userEvent.click(button("I've written it down"));
+    await screen.findByText('Key unlocked');
+  };
+  const reopenUnlocked = async () => {
+    cleanup();
+    render(<KeyVault />);
+    await screen.findByText('Key unlocked');
+  };
+
+  Scenario('mw-06ggew.152 AC3: the unlocked Key screen says why the fingerprint was not used when it is opened again', ({ Given, When, Then }) => {
+    Given('a key was stored on a phone with no passkey support', async () => {
+      await freshScreen();
+      await storeNewKey();
+    });
+
+    When('the Key screen is left and opened again while the key is unlocked', reopenUnlocked);
+
+    Then('the unlocked Key screen says fingerprint unlock was not used', async () => {
+      expect(
+        await screen.findByText(/fingerprint unlock was not used: fingerprint unlock is not available/i),
+      ).toBeInTheDocument();
+    });
+  });
+
+  Scenario('mw-06ggew.152 AC4: a key kept by the fingerprint shows no line about the fingerprint not being used', ({ Given, When, Then }) => {
+    let read: MockInstance<typeof vaultRepo.get>;
+
+    Given('a key was stored on a fingerprint phone', async () => {
+      await freshScreen();
+      installMockAuthenticator({ prfSupported: true });
+      await storeNewKey();
+    });
+
+    When('the Key screen is left and opened again while the key is unlocked', async () => {
+      read = vi.spyOn(vaultRepo, 'get');
+      await reopenUnlocked();
+    });
+
+    Then('the unlocked Key screen has no line about fingerprint unlock not being used', async () => {
+      // Every read of the row the screen made has answered, so the line would be on screen by now.
+      await act(async () => {
+        await Promise.all(read.mock.results.map((result) => result.value));
+      });
+      expect(screen.queryByText(/fingerprint unlock was not used/i)).not.toBeInTheDocument();
+    });
   });
 });
 

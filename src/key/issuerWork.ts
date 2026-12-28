@@ -1,7 +1,8 @@
 // src/key/issuerWork.ts — the writes this page load has started from the Key screen, by the unlocked key:
 // issues and revokes (mw-06ggew.109), the self-mint and the API only marks (mw-06ggew.123). Kept outside
 // KeyVault and IssueLicences, which are unmounted when he leaves the Key screen: coming back, the screen must
-// still know that a write is in flight, or a second spend is confirmed and pays twice.
+// still know that a write is in flight, or a second spend is confirmed and pays twice. The same for the key
+// work (storing or unlocking the key), before there is a key to file it under (mw-06ggew.152).
 import { useCallback, useSyncExternalStore } from 'react';
 import type { IssuedLicence } from '../chain';
 
@@ -42,9 +43,29 @@ const listeners = new Set<() => void>();
 
 export const issuerWorkOf = (issuer: string): IssuerWork => works.get(issuer) ?? IDLE;
 
+function tell(): void {
+  for (const listener of listeners) listener();
+}
+
 function change(issuer: string, to: Partial<IssuerWork>): void {
   works.set(issuer, { ...issuerWorkOf(issuer), ...to });
-  for (const listener of listeners) listener();
+  tell();
+}
+
+/** One slow piece of key work at a time: storing the key (which asks the phone for a new passkey) or unlocking it. */
+let keyWork = false;
+
+/** False when key work is already in flight: the caller must not start another. */
+export function beginKeyWork(): boolean {
+  if (keyWork) return false;
+  keyWork = true;
+  tell();
+  return true;
+}
+
+export function endKeyWork(): void {
+  keyWork = false;
+  tell();
 }
 
 /** False when an issue is already in flight: the caller must not start another. */
@@ -113,6 +134,7 @@ export function endMark(issuer: string, holder: string, apiOnly?: boolean): void
 /** For tests: a new page load remembers nothing. */
 export function forgetIssuerWork(): void {
   works.clear();
+  keyWork = false;
 }
 
 function subscribe(listener: () => void): () => void {
@@ -125,4 +147,10 @@ function subscribe(listener: () => void): () => void {
 export function useIssuerWork(issuer: string): IssuerWork {
   const snapshot = useCallback(() => issuerWorkOf(issuer), [issuer]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+const keyWorkNow = (): boolean => keyWork;
+
+export function useKeyWork(): boolean {
+  return useSyncExternalStore(subscribe, keyWorkNow, keyWorkNow);
 }

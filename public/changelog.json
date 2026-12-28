@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.229",
+    "date": "2026-12-28",
+    "story": "mw-gq6.1573",
+    "kind": "fixed",
+    "text": "Opened during an outage, Postern is Live again within seconds of the backend coming back."
+  },
+  {
     "version": "0.8.228",
     "date": "2026-12-28",
     "story": "mw-06ggew.152",

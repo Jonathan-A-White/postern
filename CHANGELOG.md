@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.229
+_2026-12-28_
+- Fixed: Opened during an outage, Postern is Live again within seconds of the backend coming back.
+
 ## 0.8.228
 _2026-12-28_
 - Fixed: the Key screen stays greyed while it is still working if you leave and come back, and it now keeps saying why your fingerprint was not used.

@@ -14,6 +14,9 @@ test.use({ serviceWorkers: 'block', viewport: sized({ width: 390, height: 844 })
 
 const BEAD = 'mw-2rbm.6';
 const NO_BACKEND_SEQ = Number.MAX_SAFE_INTEGER;
+/** The page's clock, and what the sent messages are stamped from: a fixed daytime moment, in the host's own zone. A
+ * message of another day reads with its weekday first, which the patterns below do not allow (mw-06ggew.100). */
+const NOW = new Date(2026, 8, 30, 12, 0);
 
 interface SentRow {
   txid: string;
@@ -65,7 +68,8 @@ test('a message sent on chain says it is not yet received until the backend has 
   const mnemonic = createMnemonic();
   const master = await deriveMasterKey(mnemonic);
   const governor = PrivateKey.fromHex(Buffer.from(master).toString('hex'));
-  await stubBackend(page, governor);
+  await page.clock.setFixedTime(NOW);
+  await stubBackend(page, governor, undefined, { now: NOW.getTime() });
   await seedVault(page, mnemonic);
 
   await page.goto('/');
@@ -73,7 +77,7 @@ test('a message sent on chain says it is not yet received until the backend has 
   await page.getByRole('button', { name: 'Unlock' }).click();
   await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
 
-  const now = Math.floor(Date.now() / 1000);
+  const now = Math.floor(NOW.getTime() / 1000);
   const text = (words: string) => encodeThreadedMessage({ thread: { bead: BEAD }, text: words });
   await keepSent(page, publicKeyHexFromMasterKey(master), [
     { txid: 'a'.repeat(64), seq: NO_BACKEND_SEQ, text: text('Sent while offline, not seen by the backend'), ts: now - 300 },

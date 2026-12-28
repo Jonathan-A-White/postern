@@ -98,6 +98,8 @@ export interface StubExtras {
   otherChannels?: boolean;
   /** A whole view served in place of the fixture's (mw-ev7oyy.43: tests/support/live-shape-view.ts); `needs` and `beads` are added to it. */
   view?: View;
+  /** The moment (ms) the view and the records are stamped from, for a spec that fixes the page's clock; the real clock's unless given (mw-06ggew.100). */
+  now?: number;
 }
 
 export async function stubBackend(
@@ -107,7 +109,7 @@ export async function stubBackend(
   extras: StubExtras = {},
 ): Promise<{ posted: string[] }> {
   const governorPub = governor.toPublicKey().toString();
-  const now = Date.now();
+  const now = extras.now ?? Date.now();
   const view = await sealDocument(JSON.stringify(withNeeds(extras.view ?? fixtureView(now), extras.needs, extras.beads)), MAYOR.toHex(), governorPub);
   let voiceAttachment: { hash: string; size: number; mime: string; name?: string } | undefined;
   let voiceCiphertext: Uint8Array | undefined;

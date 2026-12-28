@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.228",
+    "date": "2026-12-28",
+    "story": "mw-06ggew.152",
+    "kind": "fixed",
+    "text": "the Key screen stays greyed while it is still working if you leave and come back, and it now keeps saying why your fingerprint was not used."
+  },
+  {
     "version": "0.8.227",
     "date": "2026-12-28",
     "story": "mw-06ggew.151",

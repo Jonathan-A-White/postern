@@ -3,6 +3,7 @@
 // value (the phone's own zone) and the UTC time a todo_edit carries, and the order 'Sort by due' gives. A card's face says its
 // due date in words (dueWords, mw-ev7oyy.15) and a card due within DUE_SOON_MS floats up its list (lists.ts orderCards); dueDays and
 // dayKey say which calendar day a card is due and which day it is (mw-ev7oyy.16).
+import { localDay } from 'pwa-kit/day';
 import type { TodoCard } from './lists';
 
 const DAY_MS = 86_400_000;
@@ -29,8 +30,7 @@ function daysFrom(now: number, at: Date): number {
 
 /** The calendar day of `now` in the phone's zone, as '2026-10-13': the day a card was tapped into Today (lists.ts pickCards). */
 export function dayKey(now: number): string {
-  const at = new Date(now);
-  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+  return localDay(now);
 }
 
 /** The whole calendar days from today to the day a card is due, in the phone's zone: 0 for any hour today, negative once overdue. Undefined when `due` is no time. */

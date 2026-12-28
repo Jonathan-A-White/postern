@@ -1,11 +1,13 @@
 // src/services/speech.ts — mw-tfne4.6's Play control: reads a message or question aloud with the phone's own
 // speechSynthesis. The engine (sentence queue, Pause/Resume/Restart/Stop that keep the place, the language and voice of
-// each utterance) is voice-kit's packages/speech (mw-m7v5kc.2); this file is what is Postern's own: the Talk line's key and
-// a bead id said as its title. Nothing here reaches the network — the text is only ever spoken locally.
+// each utterance) is voice-kit's packages/speech (mw-m7v5kc.2); this file is what is Postern's own: the Talk line's key,
+// a bead id said as its title and a range said with 'to' (spokenRange.ts). Nothing here reaches the network — the text is
+// only ever spoken locally.
 import { useSyncExternalStore } from 'react';
 import { isSupported, speak as speakAloud, stop, type SpeakOptions as KitSpeakOptions } from 'voice-kit/speech';
 import { BEAD_ID, WORD_CHAR } from '../markdown/beadLinks';
 import { getActiveAccount, onAccountChange, onAccountLeaving } from './accounts';
+import { sayRanges } from './spokenRange';
 
 export {
   getSpeech,
@@ -28,7 +30,8 @@ export {
 // What is spoken is not what is shown (mw-gq6.223): a bead id reads aloud letter by letter
 // and a bare URL is noise on a train, so both are changed before speaking; the screen keeps
 // its chips. A bead id is spoken as its title's short form when a lookup knows the title
-// (mw-gq6.224) and is dropped when it does not. A text with neither is returned as it came.
+// (mw-gq6.224) and is dropped when it does not. The dash of a range is said as 'to', or the
+// voice says 'minus' (mw-uwh2gc9). A text with none of these is returned as it came.
 const URL_RE = /https?:\/\/[^\s<>()[\]]+/g;
 
 /** Bead id -> full title, as a plain object or a Map. */
@@ -63,8 +66,9 @@ export function speechText(text: string, titles?: TitleLookup): string {
     changed = true;
     return /[.,;:!?]+$/.exec(match)?.[0] ?? '';
   });
-  if (!changed) return text;
-  return out
+  if (!changed) return sayRanges(text);
+  // Ranges after the ids, so one in a bead's title is said too.
+  return sayRanges(out)
     .replace(/[([{][ \t]*[)\]}]/g, '') // brackets left empty
     .replace(/,[ \t]*(?:,[ \t]*)+/g, ', ') // 'a, , b' from two ids in a row
     .replace(/([:;(])[ \t]*,[ \t]*/g, '$1 ') // 'Running: , x' from a dropped first id
@@ -148,7 +152,7 @@ onAccountChange(() => {
   if (getActiveAccount().id !== readFor) stop();
 });
 
-/** Cancels any speech, then speaks `text` in the phone's language, its bead ids and links changed into what is said. A voice that fails shows under `options.key` (useSpeechFailure). */
+/** Cancels any speech, then speaks `text` in the phone's language, its bead ids, links and ranges changed into what is said. A voice that fails shows under `options.key` (useSpeechFailure). */
 export function speak(text: string, options: SpeakOptions = {}): void {
   const { titles, ...rest } = options;
   startedKey = rest.key ?? null;

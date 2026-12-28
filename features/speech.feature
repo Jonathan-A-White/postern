@@ -16,3 +16,10 @@ Feature: Read aloud only where the phone can speak, stopping when the screen is 
     And a Needs card asks "Release the held story?" with options "A: Release it" and "B: Hold", recommending "A: Release it"
     When he taps "Read aloud"
     Then the phone says the question, then "The Mayor recommends Release it.", then "A, Release it. B, Hold."
+
+  Scenario: mw-uwh2gc9: a range is read aloud with "to" while the card keeps its hyphen
+    Given the phone supports speech synthesis
+    And a Needs card says "Read Acts 2:29-36, it takes 5-10 minutes."
+    When he taps "Read aloud"
+    Then the phone's words include "Read Acts 2:29 to 36, it takes 5 to 10 minutes."
+    And the card still shows "Read Acts 2:29-36, it takes 5-10 minutes."

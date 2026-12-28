@@ -193,6 +193,16 @@ describe('speechText: what is spoken is not what is shown', () => {
     speak('Landed mw-nqur1n.4, mw-gq6.222.');
     expect(log[0].text).toBe('Landed.');
   });
+
+  it('speak() says a range with "to", not with its hyphen (mw-uwh2gc9)', () => {
+    const { log } = installSynthesis();
+    speak('Read Acts 2:29-36 for mw-gq6.222.');
+    expect(log[0].text).toBe('Read Acts 2:29 to 36 for.');
+  });
+
+  it("says a range in a bead's title with \"to\" (mw-uwh2gc9)", () => {
+    expect(speechText('Next: mw-gq6.222', { 'mw-gq6.222': 'Read Acts 2:29-36' })).toBe('Next: Read Acts 2:29 to 36');
+  });
 });
 
 describe('speechText with a lookup: a bead id is spoken as its title (mw-gq6.224)', () => {

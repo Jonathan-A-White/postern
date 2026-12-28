@@ -36,7 +36,17 @@ onAccountChange(emit);
 // An account taken off the list keeps no key in memory.
 onAccountRemoved((id) => {
   sessions.delete(id);
+  refused.delete(id);
 });
+
+/** What he is told when the phone would not forget the kept key at Lock (mw-06ggew.146). */
+export const LOCK_NOT_FORGOTTEN = 'Locked here, but this phone could not forget the key. Opening the app again today may not ask for your fingerprint.';
+
+/** The accounts whose last Lock the phone would not write, until they unlock or a Lock is written. In memory only. The
+ * Lock screen is gone as soon as the key drops, so the door says it from here (mw-06ggew.150). */
+const refused = new Set<string>();
+
+export const lockRefused = (): boolean => refused.has(activeId());
 
 /** Called whenever the key is set or dropped, for the app to re-render. */
 export function onKeyChange(listener: () => void): () => void {
@@ -53,6 +63,7 @@ export function setKey(key: Uint8Array, expiresAt: number = Date.now() + SESSION
  * whichever is active when the wrapping finishes (mw-9rp4hu.5). */
 export function setKeyFor(accountId: string, key: Uint8Array, expiresAt: number = Date.now() + SESSION_MS): void {
   sessions.set(accountId, { key, expiresAt });
+  refused.delete(accountId);
   void persistSession(key, expiresAt, accountId);
   emit();
 }
@@ -76,11 +87,18 @@ export function sessionExpiresAt(): number | null {
 }
 
 /** Ends the session here, at once, and on disk: the next use asks for the fingerprint. Resolves false when the phone
- * would not forget the kept key (session.ts clearSession), so the screen can say so. */
+ * would not forget the kept key (session.ts clearSession), which `lockRefused` then holds for the screens. */
 export function lock(): Promise<boolean> {
   const id = activeId();
   const had = sessions.delete(id);
-  const gone = clearSession(id);
+  const gone = clearSession(id).then((written) => {
+    const was = refused.has(id);
+    // An unlock made while the phone was answering has the last word.
+    if (written) refused.delete(id);
+    else if (!sessions.has(id)) refused.add(id);
+    if (refused.has(id) !== was) emit();
+    return written;
+  });
   if (had) emit();
   return gone;
 }
@@ -92,6 +110,7 @@ export async function resumeSession(): Promise<boolean> {
   const restored = await restoreSession(Date.now(), id);
   if (!restored) return false;
   sessions.set(id, { key: restored.key, expiresAt: restored.expiresAt });
+  refused.delete(id);
   emit();
   return true;
 }

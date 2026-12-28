@@ -11,7 +11,7 @@ import { splitArchive } from '../model/cardArchive';
 import { useNow } from '../ui/useNow';
 import { decodeBeadDetail, decodeView, type BeadComment, type BeadDetail } from '../model/view';
 import { indexView, type ViewIndex } from '../model/tree';
-import { getKey, onKeyChange } from '../services/keySession';
+import { getKey, onKeyChange, lockRefused } from '../services/keySession';
 import { fetchBeadDetail } from '../services/beads';
 import { threadKey } from '../services/threads';
 import { getLiveState, useLive, type LiveState } from '../services/live';
@@ -40,6 +40,11 @@ export function useLiveQuery<T>(query: () => Promise<T>, deps: unknown[], initia
 /** The unlocked key, re-rendering when it is set, dropped or lapses. */
 export function useUnlockedKey(): Uint8Array | null {
   return useSyncExternalStore(onKeyChange, getKey, getKey);
+}
+
+/** True while the last Lock is one the phone would not write (src/services/keySession.ts). */
+export function useLockRefused(): boolean {
+  return useSyncExternalStore(onKeyChange, lockRefused, lockRefused);
 }
 
 export interface ViewState {

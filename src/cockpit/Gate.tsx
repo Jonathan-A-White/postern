@@ -150,10 +150,14 @@ export function Unlock({ vault, earlier }: { vault: VaultRow; earlier?: string }
           </Button>
         </form>
       )}
-      {(error ?? earlier) && (
-        <p role="alert" className="text-[13.5px] text-danger">
-          {error ?? earlier}
-        </p>
+      {/* `earlier` stays beside a failed try: it is true until an unlock (mw-06ggew.150). */}
+      {[error, earlier].map(
+        (line, at) =>
+          line && (
+            <p key={at} role="alert" className="text-[13.5px] text-danger">
+              {line}
+            </p>
+          ),
       )}
       <p className="text-[12.5px] text-faint">Stays unlocked on this phone for a day, or until you lock it.</p>
       <a href={formatRoute({ view: 'key' })} className="text-[13px] text-muted underline underline-offset-2">

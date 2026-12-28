@@ -1,20 +1,30 @@
-// features/steps/lock-refused.steps.tsx — runs features/lock-refused.feature (mw-06ggew.146): the real Me screen over
-// the real session store (fake-indexeddb). The phone that refuses the delete is one whose session store still reads
-// but rejects every delete, as a full or failing disk does, so the wrapped key stays where it was.
+// features/steps/lock-refused.steps.tsx — runs features/lock-refused.feature (mw-06ggew.146, mw-06ggew.150): the real
+// Me screen, and the whole <App /> with its door, over the real session store (fake-indexeddb). The phone that refuses
+// the delete is one whose session store still reads but rejects every delete, as a full or failing disk does, so the
+// wrapped key stays where it was.
 import '@testing-library/react/dont-cleanup-after-each';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, expect, vi } from 'vitest';
 import { loadFeature, describeFeature } from '@amiceli/vitest-cucumber';
+import { App } from '../../src/App';
 import { MeScreen } from '../../src/cockpit/MeScreen';
 import { db } from '../../src/data/db';
-import { sessionRepo } from '../../src/data/repositories';
+import { sessionRepo, vaultRepo } from '../../src/data/repositories';
 import { lock, setKey } from '../../src/services/keySession';
+import { stopLive } from '../../src/services/live';
+import { createMnemonic, deriveAesKeyFromPhrase, deriveMasterKey, publicKeyHexFromMasterKey, wrapKey } from '../../src/services/vault';
 import { currentToasts, dismissAllToasts } from '../../src/ui/toastStore';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 
 const KEY = new Uint8Array(32).fill(7);
 const SAID = 'Locked here, but this phone could not forget the key. Opening the app again today may not ask for your fingerprint.';
 const REFUSAL = 'QuotaExceededError: the disk is full';
+
+// His key behind a recovery phrase, as a phone with no passkey PRF keeps it: the door unlocks it for real.
+const PHRASE = createMnemonic();
+const SALT = new Uint8Array(16).fill(3);
+const MASTER = await deriveMasterKey(PHRASE);
+const WRAPPED = await wrapKey(MASTER, await deriveAesKeyFromPhrase(PHRASE, SALT));
 
 const feature = await loadFeature('features/lock-refused.feature');
 
@@ -56,14 +66,52 @@ async function tapLockAndSeeItDeleted(): Promise<void> {
 
 const state = () => within(screen.getByRole('region', { name: 'Key' }));
 
+/** The whole app on Me, unlocked, on a phone that refuses the delete: Lock now swaps the screen for the door. */
+async function openAppRefusing(): Promise<void> {
+  await unlock();
+  refuseDeletes();
+  window.history.pushState({}, '', '/?v=me');
+  render(<App />);
+  await screen.findByRole('button', { name: 'Lock now' });
+}
+
+/** setTimeout is faked from here, so a toast's ten seconds can be made to pass; it still moves with the real clock. */
+async function tapLockInApp(): Promise<void> {
+  if (!vi.isFakeTimers()) vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  fireEvent.click(await screen.findByRole('button', { name: 'Lock now' }));
+  await screen.findByLabelText('Recovery phrase');
+  await settle();
+}
+
+async function typeAtTheDoor(words: string): Promise<void> {
+  fireEvent.change(screen.getByLabelText('Recovery phrase'), { target: { value: words } });
+  fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+  await settle();
+}
+
+const alerts = () => screen.queryAllByRole('alert').map((alert) => alert.textContent);
+
+/** The line is on the door, once, and nothing else says it. */
+function doorSaysIt(): void {
+  expect(screen.getByLabelText('Recovery phrase')).toBeInTheDocument();
+  expect(alerts()).toEqual([SAID]);
+  expect(screen.getAllByText(SAID)).toHaveLength(1);
+  expect(currentToasts()).toEqual([]);
+  expect(document.body).not.toHaveTextContent(/QuotaExceededError|disk is full/);
+}
+
 async function fresh(): Promise<void> {
   cleanup();
+  stopLive();
+  vi.useRealTimers();
   refusal = undefined;
   vi.restoreAllMocks();
   lock();
   await settle();
   dismissAllToasts();
-  await db.session.clear();
+  window.history.pushState({}, '', '/');
+  await Promise.all([db.session.clear(), db.vault.clear(), db.settings.clear()]);
+  await vaultRepo.save({ mode: 'phrase', ciphertext: WRAPPED.ciphertext, iv: WRAPPED.iv, salt: SALT, publicKeyHex: publicKeyHexFromMasterKey(MASTER) });
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string | URL | Request) => (isChallengeRequest(String(url)) ? challengeResponse() : new Response('404 page not found', { status: 404 }))),
@@ -126,7 +174,7 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     And('no alert and no toast is shown', nothingSaid);
   });
 
-  Scenario('mw-06ggew.146: once the Me screen is gone, a toast says it', ({ Given, When, Then }) => {
+  Scenario('mw-06ggew.146: once the Me screen is gone, no toast says it and the line is held', ({ Given, When, Then }) => {
     Given('the Me screen is open, unlocked, on a phone that refuses to delete the kept key', () => open(true));
     // As the app does (src/App.tsx): with no key the Me screen gives way to the door, before the phone has answered.
     When('he taps Lock now and the Me screen closes before the phone answers', async () => {
@@ -134,8 +182,60 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       shown.unmount();
       await settle();
     });
-    Then("one toast says the phone could not forget the key, with none of the error's words", async () => {
-      await waitFor(() => expect(currentToasts()).toEqual([expect.objectContaining({ tone: 'error', text: SAID })]));
+    Then('no toast says it, and the line is still held to be shown', () => {
+      nothingSaid();
+      // Held in the session, not by the screen that went: drawn again, it is there. The door's own saying of it is mw-06ggew.150 below.
+      render(<MeScreen />);
+      expect(state().getByRole('alert')).toHaveTextContent(SAID);
+      expect(currentToasts()).toEqual([]);
+    });
+  });
+
+  Scenario('mw-06ggew.150 AC-1: a Lock the phone refuses is still said on the Unlock door after 15 s, and not toasted', ({ Given, When, Then }) => {
+    Given('Postern is open on Me, unlocked, on a phone that refuses to delete the kept key', openAppRefusing);
+    When('he taps Lock now in the app', tapLockInApp);
+    Then('the Unlock door says the phone could not forget the key, and no toast does', async () => {
+      doorSaysIt();
+      expect(await kept()).toBeDefined();
+    });
+    When('15 seconds pass', async () => {
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+    });
+    Then('the Unlock door still says it, and no toast does', doorSaysIt);
+  });
+
+  Scenario('mw-06ggew.150: a try at the door that fails does not take the line away', ({ Given, When, Then, And }) => {
+    const WHY = '“nonsense” is not a recovery word.';
+    Given('Postern is open on Me, unlocked, on a phone that refuses to delete the kept key', openAppRefusing);
+    When('he taps Lock now in the app', tapLockInApp);
+    And('he tries words that are not his recovery phrase', () => typeAtTheDoor('nonsense'));
+    Then('the door says why the try failed and still says the key was not forgotten', async () => {
+      await waitFor(() => expect(alerts()).toEqual([WHY, SAID]));
+      // Both are the door's own lines: a toast is an alert too, and gone in ten seconds.
+      expect(currentToasts()).toEqual([]);
+    });
+  });
+
+  Scenario('mw-06ggew.150 AC-2: after he unlocks, a Lock that is written leaves no such line on the door', ({ Given, When, Then, And }) => {
+    Given('Postern is open on Me, unlocked, on a phone that refuses to delete the kept key', openAppRefusing);
+    When('he taps Lock now in the app', tapLockInApp);
+    And('he unlocks at the door with his recovery phrase', async () => {
+      await waitFor(() => expect(alerts()).toEqual([SAID]));
+      await typeAtTheDoor(PHRASE);
+      await screen.findByRole('button', { name: 'Lock now' });
+      await waitFor(async () => expect(await kept()).toBeDefined());
+      nothingSaid();
+    });
+    And('the phone deletes again and he taps Lock now in the app', async () => {
+      refusal?.mockRestore();
+      await tapLockInApp();
+      await waitFor(async () => expect(await kept()).toBeUndefined());
+      await settle();
+    });
+    Then('the Unlock door has no line about the key and no toast says it', () => {
+      expect(screen.getByLabelText('Recovery phrase')).toBeInTheDocument();
+      nothingSaid();
+      expect(document.body).not.toHaveTextContent(SAID);
     });
   });
 });

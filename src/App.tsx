@@ -7,11 +7,11 @@ import { KeyVault } from './key';
 import { navigate, useRoute, useScreenSearch } from './router';
 import { vaultRepo } from './data/repositories';
 import type { VaultRow } from './data/db';
-import { resumeSession } from './services/keySession';
+import { LOCK_NOT_FORGOTTEN, resumeSession } from './services/keySession';
 import { accountsLaunched, accountsVersion, getActiveAccount, isOtherAccount, landOnAccount, onAccountChange } from './services/accounts';
 import { startLive, stopLive } from './services/live';
 import { startOutbox } from './services/outbox';
-import { useUnlockedKey } from './cockpit/hooks';
+import { useLockRefused, useUnlockedKey } from './cockpit/hooks';
 import { useActiveAccountId } from './cockpit/useAccounts';
 import { Shell, Screen } from './cockpit/Shell';
 import { LaunchFailed, Loading, Unlock, Welcome } from './cockpit/Gate';
@@ -103,6 +103,7 @@ export function App() {
   const route = useRoute();
   const search = useScreenSearch();
   const key = useUnlockedKey();
+  const notForgotten = useLockRefused();
   // Everything below is the active account's (mw-9rp4hu.5): its vault, its unlock, its live connection, every screen it shows.
   const accountId = useActiveAccountId();
   const accountsChanged = useSyncExternalStore(onAccountChange, accountsVersion, accountsVersion);
@@ -239,8 +240,11 @@ export function App() {
   } else if (!resumed || vault === undefined) {
     content = dbTrouble === 'blocked' ? <Loading waiting="Another Postern window is holding the database. Close it, then tap Try again." known /> : <Loading />;
   } else if (vault === null) content = <Welcome />;
-  else if (!key) content = <Unlock vault={vault} earlier={resumeError ? `Your earlier unlock could not be read (${resumeError}). Unlock again.` : undefined} />;
-  else {
+  else if (!key) {
+    // A Lock the phone would not write is newer than anything the launch could not read.
+    const earlier = notForgotten ? LOCK_NOT_FORGOTTEN : resumeError ? `Your earlier unlock could not be read (${resumeError}). Unlock again.` : undefined;
+    content = <Unlock vault={vault} earlier={earlier} />;
+  } else {
     door = false;
     content = (
       <Shell route={route}>

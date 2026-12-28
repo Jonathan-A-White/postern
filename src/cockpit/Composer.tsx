@@ -9,7 +9,7 @@
 // arrive after mount (and bring the bar out when they came with no words), a tap on a waiting picture opens the
 // viewer and on any other file opens or downloads it, a picture is cut down by the outbox after Send, and the send is Postern's.
 import { useEffect, useRef, useState } from 'react';
-import { Composer as KitComposer, isListenSupported, type ComposerMessage, type ComposerOpen, type WaitingFile } from 'voice-kit/composer';
+import { Composer as KitComposer, DEFAULT_LABELS, isListenSupported, type ComposerMessage, type ComposerOpen, type WaitingFile } from 'voice-kit/composer';
 import { Icon, IconButton, cx, useAlive } from '../ui';
 import { useWide } from './hooks';
 import { refuseFile, sendToThread, useSend } from './send';
@@ -20,7 +20,7 @@ import { quoteBlock } from './quote';
 import { usePromptCall } from './usePromptCall';
 import { APP_NAME } from './holdBar';
 import { useComposerSettings } from './talkSettings';
-import { keepFailedWords, useDraft } from './useDraft';
+import { dropSentWords, keepFailedWords, keepLateWords, useDraft } from './useDraft';
 import { useLiveRoom } from './useLiveRoom';
 import { usePictureViewer } from 'pwa-kit/picture-viewer';
 import { PosternPictureViewer } from './PosternPictureViewer';
@@ -38,6 +38,8 @@ function openWaiting(blob: Blob, type: string, name: string): void {
   openFile(url, type, name);
   setTimeout(() => URL.revokeObjectURL(url), OPENED_URL_MS);
 }
+
+const NOTE_NOT_KEPT = 'Your words are kept in the message box. The voice recording was not kept.';
 
 export interface ComposerProps {
   thread: ThreadRef | undefined;
@@ -74,6 +76,27 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
   useLiveRoom(root);
   // The files waiting to go that are not pictures, by name: the kit hands a tap back with a URL only for a picture or a voice note.
   const others = useRef(new Map<string, Blob>());
+  // The box as the kit left it after he had gone, and whether it holds a recording it has not put anywhere yet.
+  const leftBox = useRef<string>(undefined);
+  const noted = useRef(false);
+
+  // The kit's words, the whole box each time. A hold that keeps them (Send by button, sending blocked) can hand them back
+  // once this screen has gone: what is new in them then goes into the draft (mw-06ggew.157).
+  function changeText(next: string) {
+    if (alive()) {
+      noted.current = false;
+      return setText(next);
+    }
+    const held = (leftBox.current ?? text).trim();
+    leftBox.current = next;
+    // an untouched prefill is not in the draft: it goes there with the words said over it
+    const added = held && held !== prefill?.trim() && next.startsWith(`${held} `) ? next.slice(held.length + 1) : next;
+    if (!added.trim()) return;
+    keepLateWords(draftKey, added, accountId);
+    // a draft holds no files
+    if (noted.current) toast(NOTE_NOT_KEPT, 'error', 10_000);
+    noted.current = false;
+  }
 
   useEffect(() => {
     const share = takePendingShare();
@@ -92,6 +115,8 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
   function refuse(file: { name: string; type: string; size: number }): string | undefined {
     const refusal = refuseFile(file);
     if (!refusal && file instanceof Blob && !file.type.startsWith('image/')) others.current.set(file.name, file);
+    // the kit asks this of a hold's recording, under this name, before it puts it anywhere
+    if (!refusal && file.name === DEFAULT_LABELS.voiceNote) noted.current = true;
     return refusal;
   }
 
@@ -107,6 +132,7 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
   // cuts a picture down before its upload. Should the phone fail to keep it, the toast says so and his words and files come back.
   function send({ text: words, files }: ComposerMessage): boolean {
     markSend('tap');
+    noted.current = false;
     const body = `${quote ? quoteBlock(quote) : ''}${words}`;
     void run(() => sendToThread(thread, body, files, re, undefined, accountId)).then((queued) => {
       if (queued) return;
@@ -121,7 +147,9 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
     // A spoken send leaves the box as it is (voice-kit composer 0.9.2, mw-06ggew.28): words there that are not the ones
     // going are a later hold's, and their draft stays with them.
     const boxed = text.trim();
-    if (!boxed || boxed === words) draft.discard();
+    if (alive()) {
+      if (!boxed || boxed === words) draft.discard();
+    } else if (boxed === words) dropSentWords(draftKey, words, accountId);
     others.current.clear();
     setOpen(root.current?.querySelector<HTMLElement>('[data-testid="composer"]')?.dataset.layout === 'bar' ? 'bar' : 'box');
     onClearQuote?.();
@@ -136,7 +164,7 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
         open={open}
         appName={APP_NAME}
         text={text}
-        onTextChange={setText}
+        onTextChange={changeText}
         onSend={send}
         refuseFile={refuse}
         onNotice={(message) => toast(message, 'error')}

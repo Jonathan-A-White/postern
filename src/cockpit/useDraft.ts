@@ -39,8 +39,15 @@ function keeping(write: Promise<unknown>): void {
   });
 }
 
-/** The composers open now, by account and draft key: each takes failed words into its own box. */
-const boxes = new Map<string, (failed: FailedWords) => void>();
+/** `words` after what is `held`, one space on, as the kit's box takes a later hold's. */
+const addWords = (held: string, words: string) => (held.trim() ? `${held.trimEnd()} ${words}` : words);
+
+/** What comes into an open box from elsewhere: a send that failed, words a hold handed back once its own box had gone,
+ * or words shared in from another app. */
+type Arrival = { failed: FailedWords } | { late: string } | { shared: string };
+
+/** The composers open now, by account and draft key: each takes what arrives into its own box. */
+const boxes = new Map<string, (arrival: Arrival) => void>();
 const boxKey = (accountId: string, key: string) => `${accountId} ${key}`;
 
 /**
@@ -49,12 +56,23 @@ const boxKey = (accountId: string, key: string) => `${accountId} ${key}`;
  */
 export function keepFailedWords(key: string, failed: FailedWords, accountId: string): void {
   const box = boxes.get(boxKey(accountId, key));
-  if (box) box(failed);
+  if (box) box({ failed });
   else keeping(draftsRepo.change(key, (kept) => putAbove(failed, kept), accountId));
 }
 
-/** What comes into an open box from elsewhere: a send that failed, or words shared in from another app. */
-type Arrival = { failed: FailedWords } | { shared: string };
+/** For words a hold hands back once its composer has gone (mw-06ggew.157): after what is in the box now open on that
+ * draft, or in the draft itself. `accountId` is the account he spoke in. */
+export function keepLateWords(key: string, words: string, accountId: string): void {
+  const box = boxes.get(boxKey(accountId, key));
+  if (box) box({ late: words });
+  else keeping(draftsRepo.change(key, (kept) => addWords(kept, words), accountId));
+}
+
+/** For a spoken send that goes once its composer has gone: the box was saved as he left, so the draft is dropped only
+ * while it is still just the words that went. Words put there since stay. */
+export function dropSentWords(key: string, words: string, accountId: string): void {
+  keeping(draftsRepo.change(key, (kept) => (kept.trim() === words ? '' : kept), accountId));
+}
 
 /**
  * Keeps `text` as the draft under `key`. The saved words are put into the box (`setText`) when the
@@ -126,11 +144,11 @@ export function useDraft(
     const at = boxKey(accountId, key);
     const take = (arrival: Arrival) => {
       const hidden = unseen.current && noneOfHis(latest.current);
-      if ('failed' in arrival) {
-        const above = (held: string) => putAbove(arrival.failed, held);
-        if (due.current) reveal(above);
-        else if (hidden) keepHidden(above);
-        else setText(above);
+      if (!('shared' in arrival)) {
+        const onto = (held: string) => ('late' in arrival ? addWords(held, arrival.late) : putAbove(arrival.failed, held));
+        if (due.current) reveal(onto);
+        else if (hidden) keepHidden(onto);
+        else setText(onto);
       } else if (hidden) {
         const { shared } = arrival;
         if (stackWords(stored.current, shared) !== stored.current) lent.current = shared;
@@ -140,9 +158,8 @@ export function useDraft(
       } else setText((held) => stackWords(held, arrival.shared));
     };
     const receive = (arrival: Arrival) => (read ? take(arrival) : void waiting.push(arrival));
-    const box = (failed: FailedWords) => receive({ failed });
     arrive.current = receive;
-    boxes.set(at, box);
+    boxes.set(at, receive);
     void draftsRepo.get(key).then((saved) => {
       if (!current) return;
       stored.current = saved ?? '';
@@ -155,10 +172,11 @@ export function useDraft(
     });
     return () => {
       current = false;
-      if (boxes.get(at) === box) boxes.delete(at);
+      if (boxes.get(at) === receive) boxes.delete(at);
       // gone before the draft was read: what was waiting goes into it
       for (const arrival of waiting.splice(0)) {
         if ('failed' in arrival) keepFailedWords(key, arrival.failed, accountId);
+        else if ('late' in arrival) keepLateWords(key, arrival.late, accountId);
         else keeping(draftsRepo.change(key, (kept) => stackWords(kept, arrival.shared), accountId));
       }
     };

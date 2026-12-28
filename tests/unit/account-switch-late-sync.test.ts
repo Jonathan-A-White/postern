@@ -22,12 +22,14 @@ import { deriveAesKeyFromPhrase, deriveAesKeyFromPrf, deriveMasterKey, publicKey
 import type { VaultRow } from '../../src/data/db';
 import { installMockAuthenticator, removeMockAuthenticator } from '../support/webauthn-mock';
 import { Composer } from '../../src/cockpit/Composer';
+import { keepFailedWords } from '../../src/cockpit/useDraft';
+import { currentToasts } from '../../src/ui/toastStore';
 import { NeedCard } from '../../src/cockpit/NeedCard';
 import { forgetTaps, useOneTap } from '../../src/cockpit/oneTap';
 import { sendToThread, sendTurn } from '../../src/cockpit/send';
 import { useTalkLine } from '../../src/cockpit/useTalkLine';
 import { accountDb, activateAccountDb, db } from '../../src/data/db';
-import { accountsRepo, messagesRepo, outboxRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
+import { accountsRepo, draftsRepo, messagesRepo, outboxRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
 import { EMPTY_SETTING, recordedWords } from '../../src/model/ideasOnly';
 import type { Need } from '../../src/model/view';
 import { forgetHeardIdeasOnly } from '../../src/services/ideasOnly';
@@ -777,6 +779,113 @@ describe('mw-ncb3zqc: a spoken message released just before the switch is the ac
 
     expect(await rowsOf('1')).toEqual([]);
     expect((await rowsOf(b.id)).map((row) => row.label)).toEqual(['which day']);
+  });
+
+  // mw-06ggew.157: and words that are to wait in the box go into its draft once he has left it.
+  describe('mw-06ggew.157: words that come back once the composer has gone', () => {
+    /** Me > Talk > Send: by button, so letting go puts the words in the box. */
+    const sendByButton = () => localStorage.setItem('postern.talk', JSON.stringify({ send: 'button' }));
+    afterEach(() => localStorage.removeItem('postern.talk'));
+    const key = draftsRepo.keyFor(undefined);
+    const draftOf = async (id: string) => (await accountDb(id).settings.get(key))?.value as string | undefined;
+    const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+    const times = (text: string, words: string) => text.split(words).length - 1;
+
+    /** The real Composer, its bar held until some words have come, `before` put in the box meanwhile. */
+    async function hold(before: string, release = 'Release to keep it in the box') {
+      const view = render(createElement(Composer, { key: b.id, thread: undefined }));
+      fireEvent.click(screen.getByRole('button', { name: 'Speak a message' }));
+      fireEvent.pointerDown(await screen.findByRole('button', { name: 'Hold to talk' }));
+      await waitFor(() => expect(mic.recognitions).toHaveLength(1));
+      await act(async () => void (await heardSomething()));
+      if (before) {
+        act(() => keepFailedWords(key, { body: before, words: before }, b.id));
+        await until(async () => (await draftOf(b.id)) === before);
+      }
+      const said = screen.getByTestId('live-transcript').textContent!;
+      const bar = screen.getByRole('button', { name: release });
+      vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 300, bottom: 96, width: 300, height: 96, x: 0, y: 0, toJSON: () => ({}) });
+      const letGo = () => fireEvent.pointerUp(bar, { clientX: 10, clientY: 10 });
+      return { view, letGo, said };
+    }
+
+    async function comeBack(gate: { resolve: () => void }): Promise<void> {
+      await act(async () => {
+        gate.resolve();
+        await letStorageRun(300);
+        await settledOutbox();
+      });
+    }
+
+    it('Send by button, switched before they come: the old words and the new are each once in the first account’s draft', async () => {
+      sendByButton();
+      const { view, letGo, said } = await hold('the old words');
+      const { gate, held } = holdStop(mic.SpeechRecognition.prototype);
+      letGo();
+      await until(held);
+      await act(() => switchAccount('1'));
+      setKey(KEY_A);
+      view.rerender(createElement(Composer, { key: '1', thread: undefined }));
+      await comeBack(gate);
+
+      await until(async () => ((await draftOf(b.id)) ?? '').includes(said));
+      const draft = (await draftOf(b.id))!;
+      expect(times(draft, 'the old words')).toBe(1);
+      expect(times(draft, said)).toBe(1);
+      expect(await draftOf('1')).toBeUndefined();
+      expect(await rowsOf(b.id)).toEqual([]);
+    });
+
+    it('Send by button, left and opened again before they come: the box holds them and what he typed there', async () => {
+      sendByButton();
+      const { view, letGo, said } = await hold('the old words');
+      const { gate, held } = holdStop(mic.SpeechRecognition.prototype);
+      letGo();
+      await until(held);
+      view.unmount();
+      render(createElement(Composer, { key: b.id, thread: undefined }));
+      await waitFor(() => expect(box().value).toBe('the old words'));
+      fireEvent.change(box(), { target: { value: 'the old words and typed since' } });
+      await comeBack(gate);
+
+      await waitFor(() => expect(box().value).toContain(said));
+      expect(times(box().value, 'the old words')).toBe(1);
+      expect(times(box().value, 'typed since')).toBe(1);
+      expect(times(box().value, said)).toBe(1);
+      await until(async () => (await draftOf(b.id)) === box().value);
+    });
+
+    it('Send by button, the voice note of such a hold is not kept, and one toast says so', async () => {
+      Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', { value: undefined, configurable: true });
+      sendByButton();
+      const { view, letGo, said } = await hold('');
+      await waitFor(() => expect(mic.recorders).toHaveLength(1));
+      const { gate, held } = holdStop(mic.MediaRecorder.prototype);
+      letGo();
+      await until(held);
+      view.unmount();
+      await comeBack(gate);
+
+      await until(async () => (await draftOf(b.id)) === said);
+      expect(currentToasts().filter((shown) => shown.text.includes('recording was not'))).toHaveLength(1);
+    });
+
+    it('Send on release, left and opened again before they come: what he typed there stays in the draft', async () => {
+      const { view, letGo } = await hold('', 'Release to send');
+      const { gate, held } = holdStop(mic.SpeechRecognition.prototype);
+      letGo();
+      await until(held);
+      view.unmount();
+      render(createElement(Composer, { key: b.id, thread: undefined }));
+      fireEvent.change(box(), { target: { value: 'typed since' } });
+      await until(async () => (await draftOf(b.id)) === 'typed since');
+      await comeBack(gate);
+
+      await until(async () => (await rowsOf(b.id)).length > 0);
+      await letStorageRun();
+      expect((await rowsOf(b.id)).map((row) => row.kind)).toEqual(['message']);
+      expect(await draftOf(b.id)).toBe('typed since');
+    });
   });
 });
 

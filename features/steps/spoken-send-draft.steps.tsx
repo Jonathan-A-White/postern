@@ -223,6 +223,28 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
     });
   });
 
+  Scenario('mw-06ggew.157: words a hold hands back after he has left the screen go into the draft under what is there', ({ Given, When, Then }) => {
+    Given("a channel's composer with {string} in the box, saved as its draft", async (_c, words: string) => composerHolding(words));
+    When('he leaves the screen and then the hold hands the box back as {string}', (_c, box: string) => {
+      const { onTextChange } = doubles.kit!;
+      cleanup();
+      act(() => onTextChange(box));
+    });
+    Then('the draft holds {string}', async (_c, words: string) => draftHolds(KEY, words));
+  });
+
+  Scenario('mw-06ggew.157: a spoken send that goes after he has left keeps what he typed there since', ({ Given, When, Then }) => {
+    Given("a channel's composer with {string} in the box, saved as its draft", async (_c, words: string) => composerHolding(words));
+    When('he leaves the screen, types {string} there, and then the spoken send of {string} goes', async (_c, typed: string, words: string) => {
+      const { onSend } = doubles.kit!;
+      cleanup();
+      await draftsRepo.save(KEY, typed);
+      await act(async () => void onSend({ text: words, files: [] }));
+      expect(doubles.sent).toEqual([words]);
+    });
+    Then('the draft holds {string}', async (_c, words: string) => draftHolds(KEY, words));
+  });
+
   Scenario("mw-06ggew.49: a reply from a Needs card that fails after he has left goes into the thread's draft", ({ Given, When, Then }) => {
     Given('a Needs card for bead {string} with {string} typed as his reply', async (_c, bead: string, words: string) => {
       render(<NeedCard need={{ kind: 'alarm', bead, epic: '', title: 'Something', since: new Date().toISOString(), text: 'It broke.', recommended: '', options: [], blocks: 0, steps: [] }} />);

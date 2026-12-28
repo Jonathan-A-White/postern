@@ -72,7 +72,8 @@ Ten folders under `src/` (`cockpit`, `model`, `services`, `data`, `nav`, `ui`, `
 `src/services/chainPacer.ts`, `src/services/sharedChainReads.ts`, `src/services/whatsonchain.ts`,
 `src/services/confirmedHistory.ts`, `src/services/mint.ts`, `src/services/issue.ts`,
 `src/services/stamp.ts`, `src/services/collections.ts`); **voice and keep-awake**
-(`src/services/speech.ts`, `src/services/silentLoop.ts`, `src/services/chime.ts`,
+(`src/services/speech.ts`, `src/services/spokenRange.ts`, `src/services/silentLoop.ts`,
+`src/services/chime.ts`,
 `src/services/wakeLock.ts`, `src/services/idleHold.ts`, `src/services/standby.ts`); **the
 factory's data on the phone** (`src/services/view.ts`, `src/services/beads.ts`,
 `src/services/events.ts`, `src/services/cards.ts`, `src/services/me.ts`, `src/services/prompts.ts`);
@@ -400,8 +401,9 @@ Code another app could use, or already copies. Rules that apply to all (library 
 raises the minor version for a breaking change; every release has a tag equal to its
 `package.json` version and a CHANGELOG entry that lists breaking changes first; each app pins the
 tag (the full commit while no tag exists); each app moves onto the library in its own story that
-deletes its copy; and a wire-format change keeps both formats for a window (rule 05). Postern pins
-bsv-kit by commit today (`package.json`).
+deletes its copy; and a wire-format change keeps both formats for a window (rule 05).
+Postern pins audible-kit, pwa-kit and voice-kit by commit, and `spell-forge-bsv` by release tarball,
+today (`package.json`).
 
 ### 1. The door, the vault and the licence reader: finish the move onto bsv-kit's bsv package
 
@@ -419,9 +421,10 @@ declare function licenceStatus(reader: licence.ChainReader, address: string, opt
 declare class WhatsOnChainReader implements licence.ChainReader {}
 ```
 
-**Versioning:** a pin bump, no new version: the move needs the version Postern pins to already
-contain the three namespaces (check the pinned commit, since the checkout at
-`/home/jwhite/bsv-kit` is behind it). The one real risk is wire: Postern's `apiFetch` signs the
+**Versioning:** a new pin, no new version: `package.json` has no bsv-kit dependency today, so the
+move adds one, at a commit that already contains the three namespaces (check that commit, since the
+checkout at `/home/jwhite/bsv-kit` may be behind it). The one real risk is wire: Postern's
+`apiFetch` signs the
 challenge on every call (docs/api.md); confirm bsv-kit's `Door` produces the byte-identical header
 before deleting Postern's copy, as rule 05 asks, and keep Postern's `src/services/apiAuth.ts` test
 as the contract test. **Size:** one story per concern (door; vault and session; licence), after

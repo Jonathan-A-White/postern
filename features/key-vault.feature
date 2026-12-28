@@ -139,3 +139,26 @@ Feature: The key vault
     When another valid phrase is used to unlock
     Then the error says that recovery phrase did not unlock the key
     And "Unlock" and the phrase box are still live, with the second phrase in the box
+
+  Scenario: mw-06ggew.152 AC1: "Restore" still working stays disabled when the Key screen is opened again
+    Given the restore screen holds a recovery phrase on a fingerprint phone, and the save is held
+    When "Restore" is tapped, and the Key screen is left and opened again on the restore screen
+    Then "Restore" and the phrase box are disabled, after one save and one passkey
+    And once the save is let go they are live again, still after one save and one passkey
+
+  Scenario: mw-06ggew.152 AC2: "I've written it down" still working leaves no second key work when the Key screen is opened again
+    Given a new key is shown on a fingerprint phone, and the save is held
+    When "I've written it down" is tapped, and the Key screen is left and opened again
+    Then "I've written it down" on a newly generated key is disabled
+    And "Restore" and the phrase box are disabled too, after one save and one passkey
+    And once the save is let go "Restore" and the phrase box are live again
+
+  Scenario: mw-06ggew.152 AC3: the unlocked Key screen says why the fingerprint was not used when it is opened again
+    Given a key was stored on a phone with no passkey support
+    When the Key screen is left and opened again while the key is unlocked
+    Then the unlocked Key screen says fingerprint unlock was not used
+
+  Scenario: mw-06ggew.152 AC4: a key kept by the fingerprint shows no line about the fingerprint not being used
+    Given a key was stored on a fingerprint phone
+    When the Key screen is left and opened again while the key is unlocked
+    Then the unlocked Key screen has no line about fingerprint unlock not being used

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { vaultRepo } from '../data/repositories';
 import type { PrfFallbackReason, VaultRow } from '../data/db';
 import { isWebAuthnAvailable, createPrfPasskey, getPrfSecret, describeUnlockError } from '../services/webauthnPrf';
@@ -20,7 +20,7 @@ import { plainMessage } from '../services/chainBusy';
 import { MyPublicKey } from './KeyQr';
 import { useAlive } from 'pwa-kit/alive';
 import { sayWriteFailed } from '../ui/writeFailed';
-import { beginMint, endMint, mintShown, useIssuerWork } from './issuerWork';
+import { beginKeyWork, beginMint, endKeyWork, endMint, mintShown, useIssuerWork, useKeyWork } from './issuerWork';
 
 type CopyStatus = 'idle' | 'copied' | 'unavailable';
 
@@ -79,7 +79,7 @@ type Screen =
   | { name: 'reveal'; mnemonic: string; key: Uint8Array }
   | { name: 'restore' }
   | { name: 'locked'; vault: VaultRow }
-  | { name: 'unlocked'; key: Uint8Array; prfFallbackReason?: PrfFallbackReason };
+  | { name: 'unlocked'; key: Uint8Array };
 
 // One clause per PrfFallbackReason, worded to read naturally both as the tail
 // of "Fingerprint unlock was not used: ..." (the reveal step's confirmation)
@@ -127,17 +127,16 @@ async function storePhraseWrapped(
 }
 
 // Stores the key, wrapped by a fingerprint passkey when one is usable and by
-// the recovery phrase otherwise. Returns the reason for a phrase fallback (or
-// null when PRF was used) so the caller can name the case on screen.
+// the recovery phrase otherwise, with the reason for the fallback on the row.
 //
 // create()'s prf.enabled is not trusted on its own — some authenticators only
 // report PRF support once it's actually evaluated in a get() ceremony (MDN;
 // see the comment on createPrfPasskey) — so a get() is always attempted once
 // WebAuthn is available, regardless of what create() reported.
-async function storeKey(mnemonic: string, key: Uint8Array): Promise<PrfFallbackReason | null> {
+async function storeKey(mnemonic: string, key: Uint8Array): Promise<void> {
   if (!isWebAuthnAvailable()) {
     await storePhraseWrapped(mnemonic, key, 'webauthn-unavailable');
-    return 'webauthn-unavailable';
+    return;
   }
 
   const passkey = await createPrfPasskey('postern-governor', 'The Governor');
@@ -158,12 +157,11 @@ async function storeKey(mnemonic: string, key: Uint8Array): Promise<PrfFallbackR
       credentialId: passkey.credentialId,
       publicKeyHex: publicKeyHexFromMasterKey(key),
     });
-    return null;
+    return;
   }
 
   const reason: PrfFallbackReason = passkey.prfSupported ? 'prf-secret-empty' : 'passkey-created-without-prf';
   await storePhraseWrapped(mnemonic, key, reason);
-  return reason;
 }
 
 export function KeyVault() {
@@ -178,10 +176,11 @@ export function KeyVault() {
   const [licenceState, setLicenceState] = useState<LicenceState>({ name: 'checking' });
   const [licenceRefreshToken, setLicenceRefreshToken] = useState(0);
   const alive = useAlive();
-  // One slow piece of work at a time: storing the key (which asks the phone for a new passkey) or unlocking it.
-  // The ref refuses a second tap that comes before the re-render; the state disables the button and the phrase box.
-  const working = useRef(false);
-  const [busy, setBusy] = useState(false);
+  // Key work in flight disables the buttons and the phrase box, and outlives this screen (issuerWork.ts).
+  const busy = useKeyWork();
+  // Set when the saved row keeps the key by the phrase and not by the fingerprint. The row is the one source: this
+  // screen is mounted again the moment the key is set (src/App.tsx draws it inside the shell).
+  const [keptByPhrase, setKeptByPhrase] = useState<{ reason?: PrfFallbackReason }>();
   // A mint in flight, or gone through, which outlives this screen (issuerWork.ts).
   const work = useIssuerWork(screen.name === 'unlocked' ? publicKeyHexFromMasterKey(screen.key) : '');
   // A mint that has gone through shows as waiting until the chain shows its licence, whichever
@@ -205,6 +204,17 @@ export function KeyVault() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (screen.name !== 'unlocked') return;
+    let cancelled = false;
+    void vaultRepo.get().then((vault) => {
+      if (!cancelled) setKeptByPhrase(vault?.mode === 'phrase' ? { reason: vault.prfFallbackReason } : undefined);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [screen]);
 
   useEffect(() => {
     if (screen.name !== 'unlocked') return;
@@ -321,24 +331,22 @@ export function KeyVault() {
   }
 
   async function oneAtATime(task: () => Promise<void>) {
-    if (working.current) return;
-    working.current = true;
-    setBusy(true);
+    // Refused too in the tick before the first tap's re-render, and by a screen opened while the work runs.
+    if (!beginKeyWork()) return;
     try {
       await task();
     } finally {
-      working.current = false;
-      if (alive()) setBusy(false);
+      endKeyWork();
     }
   }
 
   async function handleConfirmWritten(mnemonic: string, key: Uint8Array) {
     setError(null);
     try {
-      const prfFallbackReason = await storeKey(mnemonic, key);
+      await storeKey(mnemonic, key);
       setKey(key);
       if (!alive()) return;
-      setScreen({ name: 'unlocked', key, prfFallbackReason: prfFallbackReason ?? undefined });
+      setScreen({ name: 'unlocked', key });
     } catch (err) {
       sayWriteFailed(alive(), (err as Error).message, setError, 'Saving the key failed');
     }
@@ -357,11 +365,11 @@ export function KeyVault() {
     }
     try {
       const key = await deriveMasterKey(phraseInput);
-      const prfFallbackReason = await storeKey(phraseInput, key);
+      await storeKey(phraseInput, key);
       setKey(key);
       if (!alive()) return;
       setPhraseInput('');
-      setScreen({ name: 'unlocked', key, prfFallbackReason: prfFallbackReason ?? undefined });
+      setScreen({ name: 'unlocked', key });
     } catch (err) {
       sayWriteFailed(alive(), (err as Error).message, setError, 'Saving the key failed');
     }
@@ -531,9 +539,7 @@ export function KeyVault() {
           <button className="inline-flex h-8 items-center self-start rounded-lg border border-line bg-raised px-3 text-sm" onClick={() => void handleLock()}>
             Lock
           </button>
-          {screen.prfFallbackReason && (
-            <p>Fingerprint unlock was not used: {describeFallbackClause(screen.prfFallbackReason)}.</p>
-          )}
+          {keptByPhrase && <p>Fingerprint unlock was not used: {describeFallbackClause(keptByPhrase.reason)}.</p>}
           <p>Key fingerprint: {toHex(screen.key.slice(0, 4))}</p>
 
           <p className="text-sm text-muted">

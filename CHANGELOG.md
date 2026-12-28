@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.235
+_2026-12-28_
+- Fixed: if your phone cannot send or keep a Later on a ring, Postern now tells you, and your other waiting Laters still go.
+
 ## 0.8.234
 _2026-12-28_
 - Fixed: what you say just before leaving a screen is no longer lost when the words come back late.

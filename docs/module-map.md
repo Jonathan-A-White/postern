@@ -58,7 +58,7 @@ Ten folders under `src/` (`cockpit`, `model`, `services`, `data`, `nav`, `ui`, `
 | `src/licence/` (2 files, 33 lines) | The one "what is a licence?" explainer. | `src/licence/index.ts`: `LicenceExplainer`. | chain (1) |
 | `src/chain.ts` (154 lines) | The one seam to the chain: which chain, its screens, its mint cost. Lint-enforced (docs/swapping-the-chain.md). | `chain`, `setChain`, `Chain`, `ChainScreens`. | `src/services/` (chain reads, mint, send, stamp) and `src/key/IssueLicences.tsx` |
 | `src/credits.ts` (363 lines) | Every dependency, standard and idea credited; the checks that fail when one is missing. | `CREDIT_GROUPS`, `uncredited`, `staleCovers`, `unnamedFiles`, `goModules`. | nothing |
-| `src/sw.ts`, `src/precacheGuard.ts` | The service worker: push per class, tap lands in place, share target, precache. | none (a worker entry); imports `src/push/classOptions.ts` and `src/push/tapTarget.ts`. | push, nav |
+| `src/sw.ts` | The service worker: push per class, tap lands in place, share target, precache. | none (a worker entry); imports `src/push/classOptions.ts` and `src/push/tapTarget.ts`. | push, nav |
 | `src/App.tsx`, `src/main.tsx` | The door (set up, unlock once a day) and the place the route names; mounting. | `src/App.tsx`: `App`. | everything above |
 
 `src/services/` sorts, by what its files are for (no folders yet, section 3 refactor 8):

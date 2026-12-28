@@ -1156,7 +1156,7 @@ The static site's own `location /` falls back to `index.html` (the app's routes 
 must not cover `/assets/`: a hashed file that is missing has to be a 404, because
 an answer of `200 text/html` for a missing `/assets/index-X.css` is what the
 service worker once precached as a stylesheet (mw-j0f2d.41; the worker now refuses
-and heals such entries, `src/precacheGuard.ts`, but the server should not say it):
+and heals such entries, `pwa-kit/worker-guard`, but the server should not say it):
 
 ```nginx
 location /assets/ {

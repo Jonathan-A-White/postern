@@ -7,7 +7,7 @@ let worker: WorkerHarness;
 
 beforeEach(async () => {
   worker = await loadWorker();
-  // Activate also heals the precache (src/precacheGuard.ts); here there is nothing cached.
+  // Activate also heals the precache (pwa-kit/worker-guard); here there is nothing cached.
   Object.defineProperty(window, 'caches', { configurable: true, value: { keys: async () => [], open: vi.fn() } });
 });
 

@@ -23,8 +23,8 @@
 //    push-only), so a push is shown from the database of the account its registration belongs to (mw-9rp4hu.23);
 //  - files shared from another app (the manifest's share_target) are parked in
 //    IndexedDB and the app opens on the Share screen to place them.
-import { precacheAndRoute } from 'workbox-precaching';
-import { healPrecache, isGuardedAsset, serveAsset } from './precacheGuard';
+import { addPlugins, precacheAndRoute } from 'workbox-precaching';
+import { answerLimit, healPrecache, isGuardedAsset, serveAsset } from 'pwa-kit/worker-guard';
 import { notificationSpecForClass, notificationSpecForEmergency, notificationSpecForRing, notificationSpecForTalkAnswer, quietedForTalk, type PushClass } from './push/classOptions';
 import { notificationSpecForReminder } from './push/reminder';
 import { resolveTapUrl, type TapData } from './push/tapTarget';
@@ -59,7 +59,13 @@ self.addEventListener('activate', (event) => {
 });
 
 // A push-only registration has no page of its own to serve, so it keeps no second copy of the app.
-if (ACCOUNT_ID === FIRST_ACCOUNT_ID) precacheAndRoute(self.__WB_MANIFEST);
+if (ACCOUNT_ID === FIRST_ACCOUNT_ID) {
+  // Workbox's own fetches (at install, and for a precached file missing from the cache) are given up when no
+  // answer has begun within 30 s: an open request keeps this worker busy, and a new one waits for it
+  // (mw-mr4xgrw.139). Before precacheAndRoute, so that every one has the limit.
+  addPlugins([answerLimit]);
+  precacheAndRoute(self.__WB_MANIFEST);
+}
 
 interface PushPayload {
   class: PushClass | 'call' | 'events' | 'talk' | 'reminder';

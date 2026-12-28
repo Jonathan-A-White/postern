@@ -369,7 +369,7 @@ app until the cache is cleared by hand.
 
 **In Postern.** pwa-kit's `app-update` package (the state machine since mw-ti1qik.3),
 [src/cockpit/UpdateBanner.tsx](../src/cockpit/UpdateBanner.tsx),
-[src/precacheGuard.ts](../src/precacheGuard.ts). Scenarios:
+[src/sw.ts](../src/sw.ts) over pwa-kit's `worker-guard`. Scenarios:
 [features/app-update.feature](../features/app-update.feature),
 [features/sw-asset-guard.feature](../features/sw-asset-guard.feature).
 

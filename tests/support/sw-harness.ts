@@ -5,7 +5,7 @@
 // fire a `push` or `notificationclick` at it.
 import { vi } from 'vitest';
 
-vi.mock('workbox-precaching', () => ({ precacheAndRoute: vi.fn() }));
+vi.mock('workbox-precaching', () => ({ addPlugins: vi.fn(), precacheAndRoute: vi.fn() }));
 
 export interface FakeWindowClient {
   url: string;

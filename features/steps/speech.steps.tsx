@@ -104,4 +104,21 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       expect(said.endsWith(options)).toBe(true);
     });
   });
+
+  Scenario('mw-uwh2gc9: a range is read aloud with "to" while the card keeps its hyphen', ({ Given, And, When, Then }) => {
+    Given('the phone supports speech synthesis', supported);
+    And('a Needs card says {string}', async (_c, text: string) => {
+      render(<NeedCard need={need({ text })} />);
+      await screen.findByRole('article');
+    });
+    When('he taps {string}', async (_c, label: string) => {
+      await userEvent.click(await screen.findByRole('button', { name: label }));
+    });
+    Then("the phone's words include {string}", (_c, words: string) => {
+      expect(spoken().join(' ')).toContain(words);
+    });
+    And('the card still shows {string}', (_c, text: string) => {
+      expect(screen.getByRole('article')).toHaveTextContent(text);
+    });
+  });
 });

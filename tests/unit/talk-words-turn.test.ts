@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installMic, type MicFake } from 'voice-kit/testing/mic';
 import { forgetSilentInputs } from 'voice-kit/composer';
 import { useTalkLine } from '../../src/cockpit/useTalkLine';
-import { db, type MessageRow } from '../../src/data/db';
+import { accountDb, db, type MessageRow } from '../../src/data/db';
+import { addAccount, loadAccounts, resetAccounts, switchAccount } from '../../src/services/accounts';
+import { forgetOutboxState, settledOutbox } from '../../src/services/outbox';
 import { lock, setKey } from '../../src/services/keySession';
 import { getSpeech, stop as stopSpeaking } from '../../src/services/speech';
 import { encodeTurn } from '../../src/services/talk';
@@ -292,5 +294,103 @@ describe('onAnswerSpoken', () => {
     await spokenOut();
     expect(view.result.current.line.paused).toBeDefined();
     expect(spoken).not.toHaveBeenCalled();
+  });
+});
+
+// mw-06ggew.157: he lets go and leaves the line before the recogniser's last words are back.
+describe('a turn whose words come back after he has left the line (mw-06ggew.157)', () => {
+  const real = () => vi.importActual<typeof import('../../src/cockpit/send')>('../../src/cockpit/send');
+  const rowsOf = (id: string) => accountDb(id).outbox.toArray();
+  const settle = async (turns = 100) => {
+    for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  beforeEach(async () => {
+    forgetOutboxState();
+    await resetAccounts();
+    await loadAccounts();
+    await db.outbox.clear();
+    sendTurn.mockImplementation((await real()).sendTurn);
+  });
+
+  /** The line held until some words have come, then let go with the recogniser's last words held back. */
+  async function releaseHeld() {
+    const view = renderHook(() => useTalkLine());
+    await waitFor(() => expect(view.result.current.supported).toBe(true));
+    act(() => view.result.current.press());
+    await waitFor(() => expect(mic.recognitions).toHaveLength(1));
+    await act(
+      () =>
+        new Promise<void>((resolve) => mic.recognitions[0].addEventListener('result', () => resolve())),
+    );
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let held = false;
+    const prototype = mic.SpeechRecognition.prototype;
+    const stop = prototype.stop;
+    vi.spyOn(prototype, 'stop').mockImplementation(function (this: InstanceType<typeof mic.SpeechRecognition>) {
+      held = true;
+      void gate.then(() => stop.call(this));
+    });
+    let released!: Promise<void>;
+    act(() => void (released = view.result.current.release()));
+    await waitFor(() => expect(held).toBe(true));
+    const comeBack = async () => {
+      open();
+      await released;
+      await act(() => settle());
+      await settledOutbox();
+    };
+    return { view, comeBack };
+  }
+
+  it('with no switch of account, is one turn in the outbox', async () => {
+    const { view, comeBack } = await releaseHeld();
+    view.unmount();
+    await comeBack();
+
+    const rows = await rowsOf('1');
+    expect(rows.map((row) => row.kind)).toEqual(['turn']);
+    expect((rows[0].payload.turn as { text: string }).text).not.toBe('');
+  });
+
+  it('after a switch away and back, is one turn in the account it was spoken in', async () => {
+    const other = await addAccount({ name: 'Luke', backendUrl: 'https://b.example/api' });
+    const { view, comeBack } = await releaseHeld();
+    await act(() => switchAccount(other.id));
+    view.unmount();
+    await act(() => switchAccount('1'));
+    setKey(new Uint8Array(32).fill(7));
+    await comeBack();
+
+    expect((await rowsOf('1')).map((row) => row.kind)).toEqual(['turn']);
+    expect(await rowsOf(other.id)).toEqual([]);
+  });
+
+  it('is shown once on a line of the same talk opened by then, and once still when its row is stored', async () => {
+    await store({ talk: { id: 't-left', turn: 1 }, text: 'what landed?', role: 'turn' }, 'sent');
+    await store(answer('Three things.', 't-left'), 'received', true);
+    const first = renderHook(() => useTalkLine());
+    await waitFor(() => expect(first.result.current.line.talk?.turn).toBe(1));
+    act(() => void first.result.current.words.begin());
+    const { words } = first.result.current;
+    first.unmount();
+    const next = renderHook(() => useTalkLine());
+    await waitFor(() => expect(next.result.current.log).toHaveLength(1));
+    await act(async () => {
+      words.send('which day');
+      await settle();
+    });
+
+    await waitFor(() => expect(next.result.current.log.map((entry) => entry.said)).toEqual(['what landed?', 'which day']));
+    expect(next.result.current.line.talk?.turn).toBe(2);
+    expect(next.result.current.line.phase).toBe('waiting');
+    expect((await rowsOf('1')).map((row) => row.label)).toEqual(['which day']);
+
+    await act(async () => {
+      await store({ talk: { id: 't-left', turn: 2 }, text: 'which day', role: 'turn' }, 'sent');
+      await settle();
+    });
+    expect(next.result.current.log.map((entry) => entry.said)).toEqual(['what landed?', 'which day']);
   });
 });

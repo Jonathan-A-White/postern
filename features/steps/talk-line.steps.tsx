@@ -28,6 +28,7 @@ import { deliver, deliverThreaded, settledWrites, type Delivered } from '../../s
 import { itemFromMessage, sentWords } from '../../src/model/conversation';
 import type { Attachment } from '../../src/services/threads';
 import { notificationSpecForTalkAnswer } from '../../src/push/classOptions';
+import { talkScreenReducer, type TalkScreenState } from '../../src/model/talkScreen';
 import { initialTalkLine, isLateAnswer, talkLine, turnRecords, TURN_TEXT_MAX_BYTES, type TalkLineEvent, type TalkLineState, type TalkTurn } from '../../src/model/talkLine';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
 import { backendDownWoc, type BackendDownWoc } from '../../tests/support/fake-woc';
@@ -821,6 +822,23 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       await act(async () => speech!.advance(0));
       expect(getSpeech().status).toBe('playing');
       expect(speech!.waiting()).toContain(text);
+    });
+  });
+
+  Scenario('mw-06ggew.157: a turn made on a line he left is shown once on the line open on that talk', ({ Given, When, Then, And }) => {
+    let screenState: TalkScreenState;
+    Given('a line open on talk {string} with nothing to wait for after turn {number}', (_c, id: string, turn: number) => {
+      screenState = { line: { ...initialTalkLine, talk: { id, turn } }, log: [] };
+    });
+    When('turn {number} {string} made on a line he left is handed to it, twice', (_c, turn: number, text: string) => {
+      const event: TalkLineEvent = { type: 'left', turn: { talk: { id: 't-left', turn }, text, role: 'turn' }, pictures: [], at: 1000 };
+      [1, 2].forEach(() => (screenState = talkScreenReducer(screenState, { event, at: 1000 })));
+    });
+    Then('the line waits for the answer to turn {number}', (_c, turn: number) => {
+      expect(screenState.line).toMatchObject({ phase: 'waiting', talk: { turn } });
+    });
+    And('its log shows {string} once', (_c, text: string) => {
+      expect(screenState.log.map((entry) => entry.said)).toEqual([text]);
     });
   });
 });

@@ -107,6 +107,8 @@ export type TalkLineEvent =
   /** `recorded`: Ideas only is on, so the turn is kept for later and the line does not wait for an answer (words as shown under the turn). */
   | { type: 'sent'; at: number; here?: boolean; recorded?: string }
   | { type: 'sendFailed'; message?: string }
+  /** A turn he made on a line he had left is in the outbox: the line now open on that talk takes it in, once (mw-06ggew.157). */
+  | { type: 'left'; turn: TalkTurn; pictures: TalkPicture[]; at: number; here?: boolean; recorded?: string }
   | { type: 'retry' }
   | { type: 'incoming'; turn: TalkTurn; hidden?: boolean }
   | { type: 'visible' }
@@ -336,6 +338,16 @@ export function talkLine(state: TalkLineState, event: TalkLineEvent): TalkLineSt
       // His words stay: `retry` sends this very turn again, under the same number.
       if (state.phase !== 'sending' || !state.talk || !state.outgoing) return state;
       return idle(state, { unsent: state.outgoing, unsentPictures: state.outgoingPictures, error: event.message ?? NOT_KEPT });
+    }
+    case 'left': {
+      const { talk } = event.turn;
+      // Another talk, or a turn the line already has (read back from the stored rows): not taken.
+      if (state.talk ? state.talk.id !== talk.id || state.talk.turn >= talk.turn : talk.turn !== 1) return state;
+      // A line at something else (an answer being spoken, a hold) goes on; it only learns that the number is used.
+      // An answer it holds keeps its own turn.
+      const own = (speaking?: Speaking) => speaking && { ...speaking, turn: speaking.turn ?? state.talk?.turn };
+      if (state.phase !== 'idle' || event.recorded !== undefined) return { ...state, talk, speaking: own(state.speaking), paused: own(state.paused) };
+      return { ...state, talk, phase: 'waiting', sentAt: event.at, thinking: false, mayorHere: event.here === true, paused: undefined, error: undefined, unsent: undefined, unsentPictures: undefined, cutPending: false };
     }
     case 'retry':
       if (state.phase !== 'idle' || !state.unsent) return state;

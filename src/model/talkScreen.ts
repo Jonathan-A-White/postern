@@ -3,7 +3,7 @@
 // each with his words, the Mayor's answer and how soon the first words of it came.
 // Pure: the screen feeds it events with the time they happened.
 import type { Attachment } from '../services/threads';
-import { isLateAnswer, talkLine, TALK_AWAY_TIMEOUT_MS, type TalkLineEvent, type TalkLineState } from './talkLine';
+import { isLateAnswer, talkLine, TALK_AWAY_TIMEOUT_MS, type TalkLineEvent, type TalkLineState, type TalkPicture, type TalkTurn } from './talkLine';
 
 export interface TalkLogEntry {
   turn: number;
@@ -115,7 +115,21 @@ export function talkScreen(state: TalkScreenState, { event, at }: TalkScreenActi
   const turn = state.line.speaking?.turn ?? state.line.paused?.turn ?? state.line.talk?.turn;
   const played = answerOpen(state.line) && !answerOpen(line);
   if (played && turn !== undefined) log = log.map((entry) => (entry.turn === turn && entry.heard === false ? { ...entry, heard: true } : entry));
+  // His words and files as the log shows them under the turn.
+  const entryOf = ({ talk, text, cut, model }: TalkTurn, files: TalkPicture[]): TalkLogEntry => ({
+    turn: talk.turn,
+    said: text,
+    cut: cut === true,
+    asked: model,
+    releasedAt: at,
+    ...(files.length ? { sentFiles: files.map(({ name, preview }) => ({ name, ...(preview ? { preview } : {}) })) } : {}),
+  });
   switch (event.type) {
+    case 'left':
+      if (!state.line.talk) log = [];
+      // released when he let go of the button on the line he left, not now
+      log = [...log, { ...entryOf(event.turn, event.pictures), releasedAt: event.at, ...(event.recorded !== undefined ? { recorded: event.recorded } : {}) }];
+      break;
     case 'hold':
       // A new talk starts with a clean page; speaking over a turn that failed to send gives that turn up.
       if (!state.line.talk) log = [];
@@ -124,11 +138,7 @@ export function talkScreen(state: TalkScreenState, { event, at }: TalkScreenActi
       if (line.paused && !state.line.paused) log = log.map((entry) => (entry.turn === turn && entry.answered === true ? { ...entry, heard: false } : entry));
       break;
     case 'release':
-      if (line.outgoing) {
-        const { talk, text, cut, model } = line.outgoing;
-        const files = line.outgoingPictures ?? [];
-        log = [...log, { turn: talk.turn, said: text, cut: cut === true, asked: model, releasedAt: at, ...(files.length ? { sentFiles: files.map(({ name, preview }) => ({ name, ...(preview ? { preview } : {}) })) } : {}) }];
-      }
+      if (line.outgoing) log = [...log, entryOf(line.outgoing, line.outgoingPictures ?? [])];
       break;
     case 'sent':
       if (event.recorded !== undefined && state.line.talk) {

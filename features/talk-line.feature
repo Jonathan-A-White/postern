@@ -296,3 +296,9 @@ Feature: Talk line turns are records of their own, and the line is a small state
     And the answer's row reads heard in the first account
     When he taps "Read the answer aloud"
     Then "Three things landed." is being read aloud
+
+  Scenario: mw-06ggew.157: a turn made on a line he left is shown once on the line open on that talk
+    Given a line open on talk "t-left" with nothing to wait for after turn 1
+    When turn 2 "which day" made on a line he left is handed to it, twice
+    Then the line waits for the answer to turn 2
+    And its log shows "which day" once

@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.227",
+    "date": "2026-12-28",
+    "story": "mw-06ggew.151",
+    "kind": "fixed",
+    "text": "if the phone cannot turn off a removed account's notifications, the app now says so."
+  },
+  {
     "version": "0.8.226",
     "date": "2026-12-28",
     "story": "mw-06ggew.150",

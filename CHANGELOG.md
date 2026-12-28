@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.227
+_2026-12-28_
+- Fixed: if the phone cannot turn off a removed account's notifications, the app now says so.
+
 ## 0.8.226
 _2026-12-28_
 - Fixed: If your phone cannot forget the key when you tap Lock now, the unlock screen keeps telling you until you next unlock.

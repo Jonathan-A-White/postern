@@ -2,7 +2,8 @@ import { Fragment, useEffect, useState } from 'react';
 import { vaultRepo } from '../data/repositories';
 import type { PrfFallbackReason, VaultRow } from '../data/db';
 import { isWebAuthnAvailable, createPrfPasskey, getPrfSecret, describeUnlockError } from '../services/webauthnPrf';
-import { getKey, setKey, lock as lockSession } from '../services/keySession';
+import { getKey, setKeyFor, lock as lockSession } from '../services/keySession';
+import { getActiveAccount } from '../services/accounts';
 import {
   createMnemonic,
   isValidMnemonic,
@@ -108,7 +109,11 @@ function describeInvalidWords(words: string[]): string {
     : `${quoted} are not words of the recovery list.`;
 }
 
+/** The account a key is being made, restored or unlocked for: the one this screen was mounted under. */
+type Holder = ReturnType<typeof getActiveAccount>;
+
 async function storePhraseWrapped(
+  account: Holder,
   mnemonic: string,
   key: Uint8Array,
   prfFallbackReason: PrfFallbackReason,
@@ -123,7 +128,7 @@ async function storePhraseWrapped(
     salt,
     prfFallbackReason,
     publicKeyHex: publicKeyHexFromMasterKey(key),
-  });
+  }, account);
 }
 
 // Stores the key, wrapped by a fingerprint passkey when one is usable and by
@@ -133,9 +138,9 @@ async function storePhraseWrapped(
 // report PRF support once it's actually evaluated in a get() ceremony (MDN;
 // see the comment on createPrfPasskey) — so a get() is always attempted once
 // WebAuthn is available, regardless of what create() reported.
-async function storeKey(mnemonic: string, key: Uint8Array): Promise<void> {
+async function storeKey(account: Holder, mnemonic: string, key: Uint8Array): Promise<void> {
   if (!isWebAuthnAvailable()) {
-    await storePhraseWrapped(mnemonic, key, 'webauthn-unavailable');
+    await storePhraseWrapped(account, mnemonic, key, 'webauthn-unavailable');
     return;
   }
 
@@ -156,15 +161,18 @@ async function storeKey(mnemonic: string, key: Uint8Array): Promise<void> {
       iv: wrapped.iv,
       credentialId: passkey.credentialId,
       publicKeyHex: publicKeyHexFromMasterKey(key),
-    });
+    }, account);
     return;
   }
 
   const reason: PrfFallbackReason = passkey.prfSupported ? 'prf-secret-empty' : 'passkey-created-without-prf';
-  await storePhraseWrapped(mnemonic, key, reason);
+  await storePhraseWrapped(account, mnemonic, key, reason);
 }
 
 export function KeyVault() {
+  // The account this screen is for, whichever is active when the passkey or a derivation answers: what it makes,
+  // restores or unlocks is written there and held for it (mw-06ggew.158). App mounts the screen again under another.
+  const [account] = useState(getActiveAccount);
   const [screen, setScreen] = useState<Screen>({ name: 'loading' });
   const [error, setError] = useState<string | null>(null);
   const [phraseInput, setPhraseInput] = useState('');
@@ -191,7 +199,7 @@ export function KeyVault() {
   // Each read below drops its answer once the screen has closed or the read is replaced (mw-ev7oyy.21).
   useEffect(() => {
     let cancelled = false;
-    void vaultRepo.get().then((vault) => {
+    void vaultRepo.get(account).then((vault) => {
       if (cancelled) return;
       if (!vault) {
         setScreen({ name: 'empty' });
@@ -203,18 +211,18 @@ export function KeyVault() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [account]);
 
   useEffect(() => {
     if (screen.name !== 'unlocked') return;
     let cancelled = false;
-    void vaultRepo.get().then((vault) => {
+    void vaultRepo.get(account).then((vault) => {
       if (!cancelled) setKeptByPhrase(vault?.mode === 'phrase' ? { reason: vault.prfFallbackReason } : undefined);
     });
     return () => {
       cancelled = true;
     };
-  }, [screen]);
+  }, [screen, account]);
 
   useEffect(() => {
     if (screen.name !== 'unlocked') return;
@@ -343,8 +351,8 @@ export function KeyVault() {
   async function handleConfirmWritten(mnemonic: string, key: Uint8Array) {
     setError(null);
     try {
-      await storeKey(mnemonic, key);
-      setKey(key);
+      await storeKey(account, mnemonic, key);
+      setKeyFor(account.id, key);
       if (!alive()) return;
       setScreen({ name: 'unlocked', key });
     } catch (err) {
@@ -365,8 +373,8 @@ export function KeyVault() {
     }
     try {
       const key = await deriveMasterKey(phraseInput);
-      await storeKey(phraseInput, key);
-      setKey(key);
+      await storeKey(account, phraseInput, key);
+      setKeyFor(account.id, key);
       if (!alive()) return;
       setPhraseInput('');
       setScreen({ name: 'unlocked', key });
@@ -383,7 +391,7 @@ export function KeyVault() {
       if (!prfSecret) throw new Error('The passkey did not return a PRF secret.');
       const aesKey = await deriveAesKeyFromPrf(prfSecret);
       const key = await unwrapKey({ ciphertext: vault.ciphertext, iv: vault.iv }, aesKey);
-      setKey(key);
+      setKeyFor(account.id, key);
       if (!alive()) return;
       setScreen({ name: 'unlocked', key });
     } catch (err) {
@@ -402,7 +410,7 @@ export function KeyVault() {
       if (!vault.salt) throw new Error('No recovery salt is stored for this key.');
       const aesKey = await deriveAesKeyFromPhrase(phraseInput, vault.salt);
       const key = await unwrapKey({ ciphertext: vault.ciphertext, iv: vault.iv }, aesKey);
-      setKey(key);
+      setKeyFor(account.id, key);
       if (!alive()) return;
       setPhraseInput('');
       setScreen({ name: 'unlocked', key });
@@ -413,7 +421,7 @@ export function KeyVault() {
 
   async function handleLock(): Promise<void> {
     lockSession();
-    const vault = await vaultRepo.get();
+    const vault = await vaultRepo.get(account);
     if (alive()) setScreen(vault ? { name: 'locked', vault } : { name: 'empty' });
   }
 

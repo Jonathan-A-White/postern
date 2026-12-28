@@ -58,11 +58,12 @@ export async function addAccountByUrl(input: AddAccountInput, options: AddAccoun
   let vaultRow: VaultFields | undefined;
   let expiresAt: number | undefined;
   if (input.key.kind === 'same') {
+    // The key in hand is taken before the row is read: both are the account's he asked from, though he switches meanwhile (mw-06ggew.158).
+    key = getKey();
+    expiresAt = sessionExpiresAt() ?? undefined;
     const row = await vaultRepo.get();
     if (!row) throw new Error("This phone has no key yet, so there is none to use. Choose a new key or paste one.");
     vaultRow = withoutId(row);
-    key = getKey();
-    expiresAt = sessionExpiresAt() ?? undefined;
   } else if (input.key.kind === 'pasted') {
     const pasted = await pastedKey(input.key.phrase);
     key = pasted.key;

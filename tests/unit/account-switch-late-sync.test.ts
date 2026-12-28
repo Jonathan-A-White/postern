@@ -6,6 +6,7 @@
 // mw-06ggew.136: a message or a Talk turn he sends is the account's he sent it in, though its files are still being packed
 // (or its parts queued, or its card read) when he switches.
 // mw-ncb3zqc: and so is what he said, though the recogniser's last words or the voice note come back after the switch.
+// mw-06ggew.158: and a key he is making, restoring or unlocking, though the passkey or the derivation answers after it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
 import { PrivateKey, Transaction } from '@bsv/sdk';
@@ -14,6 +15,12 @@ import { createElement } from 'react';
 import { installMic } from 'voice-kit/testing/mic';
 import { chainConfig } from 'spell-forge-bsv';
 import { App } from '../../src/App';
+import { KeyVault } from '../../src/key';
+import { addAccountByUrl } from '../../src/services/accountSetup';
+import { unlockWithPasskey, unlockWithPhrase } from '../../src/services/unlock';
+import { deriveAesKeyFromPhrase, deriveAesKeyFromPrf, deriveMasterKey, publicKeyHexFromMasterKey, wrapKey } from '../../src/services/vault';
+import type { VaultRow } from '../../src/data/db';
+import { installMockAuthenticator, removeMockAuthenticator } from '../support/webauthn-mock';
 import { Composer } from '../../src/cockpit/Composer';
 import { NeedCard } from '../../src/cockpit/NeedCard';
 import { forgetTaps, useOneTap } from '../../src/cockpit/oneTap';
@@ -26,7 +33,7 @@ import type { Need } from '../../src/model/view';
 import { forgetHeardIdeasOnly } from '../../src/services/ideasOnly';
 import { installHonestSpeech } from '../support/honest-speech';
 import { addAccount, loadAccounts, resetAccounts, switchAccount } from '../../src/services/accounts';
-import { lock, setKey } from '../../src/services/keySession';
+import { getKey, lock, setKey, setKeyFor } from '../../src/services/keySession';
 import { QUIET_LIMIT_MS, deliverOptions, getLiveState, startLive, stopLive } from '../../src/services/live';
 import { dismissIncomingRing, getIncomingRing, ringInApp } from '../../src/services/ringIn';
 import { enqueue, packBytes, settledOutbox } from '../../src/services/outbox';
@@ -770,5 +777,193 @@ describe('mw-ncb3zqc: a spoken message released just before the switch is the ac
 
     expect(await rowsOf('1')).toEqual([]);
     expect((await rowsOf(b.id)).map((row) => row.label)).toEqual(['which day']);
+  });
+});
+
+describe('mw-06ggew.158: a key made, restored or unlocked while he switches account is the account’s he began in', () => {
+  const PHRASE = `${'abandon '.repeat(11)}about`;
+
+  /** The second account's own vault row, and its key in hand; the first account is on screen with neither. */
+  let seeded: VaultRow;
+
+  beforeEach(async () => {
+    lock();
+    await accountDb('1').vault.clear();
+    seeded = { id: 'default', mode: 'phrase', ciphertext: new Uint8Array(48).fill(7).buffer, iv: new Uint8Array(12).fill(8), salt: new Uint8Array(16).fill(9), publicKeyHex: PUB_B };
+    await accountDb(b.id).vault.put(seeded);
+    setKeyFor(b.id, KEY_B);
+  });
+
+  afterEach(() => {
+    removeMockAuthenticator();
+  });
+
+  const bytes = (value: unknown) => (value === undefined ? undefined : Array.from(new Uint8Array(value as ArrayBuffer)));
+  const stored = (row: VaultRow | undefined) => row && { ...row, ciphertext: bytes(row.ciphertext), iv: bytes(row.iv), salt: bytes(row.salt), credentialId: bytes(row.credentialId) };
+
+  /** A fingerprint phone whose next assertion waits for the gate. */
+  function holdPasskey() {
+    const gate = deferred();
+    let held = false;
+    const authenticator = installMockAuthenticator({ prfSupported: true });
+    const answer = authenticator.get.getMockImplementation() as () => Promise<unknown>;
+    authenticator.get.mockImplementation(async () => {
+      held = true;
+      await gate.promise;
+      return answer();
+    });
+    return { gate, held: () => held };
+  }
+
+  /** No passkey: the derivation of the wrapping key from the phrase waits for the gate. */
+  function holdDerivation() {
+    const gate = deferred();
+    let held = false;
+    const real = crypto.subtle.deriveKey.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, 'deriveKey').mockImplementation((async (...args: Parameters<typeof real>) => {
+      held = true;
+      await gate.promise;
+      return real(...args);
+    }) as typeof crypto.subtle.deriveKey);
+    return { gate, held: () => held };
+  }
+
+  const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
+
+  async function restore(): Promise<void> {
+    await click('Restore from a phrase');
+    fireEvent.change(screen.getByLabelText('Recovery phrase'), { target: { value: PHRASE } });
+    await click('Restore');
+  }
+
+  async function writeDown(): Promise<void> {
+    await click('Generate a new key');
+    await screen.findAllByTestId('mnemonic-word');
+    await click("I've written it down");
+  }
+
+  async function expectTheSecondAsItWas(): Promise<void> {
+    expect(stored(await accountDb(b.id).vault.get('default'))).toEqual(stored(seeded));
+    expect(getKey()).toEqual(KEY_B);
+  }
+
+  it.each([
+    ['a restore', 'the passkey is awaited', restore, holdPasskey],
+    ['a restore', 'the phrase alone wraps the key', restore, holdDerivation],
+    ['‘I’ve written it down’', 'the passkey is awaited', writeDown, holdPasskey],
+    ['‘I’ve written it down’', 'the phrase alone wraps the key', writeDown, holdDerivation],
+  ])('%s, switched while %s: the row and the key in hand are the first account’s, the second account as it was', async (_name, _while, make, hold) => {
+    const { gate, held } = hold();
+    const saved = vi.spyOn(vaultRepo, 'save');
+    const view = render(createElement(KeyVault));
+    await make();
+    await until(held);
+    await act(() => switchAccount(b.id));
+    view.unmount(); // App starts every screen again under another account
+    await act(async () => {
+      gate.resolve();
+      await until(() => saved.mock.results.length === 1);
+      await saved.mock.results[0].value;
+      await letStorageRun();
+    });
+
+    await expectTheSecondAsItWas();
+    const row = await accountDb('1').vault.get('default');
+    expect(row).toBeDefined();
+    await switchAccount('1');
+    const key = getKey() as Uint8Array;
+    expect(key).not.toBeNull();
+    expect(publicKeyHexFromMasterKey(key)).toBe(row?.publicKeyHex);
+    if (make === restore) expect(key).toEqual(await deriveMasterKey(PHRASE));
+  });
+
+  /** The first account's stored key, wrapped by the passkey or by the phrase, with the next unlock held. */
+  async function lockedFirst(mode: 'prf' | 'phrase'): Promise<{ row: VaultRow; gate: ReturnType<typeof deferred<void>>; held: () => boolean }> {
+    const fields = { id: 'default', publicKeyHex: publicKeyHexFromMasterKey(KEY_A) };
+    let row: VaultRow;
+    let holding: ReturnType<typeof holdPasskey>;
+    if (mode === 'prf') {
+      const prompt = installMockAuthenticator({ prfSupported: true }).get as unknown as () => Promise<unknown>;
+      const assertion = (await prompt()) as { getClientExtensionResults(): { prf: { results: { first: ArrayBuffer } } } };
+      const wrapped = await wrapKey(KEY_A, await deriveAesKeyFromPrf(assertion.getClientExtensionResults().prf.results.first));
+      row = { ...fields, mode, ...wrapped, credentialId: new Uint8Array(16).buffer };
+      holding = holdPasskey();
+    } else {
+      const salt = new Uint8Array(16).fill(1);
+      row = { ...fields, mode, salt, ...(await wrapKey(KEY_A, await deriveAesKeyFromPhrase(PHRASE, salt))) };
+      holding = holdDerivation();
+    }
+    await accountDb('1').vault.put(row);
+    return { row, ...holding };
+  }
+
+  async function expectOnlyTheFirstUnlocked(row: VaultRow): Promise<void> {
+    await expectTheSecondAsItWas();
+    expect(stored(await accountDb('1').vault.get('default'))).toEqual(stored(row));
+    await switchAccount('1');
+    expect(getKey()).toEqual(KEY_A);
+  }
+
+  it.each([
+    ['the fingerprint', 'prf' as const],
+    ['the phrase', 'phrase' as const],
+  ])('an unlock on the Key screen by %s, switched before it ends: the first account is unlocked, the second as it was', async (_name, mode) => {
+    const { row, gate, held } = await lockedFirst(mode);
+    // The moment the first account's key is in hand, wherever it was put.
+    const unwrapped = vi.spyOn(crypto.subtle, 'decrypt');
+    const view = render(createElement(KeyVault));
+    if (mode === 'prf') await click('Unlock with your fingerprint');
+    else {
+      fireEvent.change(await screen.findByLabelText('Recovery phrase'), { target: { value: PHRASE } });
+      await click('Unlock');
+    }
+    await until(held);
+    await act(() => switchAccount(b.id));
+    view.unmount();
+    await act(async () => {
+      gate.resolve();
+      await until(() => unwrapped.mock.results.length === 1);
+      await unwrapped.mock.results[0].value;
+      await letStorageRun();
+    });
+
+    await expectOnlyTheFirstUnlocked(row);
+  });
+
+  it.each([
+    ['the fingerprint', 'prf' as const, (row: VaultRow) => unlockWithPasskey(row)],
+    ['the phrase', 'phrase' as const, (row: VaultRow) => unlockWithPhrase(row, PHRASE)],
+  ])('an unlock at the door by %s, switched before it ends: the first account is unlocked, the second as it was', async (_name, mode, unlock) => {
+    const { row, gate, held } = await lockedFirst(mode);
+    const unlocking = unlock(row);
+    await until(held);
+    await switchAccount(b.id);
+    gate.resolve();
+    await unlocking;
+
+    await expectOnlyTheFirstUnlocked(row);
+  });
+
+  it('adding an account with this phone’s own key, switched while the key row is read: it has the key of the account he added it from', async () => {
+    await accountDb('1').vault.put({ ...seeded, publicKeyHex: publicKeyHexFromMasterKey(KEY_A) });
+    setKey(KEY_A);
+    const gate = deferred();
+    let held = false;
+    const real = vaultRepo.get.bind(vaultRepo);
+    vi.spyOn(vaultRepo, 'get').mockImplementationOnce(async () => {
+      const row = real();
+      held = true;
+      await gate.promise;
+      return row;
+    });
+    const adding = addAccountByUrl({ name: 'Mine', backendUrl: B_URL, key: { kind: 'same' } });
+    await until(() => held);
+    await switchAccount(b.id);
+    gate.resolve();
+    const { account } = await adding;
+
+    expect((await accountDb(account.id).vault.get('default'))?.publicKeyHex).toBe(publicKeyHexFromMasterKey(KEY_A));
+    await switchAccount(account.id);
+    expect(getKey()).toEqual(KEY_A);
   });
 });

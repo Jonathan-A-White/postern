@@ -38,29 +38,43 @@ function serviceWithin<T>(work: Promise<T>): Promise<T> {
   return within(work, API_TIMEOUT_MS, SERVICE_SILENT);
 }
 
-/** Tries at subscribe still waiting in time on each push manager, and the endpoints of those answered in time. The browser
- * gives a second try the same subscription as the first, so the first one's late answer must not take it from under the second. */
+/** Tries at subscribe still waiting in time on each push manager, and how many tries have been given each endpoint in time.
+ * The browser gives a second try the same subscription as the first, so neither may take it from under the other. */
 const triesWaiting = new WeakMap<PushManager, number>();
-const endpointsTaken = new Set<string>();
+const endpointsTaken = new Map<string, number>();
 
-/** pushManager.subscribe, given up on after API_TIMEOUT_MS. A subscription that comes later, where the browser held none
- * before, is unsubscribed: the backend is never told of it, yet isPushSubscribed would say notifications are on. */
-async function subscribeWithin(pushManager: PushManager, options: PushSubscriptionOptionsInit): Promise<PushSubscription> {
+/** Unsubscribes what a try made and the backend was not told of: isPushSubscribed would else say notifications are on.
+ * `mine` is how many of the tries given it are the caller's own; it is left alone where another has had it or is waiting
+ * for it. Tried once more where the browser refuses or does not answer, and never rejects. */
+async function takeBack(pushManager: PushManager, subscription: PushSubscription, mine: 0 | 1): Promise<void> {
+  for (let tries = 0; tries < 2; tries += 1) {
+    // Asked before each try: a later one may have been given it while the last was waiting.
+    if (triesWaiting.get(pushManager) || (endpointsTaken.get(subscription.endpoint) ?? 0) > mine) return;
+    try {
+      await serviceWithin(subscription.unsubscribe());
+      return;
+    } catch {
+      // tried once more
+    }
+  }
+}
+
+/** pushManager.subscribe, given up on after API_TIMEOUT_MS. A subscription that comes later is taken back, and `giveUp`
+ * takes back one that came in time, for a caller that then cannot tell the backend; one the browser held before is left
+ * alone either way. */
+async function subscribeWithin(
+  pushManager: PushManager,
+  options: PushSubscriptionOptionsInit,
+): Promise<{ subscription: PushSubscription; giveUp: () => Promise<void> }> {
   const held = await serviceWithin(pushManager.getSubscription());
   const coming = pushManager.subscribe(options);
   triesWaiting.set(pushManager, (triesWaiting.get(pushManager) ?? 0) + 1);
   try {
     const subscription = await serviceWithin(coming);
-    endpointsTaken.add(subscription.endpoint);
-    return subscription;
+    endpointsTaken.set(subscription.endpoint, (endpointsTaken.get(subscription.endpoint) ?? 0) + 1);
+    return { subscription, giveUp: async () => (held ? undefined : takeBack(pushManager, subscription, 1)) };
   } catch (err) {
-    if (!held) {
-      void coming
-        .then(async (late) => {
-          if (!triesWaiting.get(pushManager) && !endpointsTaken.has(late.endpoint)) await late.unsubscribe();
-        })
-        .catch(() => undefined);
-    }
+    if (!held) void coming.then((late) => takeBack(pushManager, late, 0)).catch(() => undefined);
     throw err;
   } finally {
     triesWaiting.set(pushManager, (triesWaiting.get(pushManager) ?? 1) - 1);
@@ -128,7 +142,8 @@ async function existingRegistrationFor(accountId: string): Promise<ServiceWorker
  * Asks for notification permission, subscribes this browser's push manager
  * with the backend's VAPID key, and posts the subscription so the backend
  * can push to it. Throws if permission is denied, or if either request
- * fails — the caller shows that as an error, same as syncMessages.
+ * fails — the caller shows that as an error, same as syncMessages. Where the
+ * last one fails, a subscription this call made is unsubscribed first.
  */
 export async function subscribeToPush(params: SubscribeToPushParams): Promise<void> {
   // Pinned up front: a switch of account while the permission prompt is open does not move this to the other one.
@@ -147,21 +162,26 @@ export async function subscribeToPush(params: SubscribeToPushParams): Promise<vo
   const { publicKey } = (await keyResponse.json()) as { publicKey: string };
 
   const registration = await registrationFor(accountId);
-  const subscription = await subscribeWithin(registration.pushManager, {
+  const { subscription, giveUp } = await subscribeWithin(registration.pushManager, {
     userVisibleOnly: true,
     applicationServerKey: base64UrlToUint8Array(publicKey),
   });
 
-  const subscribeResponse = await apiFetch(
-    '/push/subscribe',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pubkey: params.publicKeyHex, subscription: subscription.toJSON() }),
-    },
-    apiOptions,
-  );
-  if (!subscribeResponse.ok) throw new Error(`Could not register for push (${subscribeResponse.status}).`);
+  try {
+    const subscribeResponse = await apiFetch(
+      '/push/subscribe',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pubkey: params.publicKeyHex, subscription: subscription.toJSON() }),
+      },
+      apiOptions,
+    );
+    if (!subscribeResponse.ok) throw new Error(`Could not register for push (${subscribeResponse.status}).`);
+  } catch (err) {
+    await giveUp();
+    throw err;
+  }
 }
 
 const SUBSCRIBED_SETTING = 'push-subscribed-at';
@@ -172,8 +192,9 @@ export async function isPushSubscribed(accountId: string = accountsRepo.activeNo
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || typeof Notification === 'undefined') return false;
   if (Notification.permission !== 'granted') return false;
   try {
-    const registration = await existingRegistrationFor(accountId);
-    return (await registration?.pushManager.getSubscription()) != null;
+    const registration = await workerWithin(existingRegistrationFor(accountId));
+    if (!registration) return false;
+    return (await serviceWithin(registration.pushManager.getSubscription())) != null;
   } catch {
     return false;
   }

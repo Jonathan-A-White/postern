@@ -300,3 +300,78 @@ describe('mw-ezd6y6w AC-2: a subscription that comes after the app gave up', () 
     expect(late.unsubscribe).toHaveBeenCalledOnce();
   });
 });
+
+/** The browser holds `late` once it has answered, until an unsubscribe of it gets through: the first one does `firstTry`. */
+function comeLate(service: ReturnType<typeof silentPushService>, endpoint: string, firstTry: () => Promise<boolean>) {
+  const late = subscriptionAt(endpoint);
+  let held: typeof late | null = late;
+  late.unsubscribe.mockImplementation(async () => {
+    held = null;
+    return true;
+  });
+  late.unsubscribe.mockImplementationOnce(firstTry);
+  service.pushManager.getSubscription.mockImplementation(async () => held);
+  service.answer[0](late);
+  return late;
+}
+
+describe('mw-uir710e AC-6: a late subscription is taken back though the first unsubscribe fails', () => {
+  it('is unsubscribed by a second try where the first is refused', async () => {
+    const service = silentPushService();
+    await gaveUp(service);
+
+    const late = comeLate(service, 'https://push.example/refused-once', () => Promise.reject(new Error('AbortError')));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late.unsubscribe).toHaveBeenCalledTimes(2);
+    expect(await push.isPushSubscribed('1')).toBe(false);
+  });
+
+  it('is unsubscribed by a second try where the first never answers', async () => {
+    const service = silentPushService();
+    await gaveUp(service);
+
+    const late = comeLate(service, 'https://push.example/silent-once', () => new Promise<boolean>(() => undefined));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(late.unsubscribe).toHaveBeenCalledTimes(2);
+    expect(await push.isPushSubscribed('1')).toBe(false);
+  });
+
+  it('is not tried again where a later try has had it in the meantime', async () => {
+    const service = silentPushService();
+    await gaveUp(service);
+
+    const late = comeLate(service, 'https://push.example/taken-meanwhile', () => new Promise<boolean>(() => undefined));
+    await vi.advanceTimersByTimeAsync(0);
+    const second = watch(push.subscribeToPush({ publicKeyHex: PUBKEY, unlockedKey: MASTER }));
+    await vi.waitFor(() => expect(service.answer).toHaveLength(2));
+    service.answer[1](late);
+    await vi.waitFor(() => expect(second.said).toBe('subscribed'));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(late.unsubscribe).toHaveBeenCalledOnce();
+  });
+});
+
+describe('mw-uir710e AC-7: isPushSubscribed gives up on a browser that never answers', () => {
+  /** What isPushSubscribed('1') has answered `ms` later: undefined while it is still waiting. */
+  async function answeredAfter(ms: number): Promise<boolean | undefined> {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let answered: boolean | undefined;
+    void push.isPushSubscribed('1').then((on) => {
+      answered = on;
+    });
+    await vi.advanceTimersByTimeAsync(ms);
+    return answered;
+  }
+
+  it('answers false when getSubscription never settles', async () => {
+    const { registrations } = installPushRegistrations();
+    registrations[0].pushManager.getSubscription.mockImplementation(() => new Promise(() => undefined));
+    expect(await answeredAfter(30_000)).toBe(false);
+  });
+
+  it('answers false when getRegistration never settles', async () => {
+    installPushRegistrations();
+    vi.mocked(navigator.serviceWorker.getRegistration).mockImplementation(() => new Promise(() => undefined));
+    expect(await answeredAfter(10_000)).toBe(false);
+  });
+});

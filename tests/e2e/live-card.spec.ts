@@ -9,10 +9,15 @@ import { shot, sized } from './shot';
 
 test.use({ serviceWorkers: 'block', viewport: sized({ width: 360, height: 780 }) });
 
+/** The page's clock, and what the card and its ticks are stamped from: a fixed daytime moment, in the host's own zone.
+ * A tick of another day reads with its weekday first, which the pattern below does not allow (mw-06ggew.100). */
+const NOW = new Date(2026, 8, 30, 12, 0);
+
 test('a live card lists its items with links and ticks them off', async ({ page }) => {
   const mnemonic = createMnemonic();
   const governor = PrivateKey.fromHex(Buffer.from(await deriveMasterKey(mnemonic)).toString('hex'));
-  await stubBackend(page, governor, undefined, { liveCard: true });
+  await page.clock.setFixedTime(NOW);
+  await stubBackend(page, governor, undefined, { liveCard: true, now: NOW.getTime() });
   await seedVault(page, mnemonic);
 
   await page.goto('/');

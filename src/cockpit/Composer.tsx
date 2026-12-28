@@ -20,7 +20,8 @@ import { quoteBlock } from './quote';
 import { usePromptCall } from './usePromptCall';
 import { APP_NAME } from './holdBar';
 import { useComposerSettings } from './talkSettings';
-import { keepFailedWords, useDraft } from './useDraft';
+import { dropSentWords, keepFailedWords, useDraft } from './useDraft';
+import { useLateWords } from './useLateWords';
 import { useLiveRoom } from './useLiveRoom';
 import { usePictureViewer } from 'pwa-kit/picture-viewer';
 import { PosternPictureViewer } from './PosternPictureViewer';
@@ -60,6 +61,7 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
   const draftKey = draftsRepo.keyFor(thread, re);
   const draft = useDraft(draftKey, text, setText, prefill);
   const { takeShared } = draft;
+  const late = useLateWords({ draftKey, accountId, text, setText, prefill });
   const prompt = usePromptCall(text, setText);
   const settings = useComposerSettings();
   const { run } = useSend();
@@ -92,6 +94,7 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
   function refuse(file: { name: string; type: string; size: number }): string | undefined {
     const refusal = refuseFile(file);
     if (!refusal && file instanceof Blob && !file.type.startsWith('image/')) others.current.set(file.name, file);
+    if (!refusal) late.takes(file.name);
     return refusal;
   }
 
@@ -107,6 +110,7 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
   // cuts a picture down before its upload. Should the phone fail to keep it, the toast says so and his words and files come back.
   function send({ text: words, files }: ComposerMessage): boolean {
     markSend('tap');
+    late.sent();
     const body = `${quote ? quoteBlock(quote) : ''}${words}`;
     void run(() => sendToThread(thread, body, files, re, undefined, accountId)).then((queued) => {
       if (queued) return;
@@ -121,7 +125,9 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
     // A spoken send leaves the box as it is (voice-kit composer 0.9.2, mw-06ggew.28): words there that are not the ones
     // going are a later hold's, and their draft stays with them.
     const boxed = text.trim();
-    if (!boxed || boxed === words) draft.discard();
+    if (alive()) {
+      if (!boxed || boxed === words) draft.discard();
+    } else if (boxed === words) dropSentWords(draftKey, words, accountId);
     others.current.clear();
     setOpen(root.current?.querySelector<HTMLElement>('[data-testid="composer"]')?.dataset.layout === 'bar' ? 'bar' : 'box');
     onClearQuote?.();
@@ -136,7 +142,7 @@ export function Composer({ thread, placeholder = 'Message the Mayor…', quote, 
         open={open}
         appName={APP_NAME}
         text={text}
-        onTextChange={setText}
+        onTextChange={late.changeText}
         onSend={send}
         refuseFile={refuse}
         onNotice={(message) => toast(message, 'error')}

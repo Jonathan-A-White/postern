@@ -64,3 +64,13 @@ Feature: A spoken send leaves the box's words and their draft alone (mw-06ggew.3
     Given a Needs card for bead "mw-x" with "tell me more" typed as his reply
     When he sends it and leaves the screen before it fails
     Then the draft of the bead "mw-x" holds "tell me more"
+
+  Scenario: mw-06ggew.157: words a hold hands back after he has left the screen go into the draft under what is there
+    Given a channel's composer with "the old words" in the box, saved as its draft
+    When he leaves the screen and then the hold hands the box back as "the old words and the new"
+    Then the draft holds "the old words and the new"
+
+  Scenario: mw-06ggew.157: a spoken send that goes after he has left keeps what he typed there since
+    Given a channel's composer with "said aloud" in the box, saved as its draft
+    When he leaves the screen, types "typed since" there, and then the spoken send of "said aloud" goes
+    Then the draft holds "typed since"

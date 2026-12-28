@@ -46,6 +46,9 @@ async function queueTurn(turn: TalkTurn, files: OutgoingFile[], accountId: strin
   for (const [index, record] of records.entries()) await sendTurn(record, index === 0 ? files : undefined, accountId);
 }
 
+/** The lines open now: each is offered a turn made on a line of its account that he has left (mw-06ggew.157). */
+const openLines = new Set<(accountId: string, left: Extract<TalkLineEvent, { type: 'left' }>) => void>();
+
 /** What begin() says: the line took the turn, or did not and says why in the words the screen shows. */
 export type WordsBegin = { taken: true } | { taken: false; status: string };
 
@@ -165,12 +168,28 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
     lineNow.current = line;
   }, [line]);
 
-  /** Words that come back after a switch of account has taken the line: it takes no feed, so the turn it would have made
-   * is queued as the account it was spoken in (mw-ncb3zqc). True when that was so. */
+  useEffect(() => {
+    const take = (from: string, left: Extract<TalkLineEvent, { type: 'left' }>) => {
+      // a line opened to start a new talk, holding none yet, is not on the talk he left
+      if (from === accountId && (lineNow.current.talk || !fresh)) feed(left);
+    };
+    openLines.add(take);
+    return () => void openLines.delete(take);
+  }, [accountId, fresh, feed]);
+
+  /** Words that come back once the line has gone (he left the screen, or switched account): it takes no feed, so the turn
+   * it would have made is queued as the account it was spoken in (mw-ncb3zqc, mw-06ggew.157), and a line open on the
+   * same talk by then is shown it. True when that was so. */
   function sendLeftTurn(text: string): boolean {
-    if (alive() || activeAccountDbId() === accountId) return false;
-    const { outgoing, outgoingPictures } = talkLine(lineNow.current, { type: 'release', text });
-    if (outgoing) queueTurn(outgoing, outgoingPictures ?? [], accountId).catch(() => toastWordsNotSent(outgoing.text));
+    if (alive()) return false;
+    const { outgoing, outgoingPictures = [] } = talkLine(lineNow.current, { type: 'release', text });
+    if (outgoing) {
+      const left = { type: 'left' as const, turn: outgoing, pictures: outgoingPictures, at: now(), here: hereNow.current, recorded: recordedNow.current };
+      queueTurn(outgoing, outgoingPictures, accountId).then(
+        () => openLines.forEach((take) => take(accountId, left)),
+        () => toastWordsNotSent(outgoing.text),
+      );
+    }
     return true;
   }
 
@@ -432,6 +451,8 @@ export function useTalkLine({ fresh = false, onAnswerSpoken }: { fresh?: boolean
       feed({ type: 'cancel' });
       return;
     }
+    // a stretch that could not be made out is told by the hold's notice, which a line he has left no longer shows
+    if (released.status === 'heard' && released.missed && !alive()) toast(released.missed, 'error');
     // words the recogniser showed but did not settle ('kept') still go: the line has no box to keep them in
     if (sendLeftTurn(released.text)) return;
     feed({ type: 'release', text: released.text });

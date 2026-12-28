@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.236",
+    "date": "2026-12-28",
+    "story": "mw-uir710e",
+    "kind": "fixed",
+    "text": "when turning notifications on fails, the app no longer says after a reload that they are on."
+  },
+  {
     "version": "0.8.235",
     "date": "2026-12-28",
     "story": "mw-06ggew.155",

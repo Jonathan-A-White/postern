@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.242",
+    "date": "2026-12-29",
+    "story": "mw-06ggew.164",
+    "kind": "fixed",
+    "text": "if your phone cannot forget your key when you tap Lock on the key and licence screen, that screen now tells you."
+  },
+  {
     "version": "0.8.241",
     "date": "2026-12-29",
     "story": "mw-06ggew.162",

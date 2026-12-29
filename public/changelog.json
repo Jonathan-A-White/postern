@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.243",
+    "date": "2026-12-29",
+    "story": "mw-06ggew.168",
+    "kind": "fixed",
+    "text": "A message or an answer now goes even when the phone cannot read its own records on the way."
+  },
+  {
     "version": "0.8.242",
     "date": "2026-12-29",
     "story": "mw-06ggew.164",

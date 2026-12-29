@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.243
+_2026-12-29_
+- Fixed: A message or an answer now goes even when the phone cannot read its own records on the way.
+
 ## 0.8.242
 _2026-12-29_
 - Fixed: if your phone cannot forget your key when you tap Lock on the key and licence screen, that screen now tells you.

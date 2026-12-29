@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.245",
+    "date": "2026-12-29",
+    "story": "mw-06ggew.173",
+    "kind": "fixed",
+    "text": "words you are saying when you leave a screen now stay in that message box, unsent."
+  },
+  {
     "version": "0.8.243",
     "date": "2026-12-29",
     "story": "mw-06ggew.168",

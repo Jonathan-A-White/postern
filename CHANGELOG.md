@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.245
+_2026-12-29_
+- Fixed: words you are saying when you leave a screen now stay in that message box, unsent.
+
 ## 0.8.243
 _2026-12-29_
 - Fixed: A message or an answer now goes even when the phone cannot read its own records on the way.

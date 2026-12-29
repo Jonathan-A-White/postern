@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.248
+_2026-12-29_
+- Fixed: A filter you save or delete, or a thread you archive, stays with the account you did it in, even if you switch straight away.
+
 ## 0.8.246
 _2026-12-29_
 - Fixed: A step you have approved no longer asks to be approved again when you leave the screen and come back before it has run.

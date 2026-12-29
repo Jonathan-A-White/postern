@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.248",
+    "date": "2026-12-29",
+    "story": "mw-06ggew.165",
+    "kind": "fixed",
+    "text": "A filter you save or delete, or a thread you archive, stays with the account you did it in, even if you switch straight away."
+  },
+  {
     "version": "0.8.246",
     "date": "2026-12-29",
     "story": "mw-06ggew.143",

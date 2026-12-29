@@ -117,6 +117,8 @@ export function App() {
   const vault = vaultRead?.account === accountId ? vaultRead.row : undefined;
   const resumed = resumedFor === accountId;
   const resumeError = resumeFailure?.account === accountId ? resumeFailure.message : null;
+  // With its key set, what the launch could not read is over: a later Lock must not say it again (mw-06ggew.160).
+  if (key && resumeError !== null) setResumeFailure(undefined);
   const dbTrouble = useSyncExternalStore(onDbTrouble, getDbTrouble, getDbTrouble);
 
   // Where he is, kept on every move, is where a bare open puts him back (src/nav/lastRoute.ts).

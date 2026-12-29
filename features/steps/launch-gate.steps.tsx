@@ -16,11 +16,18 @@ import { RELOAD_AFTER_MS, getDbTrouble, noteDbChanged, resetDbTrouble } from '..
 import * as keySession from '../../src/services/keySession';
 import { lock } from '../../src/services/keySession';
 import { stopLive } from '../../src/services/live';
+import { createMnemonic, deriveAesKeyFromPhrase, deriveMasterKey, publicKeyHexFromMasterKey, wrapKey } from '../../src/services/vault';
 import { reloadPage } from '../../src/nav/reload';
 
 vi.mock('../../src/nav/reload', () => ({ reloadPage: vi.fn() }));
 
 const CIPHERTEXT = 'c2VjcmV0';
+
+// His key behind a recovery phrase, so the door can unlock it for real.
+const PHRASE = createMnemonic();
+const SALT = new Uint8Array(16).fill(3);
+const MASTER = await deriveMasterKey(PHRASE);
+const WRAPPED = await wrapKey(MASTER, await deriveAesKeyFromPhrase(PHRASE, SALT));
 
 function row(txid: string, cls: MessageRow['class'], seq: number, ciphertext = `${CIPHERTEXT}${seq}`): MessageRow {
   return { id: `${txid}:0`, txid, vout: 0, seq, class: cls, to: 'phone', from: 'mayor', ts: 1_790_000_000 + seq, ciphertext, direction: 'received', read: true };
@@ -51,6 +58,9 @@ function holdThreeRows(): Promise<unknown> {
 const ids = async (): Promise<string[]> => (await db.messages.toArray()).map((r) => r.txid).sort();
 const openApp = (): void => void render(<App />);
 const doorIsShown = async (): Promise<void> => void (await screen.findByLabelText('Recovery phrase'));
+const saysEarlierUnread = async (): Promise<void> => {
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/earlier unlock could not be read.*the session row is torn/i));
+};
 
 afterAll(async () => {
   cleanup();
@@ -112,8 +122,30 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario, AfterEachScenario }) =
     });
     When('the app is opened on a phone with a key set up', openApp);
     Then('the door is shown', doorIsShown);
-    And("the Unlock screen's error line says the earlier unlock could not be read", async () => {
-      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/earlier unlock could not be read.*the session row is torn/i));
+    And("the Unlock screen's error line says the earlier unlock could not be read", saysEarlierUnread);
+  });
+
+  Scenario('mw-06ggew.160 AC-1: once he has unlocked, a later Lock leaves no line about the earlier unlock on the door', ({ Given, When, Then, And }) => {
+    Given('the kept session cannot be read', () => {
+      vi.spyOn(keySession, 'resumeSession').mockRejectedValue(new Error('the session row is torn'));
+    });
+    When('the app is opened on a phone whose key his recovery phrase opens', async () => {
+      await vaultRepo.save({ mode: 'phrase', ciphertext: WRAPPED.ciphertext, iv: WRAPPED.iv, salt: SALT, publicKeyHex: publicKeyHexFromMasterKey(MASTER) });
+      openApp();
+    });
+    Then("the Unlock screen's error line says the earlier unlock could not be read", saysEarlierUnread);
+    When('he unlocks at the door with his recovery phrase', async () => {
+      await userEvent.type(screen.getByLabelText('Recovery phrase'), PHRASE);
+      await userEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+      await waitFor(() => expect(screen.queryByLabelText('Recovery phrase')).toBeNull());
+    });
+    And('he locks', async () => {
+      await act(async () => void (await lock()));
+      await doorIsShown();
+    });
+    Then('the door has no line about the earlier unlock', () => {
+      expect(screen.queryByText(/earlier unlock could not be read/i)).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
     });
   });
 

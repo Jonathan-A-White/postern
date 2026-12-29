@@ -23,6 +23,14 @@ Feature: The launch never sits on a padlock with no word (mw-4gkijo.1)
     Then the door is shown
     And the Unlock screen's error line says the earlier unlock could not be read
 
+  Scenario: mw-06ggew.160 AC-1: once he has unlocked, a later Lock leaves no line about the earlier unlock on the door
+    Given the kept session cannot be read
+    When the app is opened on a phone whose key his recovery phrase opens
+    Then the Unlock screen's error line says the earlier unlock could not be read
+    When he unlocks at the door with his recovery phrase
+    And he locks
+    Then the door has no line about the earlier unlock
+
   Scenario: mw-4gkijo.1 AC-4: a blocked database open shows the waiting text and recovers on Try again
     Given another window holds an older copy of the database open
     When the app is opened on a phone with a key set up

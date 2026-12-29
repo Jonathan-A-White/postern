@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 // means moving it here, in dependencies, and in allowScripts: a pin moved only
 // in dependencies has its install scripts skipped.
 const PINS: Record<string, string> = {
-  'voice-kit': 'eb2239cef5d73da0d777de0f39d7195e5deb5b45',
+  'voice-kit': 'b81fd4b4d1e7961ed6746626ff6223ac572d30e4',
   'pwa-kit': '61cf5ba82fbf326538c0dad4b3dff377a5eb5434',
   'audible-kit': '273fadf8733ab4c99fbbfcde618a8eeb6d5fb0d4',
 }

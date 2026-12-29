@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.240",
+    "date": "2026-12-29",
+    "story": "mw-06ggew.160",
+    "kind": "fixed",
+    "text": "Once you have unlocked, the lock screen no longer repeats that your earlier unlock could not be read."
+  },
+  {
     "version": "0.8.238",
     "date": "2026-12-28",
     "story": "mw-mr4xgrw.275",

@@ -77,3 +77,8 @@ export function useHandsApproval(bead: string, step: HandsStep): HandsApproval |
   const snapshot = useCallback(() => approvalOf(key, run), [key, run]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
+
+/** For tests: a new page load remembers nothing. */
+export function forgetHandsWork(): void {
+  approvals.clear();
+}

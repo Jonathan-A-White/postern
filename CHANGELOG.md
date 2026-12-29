@@ -2,6 +2,10 @@
 
 What changed in each version of Postern, newest first. The app shows the same lines from `public/changelog.json`.
 
+## 0.8.241
+_2026-12-29_
+- Fixed: leaving Settings while a new account is being checked, then adding again, can no longer add the same account twice.
+
 ## 0.8.240
 _2026-12-29_
 - Fixed: Once you have unlocked, the lock screen no longer repeats that your earlier unlock could not be read.

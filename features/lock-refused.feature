@@ -45,3 +45,20 @@ Feature: Lock now says so when the phone could not forget the key (mw-06ggew.146
     And he unlocks at the door with his recovery phrase
     And the phone deletes again and he taps Lock now in the app
     Then the Unlock door has no line about the key and no toast says it
+
+  Scenario: mw-06ggew.164 AC-1: a Lock the phone refuses on the Key screen is said there
+    Given the Key screen is open, unlocked, on a phone that refuses to delete the kept key
+    When he taps Lock on the Key screen
+    Then the Key screen says once, as an alert, that the phone could not forget the key
+
+  Scenario: mw-06ggew.164 AC-2: a Lock on the Key screen that is written shows no line
+    Given the Key screen is open and unlocked
+    When he taps Lock on the Key screen and the kept key is deleted
+    Then the Key screen is locked with no line about the key
+
+  Scenario: mw-06ggew.164 AC-3: unlocking on the Key screen takes the line away
+    Given the Key screen is open, unlocked, on a phone that refuses to delete the kept key
+    When he taps Lock on the Key screen
+    Then the Key screen says once, as an alert, that the phone could not forget the key
+    When he unlocks on the Key screen with his recovery phrase
+    Then the Key screen is unlocked with no line about the key

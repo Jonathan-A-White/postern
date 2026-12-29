@@ -2,8 +2,9 @@ import { Fragment, useEffect, useState } from 'react';
 import { vaultRepo } from '../data/repositories';
 import type { PrfFallbackReason, VaultRow } from '../data/db';
 import { isWebAuthnAvailable, createPrfPasskey, getPrfSecret, describeUnlockError } from '../services/webauthnPrf';
-import { getKey, setKeyFor, lock as lockSession } from '../services/keySession';
+import { LOCK_NOT_FORGOTTEN, getKey, setKeyFor, lock as lockSession } from '../services/keySession';
 import { getActiveAccount } from '../services/accounts';
+import { useLockRefused } from '../cockpit/hooks';
 import {
   createMnemonic,
   isValidMnemonic,
@@ -184,6 +185,8 @@ export function KeyVault() {
   const [licenceState, setLicenceState] = useState<LicenceState>({ name: 'checking' });
   const [licenceRefreshToken, setLicenceRefreshToken] = useState(0);
   const alive = useAlive();
+  // A Lock the phone would not write. Held by the session, because this screen is mounted again as the key drops.
+  const notForgotten = useLockRefused();
   // Key work in flight disables the buttons and the phrase box, and outlives this screen (issuerWork.ts).
   const busy = useKeyWork();
   // Set when the saved row keeps the key by the phrase and not by the fingerprint. The row is the one source: this
@@ -432,6 +435,12 @@ export function KeyVault() {
       {error && (
         <p role="alert" className="text-danger [overflow-wrap:anywhere]">
           {error}
+        </p>
+      )}
+
+      {notForgotten && (
+        <p role="alert" className="text-danger [overflow-wrap:anywhere]">
+          {LOCK_NOT_FORGOTTEN}
         </p>
       )}
 

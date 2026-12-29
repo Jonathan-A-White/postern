@@ -1,5 +1,5 @@
-// features/steps/lock-refused.steps.tsx — runs features/lock-refused.feature (mw-06ggew.146, mw-06ggew.150): the real
-// Me screen, and the whole <App /> with its door, over the real session store (fake-indexeddb). The phone that refuses
+// features/steps/lock-refused.steps.tsx — runs features/lock-refused.feature (mw-06ggew.146, mw-06ggew.150,
+// mw-06ggew.164): the real Me screen, and the whole <App /> with its door and its Key screen, over the real session store (fake-indexeddb). The phone that refuses
 // the delete is one whose session store still reads but rejects every delete, as a full or failing disk does, so the
 // wrapped key stays where it was.
 import '@testing-library/react/dont-cleanup-after-each';
@@ -90,6 +90,30 @@ async function typeAtTheDoor(words: string): Promise<void> {
 }
 
 const alerts = () => screen.queryAllByRole('alert').map((alert) => alert.textContent);
+
+/** The whole app on the Key screen, unlocked: Lock mounts that screen again, outside the shell (src/App.tsx). */
+async function openKeyScreen(refusing: boolean): Promise<void> {
+  await unlock();
+  if (refusing) refuseDeletes();
+  window.history.pushState({}, '', '/?v=key');
+  render(<App />);
+  await screen.findByRole('button', { name: 'Lock' });
+}
+
+async function tapLockOnKeyScreen(): Promise<void> {
+  fireEvent.click(screen.getByRole('button', { name: 'Lock' }));
+  await screen.findByLabelText('Recovery phrase');
+  await settle();
+}
+
+async function keyScreenSaysIt(): Promise<void> {
+  expect(screen.getByRole('heading', { name: 'The key vault' })).toBeInTheDocument();
+  await waitFor(() => expect(alerts()).toEqual([SAID]));
+  expect(screen.getAllByText(SAID)).toHaveLength(1);
+  expect(currentToasts()).toEqual([]);
+  expect(document.body).not.toHaveTextContent(/QuotaExceededError|disk is full/);
+  expect(await kept()).toBeDefined();
+}
 
 /** The line is on the door, once, and nothing else says it. */
 function doorSaysIt(): void {
@@ -236,6 +260,41 @@ describeFeature(feature, ({ Scenario, BeforeEachScenario }) => {
       expect(screen.getByLabelText('Recovery phrase')).toBeInTheDocument();
       nothingSaid();
       expect(document.body).not.toHaveTextContent(SAID);
+    });
+  });
+
+  Scenario('mw-06ggew.164 AC-1: a Lock the phone refuses on the Key screen is said there', ({ Given, When, Then }) => {
+    Given('the Key screen is open, unlocked, on a phone that refuses to delete the kept key', () => openKeyScreen(true));
+    When('he taps Lock on the Key screen', tapLockOnKeyScreen);
+    Then('the Key screen says once, as an alert, that the phone could not forget the key', keyScreenSaysIt);
+  });
+
+  Scenario('mw-06ggew.164 AC-2: a Lock on the Key screen that is written shows no line', ({ Given, When, Then }) => {
+    Given('the Key screen is open and unlocked', () => openKeyScreen(false));
+    When('he taps Lock on the Key screen and the kept key is deleted', async () => {
+      await tapLockOnKeyScreen();
+      await waitFor(async () => expect(await kept()).toBeUndefined());
+      await settle();
+    });
+    Then('the Key screen is locked with no line about the key', () => {
+      expect(screen.getByText('The key is locked.')).toBeInTheDocument();
+      nothingSaid();
+    });
+  });
+
+  Scenario('mw-06ggew.164 AC-3: unlocking on the Key screen takes the line away', ({ Given, When, Then }) => {
+    Given('the Key screen is open, unlocked, on a phone that refuses to delete the kept key', () => openKeyScreen(true));
+    When('he taps Lock on the Key screen', tapLockOnKeyScreen);
+    Then('the Key screen says once, as an alert, that the phone could not forget the key', keyScreenSaysIt);
+    When('he unlocks on the Key screen with his recovery phrase', async () => {
+      await typeAtTheDoor(PHRASE);
+      await screen.findByText('Key unlocked');
+      await settle();
+    });
+    Then('the Key screen is unlocked with no line about the key', () => {
+      expect(screen.getByText('Key unlocked')).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(SAID);
+      expect(currentToasts()).toEqual([]);
     });
   });
 });

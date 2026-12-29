@@ -12,40 +12,45 @@ import type { HandsStep } from '../model/hands';
 import type { WaitsOn } from '../model/needs';
 import { usesPasskey } from '../services/hands';
 import { approveHandsStep, describeSendError, sendToThread, useSend } from './send';
+import { beginApproval, useHandsApproval } from './handsWork';
 
 /**
  * What a step offers under its commands: what it waits on, or Approve and run and "I did it myself".
  * The same control on the Needs card and under the step's comment on the bead's page.
  */
-export function StepRun({ bead, step, waitsOn, approvedAt, onApproved }: { bead: string; step: HandsStep; waitsOn?: WaitsOn[]; approvedAt?: number; onApproved?: (at: number) => void }) {
+export function StepRun({ bead, step, waitsOn }: { bead: string; step: HandsStep; waitsOn?: WaitsOn[] }) {
   const { busy, run } = useSend();
   const [confirming, setConfirming] = useState(false);
-  const [approvedHere, setApprovedHere] = useState<number>();
   const [asking, setAsking] = useState(false);
   const [failure, setFailure] = useState<string>();
   const alive = useAlive();
-  const approvedAtNow = approvedAt ?? approvedHere;
+  const approval = useHandsApproval(bead, step);
+  const sending = approval !== undefined && !approval.sent;
+  const approved = approval?.sent === true;
   const root = step.as === 'root';
   const ranOk = step.ran && step.ran.exit === 0;
   const where = `${root ? 'as root' : 'as you'} on ${step.host}`;
 
   async function approve() {
+    const done = beginApproval(bead, step);
+    if (!done) return;
     setFailure(undefined);
-    const sent = await run(
+    await run(
       () =>
-        approveHandsStep(bead, step).catch((err: unknown) => {
-          if (alive()) setFailure(describeSendError(err));
-          throw err;
-        }),
+        approveHandsStep(bead, step).then(
+          (delivered) => {
+            done(true);
+            return delivered;
+          },
+          (err: unknown) => {
+            done(false);
+            if (alive()) setFailure(describeSendError(err));
+            throw err;
+          },
+        ),
       `Approved — ${step.id} runs ${where}`,
     );
-    if (!alive()) return;
-    setConfirming(false);
-    if (sent) {
-      const at = Date.now();
-      setApprovedHere(at);
-      onApproved?.(at);
-    }
+    if (alive()) setConfirming(false);
   }
 
   /** A passkey phone's one tap: the fingerprint is the confirmation. A phrase-wrapped key asks him to confirm first. */
@@ -63,7 +68,7 @@ export function StepRun({ bead, step, waitsOn, approvedAt, onApproved }: { bead:
 
   return (
     <>
-      {!ranOk && !approvedAtNow && waitsOn && (
+      {!ranOk && !approved && waitsOn && (
         <p className="text-[13px] text-muted">
           Waits on:{' '}
           {waitsOn.map((item, i) => (
@@ -80,14 +85,14 @@ export function StepRun({ bead, step, waitsOn, approvedAt, onApproved }: { bead:
           ))}
         </p>
       )}
-      {!ranOk && !approvedAtNow && !waitsOn && (
+      {!ranOk && !approved && !waitsOn && (
         confirming ? (
           <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-2.5" role="group" aria-label="Confirm">
             <p className="text-[13px]">
               Run <span className="font-mono font-semibold">{step.id}</span> {where}? It runs exactly the text above.
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={root ? 'danger' : 'primary'} icon="fingerprint" busy={busy} onClick={() => void approve()}>
+              <Button size="sm" variant={root ? 'danger' : 'primary'} icon="fingerprint" busy={busy || sending} onClick={() => void approve()}>
                 Confirm and run
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
@@ -97,10 +102,10 @@ export function StepRun({ bead, step, waitsOn, approvedAt, onApproved }: { bead:
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" icon="play" busy={asking || busy} onClick={() => void tapApprove()}>
+            <Button size="sm" variant="primary" icon="play" busy={asking || busy || sending} onClick={() => void tapApprove()}>
               {step.ran ? 'Approve and run again' : 'Approve and run'}
             </Button>
-            <Button size="sm" variant="ghost" icon="hand" disabled={busy || asking} onClick={() => void run(() => sendToThread({ bead }, `I ran step ${step.id} myself.`), 'Told the Mayor')}>
+            <Button size="sm" variant="ghost" icon="hand" disabled={busy || asking || sending} onClick={() => void run(() => sendToThread({ bead }, `I ran step ${step.id} myself.`), 'Told the Mayor')}>
               I did it myself
             </Button>
             {failure && (
@@ -115,8 +120,18 @@ export function StepRun({ bead, step, waitsOn, approvedAt, onApproved }: { bead:
   );
 }
 
+/** His approval has gone and no run has been told yet: said on the Needs card and on the bead's page alike. */
+function ApprovedChip({ bead, step }: { bead: string; step: HandsStep }) {
+  const approval = useHandsApproval(bead, step);
+  if (!approval?.sent || step.ran?.exit === 0) return null;
+  return (
+    <Chip tone="working" icon="clock">
+      approved, running…
+    </Chip>
+  );
+}
+
 function StepCard({ bead, title, step, waitsOn }: { bead: string; title: string; step: HandsStep; waitsOn?: WaitsOn[] }) {
-  const [approvedAt, setApprovedAt] = useState<number>();
   const [showWayBack, setShowWayBack] = useState(false);
   const root = step.as === 'root';
   const ranOk = step.ran && step.ran.exit === 0;
@@ -137,11 +152,7 @@ function StepCard({ bead, title, step, waitsOn }: { bead: string; title: string;
               failed, exit {step.ran.exit}
             </Chip>
           ))}
-        {!step.ran && approvedAt && (
-          <Chip tone="working" icon="clock">
-            approved, running…
-          </Chip>
-        )}
+        <ApprovedChip bead={bead} step={step} />
         <IconButton icon="mic" label="Talk" size="sm" className="ml-auto" onClick={() => navigate({ view: 'line', about: { kind: 'bead', id: bead, title } })} />
       </div>
       {step.ran && !ranOk && step.ran.why && (
@@ -160,7 +171,7 @@ function StepCard({ bead, title, step, waitsOn }: { bead: string; title: string;
           {showWayBack && <div className="mt-1.5"><CodeBlock text={step.way_back} className="overflow-x-auto rounded-lg bg-canvas p-2.5 font-mono text-[12px] whitespace-pre-wrap break-all text-muted" /></div>}
         </div>
       )}
-      <StepRun bead={bead} step={step} waitsOn={waitsOn} approvedAt={approvedAt} onApproved={setApprovedAt} />
+      <StepRun bead={bead} step={step} waitsOn={waitsOn} />
     </li>
   );
 }
@@ -192,6 +203,9 @@ export function StepUnderComment({ bead, step, waitsOn }: { bead: string; step: 
           )}
         </p>
       )}
+      <div className="flex flex-wrap empty:hidden">
+        <ApprovedChip bead={bead} step={step} />
+      </div>
       <StepRun bead={bead} step={step} waitsOn={waitsOn} />
     </div>
   );

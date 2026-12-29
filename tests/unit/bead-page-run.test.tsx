@@ -9,6 +9,7 @@ import { db } from '../../src/data/db';
 import { viewRepo } from '../../src/data/repositories';
 import { fixtureView, handsStep } from '../support/cockpit-fixture';
 import { approveHandsStep } from '../../src/cockpit/send';
+import { forgetHandsWork } from '../../src/cockpit/handsWork';
 import type { HandsStep } from '../../src/model/hands';
 import type { Need, ViewBead } from '../../src/model/view';
 
@@ -41,6 +42,7 @@ async function store(opts: { ran?: HandsStep['ran']; waits?: boolean } = {}): Pr
 describe('a hands step on the bead page', () => {
   beforeEach(async () => {
     vi.mocked(approveHandsStep).mockClear();
+    forgetHandsWork();
     await Promise.all([db.view.clear(), db.answers.clear(), db.beadDetails.clear(), db.messages.clear()]);
   });
   afterEach(() => cleanup());

@@ -15,6 +15,7 @@ import { stopLive } from '../../src/services/live';
 import { createMnemonic, deriveAesKeyFromPhrase, deriveMasterKey, publicKeyHexFromMasterKey, wrapKey } from '../../src/services/vault';
 import { currentToasts, dismissAllToasts } from '../../src/ui/toastStore';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
+import { settlePhone } from '../../tests/support/empty-phone';
 
 const KEY = new Uint8Array(32).fill(7);
 const SAID = 'Locked here, but this phone could not forget the key. Opening the app again today may not ask for your fingerprint.';
@@ -134,6 +135,7 @@ async function fresh(): Promise<void> {
   await settle();
   dismissAllToasts();
   window.history.pushState({}, '', '/');
+  await settlePhone();
   await Promise.all([db.session.clear(), db.vault.clear(), db.settings.clear()]);
   await vaultRepo.save({ mode: 'phrase', ciphertext: WRAPPED.ciphertext, iv: WRAPPED.iv, salt: SALT, publicKeyHex: publicKeyHexFromMasterKey(MASTER) });
   vi.stubGlobal(

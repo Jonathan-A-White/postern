@@ -16,6 +16,7 @@ import { encodeQuestion } from '../../src/services/questions';
 import { encodeThreadedMessage } from '../../src/services/threads';
 import { fixtureView } from '../../tests/support/cockpit-fixture';
 import { freezeClock, thawClock } from '../../tests/support/freeze-clock';
+import { settlePhone } from '../../tests/support/empty-phone';
 
 const BEAD = 'mw-q';
 const THREAD = `bead:${BEAD}`;
@@ -48,6 +49,7 @@ async function fresh(): Promise<void> {
   cleanup();
   forgetTaps();
   sequence = 0;
+  await settlePhone();
   await Promise.all([db.settings.clear(), db.view.clear(), db.answers.clear(), db.beadDetails.clear(), db.messages.clear(), db.outbox.clear()]);
 }
 

@@ -18,6 +18,7 @@ import { subscribeEvents, syncMessagesAndEvents } from '../../src/services/event
 import { encryptMessage } from '../../src/services/messages';
 import { fixtureView, MAYOR } from '../../tests/support/cockpit-fixture';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
+import { settlePhone } from '../../tests/support/empty-phone';
 
 const GOV = PrivateKey.fromHex('45'.repeat(32));
 const GOV_PUB = GOV.toPublicKey().toString();
@@ -72,6 +73,7 @@ async function fresh(): Promise<void> {
     return { matches: min ? 390 >= Number(min[1]) : false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
   });
   page = [];
+  await settlePhone();
   await Promise.all([db.settings.clear(), db.view.clear(), db.answers.clear(), db.messages.clear(), db.events.clear(), db.beadDetails.clear(), db.vault.clear()]);
   await eventsRepo.setCursor(4);
   const now = Date.now();

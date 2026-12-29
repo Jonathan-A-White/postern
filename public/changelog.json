@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.241",
+    "date": "2026-12-29",
+    "story": "mw-06ggew.162",
+    "kind": "fixed",
+    "text": "leaving Settings while a new account is being checked, then adding again, can no longer add the same account twice."
+  },
+  {
     "version": "0.8.240",
     "date": "2026-12-29",
     "story": "mw-06ggew.160",

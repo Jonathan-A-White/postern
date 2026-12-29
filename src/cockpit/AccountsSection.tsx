@@ -2,10 +2,10 @@
 // (a backend address, a name and which key: this phone's by default, a new one made at its door, or a recovery phrase pasted), checked with
 // that backend before anything is kept; Switch to, Rename and Remove (with a confirm: its key is not deleted). Every control says what a tap
 // does, and goes dead, saying so, while it works.
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Button, Card, Chip, SectionTitle, useAlive } from '../ui';
 import { removeAccount, renameAccount, switchAccount, type Account } from '../services/accounts';
-import { addAccountByUrl, type AddedAccount, type KeyChoice } from '../services/accountSetup';
+import { accountAddRunning, addAccountByUrl, beginAccountAdd, endAccountAdd, onAccountAddChange, type AddedAccount, type KeyChoice } from '../services/accountSetup';
 import { useAccounts } from './useAccounts';
 import { sayWriteFailed } from '../ui/writeFailed';
 
@@ -33,12 +33,13 @@ function AddForm({ onDone }: { onDone: (line: string) => void }) {
   const [name, setName] = useState('');
   const [choice, setChoice] = useState<Choice>('same');
   const [phrase, setPhrase] = useState('');
-  const [busy, setBusy] = useState(false);
+  // An add begun by a form he has since left keeps this one dead too (mw-06ggew.162).
+  const busy = useSyncExternalStore(onAccountAddChange, accountAddRunning, accountAddRunning);
   const [error, setError] = useState<string>();
   const alive = useAlive();
 
   async function submit() {
-    setBusy(true);
+    if (!beginAccountAdd()) return;
     setError(undefined);
     try {
       const key: KeyChoice = choice === 'pasted' ? { kind: 'pasted', phrase } : { kind: choice };
@@ -50,7 +51,7 @@ function AddForm({ onDone }: { onDone: (line: string) => void }) {
     } catch (err) {
       sayWriteFailed(alive(), words(err), setError, `“${name.trim() || url.trim()}”`);
     } finally {
-      if (alive()) setBusy(false);
+      endAccountAdd();
     }
   }
 

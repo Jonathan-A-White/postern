@@ -49,6 +49,36 @@ async function pastedKey(phrase: string): Promise<{ key: Uint8Array; row: VaultF
   return { key, row: { mode: 'phrase', ciphertext: wrapped.ciphertext, iv: wrapped.iv, salt, publicKeyHex: publicKeyHexFromMasterKey(key) } };
 }
 
+/** Adding an account is one piece of work at a time for the whole page load (mw-06ggew.162). The mark is kept here, not in the form,
+ * which is gone when he leaves Settings: come back to, a new form must still know, or a second add keeps the same account twice. */
+let adding = false;
+const addingListeners = new Set<() => void>();
+
+function markAdding(to: boolean): void {
+  adding = to;
+  for (const listener of addingListeners) listener();
+}
+
+/** False when an add is already going on: the caller must not start another. */
+export function beginAccountAdd(): boolean {
+  if (adding) return false;
+  markAdding(true);
+  return true;
+}
+
+export function endAccountAdd(): void {
+  markAdding(false);
+}
+
+export const accountAddRunning = (): boolean => adding;
+
+export function onAccountAddChange(listener: () => void): () => void {
+  addingListeners.add(listener);
+  return () => {
+    addingListeners.delete(listener);
+  };
+}
+
 /** Adds an account and says what the backend made of its key. Nothing is kept when the backend cannot be reached or the phrase is wrong. */
 export async function addAccountByUrl(input: AddAccountInput, options: AddAccountOptions = {}): Promise<AddedAccount> {
   const backendUrl = normalizeBackendUrl(input.backendUrl);

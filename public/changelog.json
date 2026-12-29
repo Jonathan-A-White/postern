@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.246",
+    "date": "2026-12-29",
+    "story": "mw-06ggew.143",
+    "kind": "fixed",
+    "text": "A step you have approved no longer asks to be approved again when you leave the screen and come back before it has run."
+  },
+  {
     "version": "0.8.245",
     "date": "2026-12-29",
     "story": "mw-06ggew.173",

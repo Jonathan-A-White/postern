@@ -105,7 +105,16 @@ export function NeedCard({ need, epicTitle, compact, index, status }: NeedCardPr
   const cardTxid = useMemo(() => questionTxidOf(need, inBeadThread), [need, inBeadThread]);
   // The card's txid at the moment of the tap: the thread read above lands a beat after the post does, and an answer sent in that
   // beat would name no card (mw-s8ksjw). A phone that holds the post names it; one that does not yet, sends the answer bare.
-  const cardTxidNow = async () => cardTxid ?? questionTxidOf(need, await messagesRepo.inThread(threadKey({ bead: need.bead })));
+  // A refused read sends it bare too: the answer does not need it (mw-06ggew.168).
+  const cardTxidNow = async () => {
+    if (cardTxid !== undefined) return cardTxid;
+    try {
+      return questionTxidOf(need, await messagesRepo.inThread(threadKey({ bead: need.bead })));
+    } catch (err) {
+      console.error('Could not read the thread for the card an answer names:', err);
+      return undefined;
+    }
+  };
   // That read can outlive the account he tapped in: the answer is that account's, so it is named if he has left it (mw-06ggew.136).
   const answerCard = async (words: string) => {
     const accountId = activeAccountDbId();

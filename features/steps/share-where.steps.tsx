@@ -14,6 +14,7 @@ import { lock, setKey } from '../../src/services/keySession';
 import { stopLive } from '../../src/services/live';
 import { sealDocument } from '../../src/services/documents';
 import { MAYOR, fixtureRecords, fixtureView } from '../../tests/support/cockpit-fixture';
+import { settlePhone } from '../../tests/support/empty-phone';
 
 const feature = await loadFeature('features/share-where.feature');
 
@@ -37,6 +38,7 @@ async function liveWithAScreenshot(): Promise<void> {
   stopLive();
   lock();
   vi.unstubAllGlobals();
+  await settlePhone();
   await Promise.all([db.vault.clear(), db.settings.clear(), db.messages.clear(), db.view.clear(), db.beadDetails.clear(), db.answers.clear(), db.shares.clear(), db.session.clear()]);
   await vaultRepo.save({ mode: 'phrase', ciphertext: new ArrayBuffer(48), iv: new Uint8Array(12), salt: new Uint8Array(16), publicKeyHex: HIM_PUB });
   const now = Date.now();

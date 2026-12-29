@@ -13,6 +13,7 @@ import { stopLive } from '../../src/services/live';
 import { currentToasts, dismissAllToasts } from '../../src/ui/toastStore';
 import { NOT_SAVED } from '../../src/ui/writeFailed';
 import { challengeResponse, isChallengeRequest } from '../../tests/support/challenge-fetch';
+import { settlePhone } from '../../tests/support/empty-phone';
 
 const doubles = vi.hoisted(() => ({
   sendCallLater: vi.fn<(ringTxid: string) => Promise<unknown>>(),
@@ -47,6 +48,7 @@ async function fresh(): Promise<void> {
   await settle();
   dismissAllToasts();
   window.history.pushState({}, '', '/?v=me');
+  await settlePhone();
   await Promise.all([db.session.clear(), db.vault.clear(), db.settings.clear()]);
   await vaultRepo.save({ mode: 'phrase', ciphertext: new ArrayBuffer(48), iv: new Uint8Array(12), salt: new Uint8Array(16), publicKeyHex: '02'.repeat(33) });
   vi.stubGlobal(

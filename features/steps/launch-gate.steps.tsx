@@ -18,6 +18,7 @@ import { lock } from '../../src/services/keySession';
 import { stopLive } from '../../src/services/live';
 import { createMnemonic, deriveAesKeyFromPhrase, deriveMasterKey, publicKeyHexFromMasterKey, wrapKey } from '../../src/services/vault';
 import { reloadPage } from '../../src/nav/reload';
+import { settlePhone } from '../../tests/support/empty-phone';
 
 vi.mock('../../src/nav/reload', () => ({ reloadPage: vi.fn() }));
 
@@ -47,6 +48,7 @@ async function fresh(): Promise<void> {
   forgetTidied();
   window.history.pushState({}, '', '/?v=needs');
   if (!db.isOpen()) await db.open();
+  await settlePhone();
   await Promise.all([db.vault.clear(), db.settings.clear(), db.messages.clear(), db.session.clear()]);
   await vaultRepo.save({ mode: 'phrase', ciphertext: new ArrayBuffer(48), iv: new Uint8Array(12), salt: new Uint8Array(16), publicKeyHex: '02'.padEnd(66, '1') });
 }

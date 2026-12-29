@@ -165,6 +165,80 @@ describe('apiFetch', () => {
   });
 });
 
+describe("a caller's signal ends the challenge request too (mw-gq6.2409)", () => {
+  /** A backend as fetch meets it: an unanswered request ends only when its own signal aborts, and one handed
+   * an aborted signal fails at once. `challenge` says what the nth challenge does: answer, or stay unanswered. */
+  function backend(challenge: (n: number) => Response | 'unanswered') {
+    const sent: string[] = [];
+    const challengeSignals: (AbortSignal | null | undefined)[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      sent.push(url);
+      init?.signal?.throwIfAborted();
+      if (!url.endsWith('/challenge')) return new Response(JSON.stringify({ error: 'refused', reason: 'nonce' }), { status: 401 });
+      challengeSignals.push(init?.signal);
+      const answer = challenge(challengeSignals.length);
+      if (answer !== 'unanswered') return answer;
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+      });
+    });
+    return { fetchImpl: fetchImpl as unknown as typeof fetch, sent, challengeSignals };
+  }
+
+  const call = (fetchImpl: typeof fetch, signal: AbortSignal) =>
+    apiFetch('/messages', { method: 'POST', body: 'x', signal }, { unlockedKey: MASTER_KEY, apiBase: '/api', fetchImpl });
+
+  it('rejects at once when aborted while its challenge is unanswered, and never sends the call', async () => {
+    const { fetchImpl, sent, challengeSignals } = backend(() => 'unanswered');
+    const caller = new AbortController();
+    const outcome = call(fetchImpl, caller.signal).catch((err: unknown) => err);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+
+    caller.abort();
+
+    expect(challengeSignals[0]?.aborted).toBe(true);
+    expect(await outcome).toBe(caller.signal.reason);
+    expect(sent).toEqual(['/api/challenge']);
+  });
+
+  it('does the same for the second challenge, aborted while its challenge is unanswered after a refused nonce', async () => {
+    const { fetchImpl, sent, challengeSignals } = backend((n) => (n === 1 ? challengeResponse() : 'unanswered'));
+    const caller = new AbortController();
+    const outcome = call(fetchImpl, caller.signal).catch((err: unknown) => err);
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+
+    caller.abort();
+
+    expect(challengeSignals[1]?.aborted).toBe(true);
+    expect(await outcome).toBe(caller.signal.reason);
+    expect(sent).toEqual(['/api/challenge', '/api/messages', '/api/challenge']);
+  });
+
+  it('sends neither request when its signal is already aborted', async () => {
+    const { fetchImpl, sent } = backend(() => challengeResponse());
+    const caller = new AbortController();
+    caller.abort();
+
+    await expect(call(fetchImpl, caller.signal)).rejects.toBe(caller.signal.reason);
+    expect(sent).toEqual([]);
+  });
+
+  it('signs and sends nothing when aborted as the challenge is answered', async () => {
+    const caller = new AbortController();
+    const { fetchImpl, sent } = backend(() => {
+      caller.abort();
+      return challengeResponse();
+    });
+    const sign = vi.spyOn(PrivateKey.prototype, 'sign');
+
+    await expect(call(fetchImpl, caller.signal)).rejects.toBe(caller.signal.reason);
+    expect(sign).not.toHaveBeenCalled();
+    expect(sent).toEqual(['/api/challenge']);
+    sign.mockRestore();
+  });
+});
+
 describe('apiAuth refuses to sign anything but a nonce (docs/protocol.md §17)', () => {
   it('never signs a "nonce" shaped like a hands approval, and sends nothing', async () => {
     const forged = `hands-approve/v1\n${'2d'.repeat(32)}\n1790000000\n`;

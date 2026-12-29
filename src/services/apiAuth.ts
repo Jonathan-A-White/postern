@@ -89,9 +89,12 @@ async function signedAuthorizationHeader(
   apiBase: string,
   fetchImpl: typeof fetch,
   request: { method: string; target: string; body: Uint8Array },
+  signal: AbortSignal | null | undefined,
 ): Promise<string> {
   const privateKey = PrivateKey.fromHex(Utils.toHex(Array.from(unlockedKey)));
-  const challengeResponse = await fetchWithin(fetchImpl, `${apiBase}/challenge`, undefined, false);
+  signal?.throwIfAborted();
+  // The caller's signal ends this request too: unanswered, it would hold an aborted call until the limit (mw-gq6.2409).
+  const challengeResponse = await fetchWithin(fetchImpl, `${apiBase}/challenge`, signal ? { signal } : undefined, false);
   if (!challengeResponse.ok) throw new BackendUnreachableError(`The backend could not be reached for a sign-in code (it answered ${challengeResponse.status}). Try again in a moment.`);
   const { nonce } = (await challengeResponse.json()) as { nonce: unknown };
   // The same key signs a hands step's approval (docs/protocol.md §17). A
@@ -100,6 +103,7 @@ async function signedAuthorizationHeader(
   // issues — is ever signed, and only inside the postern-v2 message.
   if (typeof nonce !== 'string' || !NONCE_SHAPE.test(nonce)) throw new Error('The backend sent a challenge that is not a nonce; nothing was signed.');
   const message = `postern-v2\n${request.method}\n${request.target}\n${await sha256Hex(request.body)}\n${nonce}`;
+  signal?.throwIfAborted(); // aborted as the nonce arrived or the body was hashed: nothing is signed
   const signature = privateKey.sign(message).toDER('hex') as string;
   return `Postern2 ${privateKey.toPublicKey().toString()}:${nonce}:${signature}`;
 }
@@ -147,7 +151,8 @@ export async function apiFetch(
   const attempt = async (): Promise<Response> => {
     const headers = new Headers(init?.headers);
     if (options.unlockedKey && request) {
-      headers.set('Authorization', await signedAuthorizationHeader(options.unlockedKey, apiBase, fetchImpl, request));
+      headers.set('Authorization', await signedAuthorizationHeader(options.unlockedKey, apiBase, fetchImpl, request, init?.signal));
+      init?.signal?.throwIfAborted(); // aborted since it was signed: nothing is sent
     }
     return fetchWithin(fetchImpl, url, { ...init, headers }, sent);
   };

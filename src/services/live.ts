@@ -511,7 +511,7 @@ export function parseEventBlock(block: string): { event: string; data: string } 
 }
 
 async function listen(key: Uint8Array, signal: AbortSignal): Promise<void> {
-  // The sign-in code the stream is opened with takes no signal, so the whole opening is cut with it (mw-gq6.1573).
+  // The signal ends apiFetch's requests (mw-gq6.2409); the wait for the whole opening is cut with it too (mw-gq6.1573).
   const response = await orAborted(apiFetch('/events', { headers: { Accept: 'text/event-stream' }, signal }, { unlockedKey: key }), signal);
   if (!response.ok || !response.body) throw new Error(`The event stream answered ${response.status}.`);
   signal.throwIfAborted(); // answered as the session ended: the line is not this one's to say Live

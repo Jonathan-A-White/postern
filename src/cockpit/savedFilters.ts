@@ -6,21 +6,19 @@ import { useLiveQuery } from './hooks';
 
 const SAVED_KEY = 'saved-filters';
 
+const listOf = (value: unknown): SavedFilter[] => (Array.isArray(value) ? (value as SavedFilter[]) : []);
+const without = (value: unknown, name: string): SavedFilter[] => listOf(value).filter((existing) => existing.name !== name);
+
 export async function loadSavedFilters(): Promise<SavedFilter[]> {
-  const value = (await settingsRepo.get(SAVED_KEY)) as SavedFilter[] | undefined;
-  return Array.isArray(value) ? value : [];
+  return listOf(await settingsRepo.get(SAVED_KEY));
 }
 
 export async function saveFilter(saved: SavedFilter): Promise<void> {
-  const all = (await loadSavedFilters()).filter((existing) => existing.name !== saved.name);
-  await settingsRepo.set(SAVED_KEY, [...all, saved]);
+  await settingsRepo.update(SAVED_KEY, (value) => [...without(value, saved.name), saved]);
 }
 
 export async function deleteFilter(name: string): Promise<void> {
-  await settingsRepo.set(
-    SAVED_KEY,
-    (await loadSavedFilters()).filter((existing) => existing.name !== name),
-  );
+  await settingsRepo.update(SAVED_KEY, (value) => without(value, name));
 }
 
 export function useSavedFilters(): SavedFilter[] {

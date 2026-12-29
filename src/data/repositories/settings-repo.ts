@@ -1,4 +1,5 @@
-import { db, storeOf, type ArchiveChoices, type PromptsCache } from '../db';
+import Dexie from 'dexie';
+import { activeAccountDbId, db, storeOf, type ArchiveChoices, type PromptsCache } from '../db';
 import { accountsRepo } from './accounts-repo';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../push/classOptions';
 import type { NotificationSettingsMap } from '../../push/classOptions';
@@ -25,6 +26,17 @@ export const settingsRepo = {
 
   async set(key: string, value: unknown, accountId?: string): Promise<void> {
     await storeOf(accountId).settings.put({ key, value });
+  },
+
+  /** Puts what `change` makes of the stored value, the read and the write one transaction on the store of the account
+   * active at the call: a switch in between moves neither, and two changes made together both stay. It writes through
+   * `set`, the one write of a named key; `waitFor` keeps the transaction open however late that answers. */
+  async update(key: string, change: (value: unknown) => unknown, accountId = activeAccountDbId()): Promise<void> {
+    const store = storeOf(accountId);
+    await store.transaction('rw', store.settings, async () => {
+      const row = await store.settings.get(key);
+      await Dexie.waitFor(settingsRepo.set(key, change(row?.value), accountId));
+    });
   },
 
   /** The stored per-class notification switches, or mw-f758y.5's decided
@@ -61,11 +73,7 @@ export const settingsRepo = {
 
   /** Records that he archived (or brought back) a thread, stamped now. */
   async setThreadArchived(key: string, archived: boolean): Promise<void> {
-    await db.transaction('rw', db.settings, async () => {
-      const row = await db.settings.get(THREAD_ARCHIVE_KEY);
-      const choices = (row?.value as ArchiveChoices | undefined) ?? {};
-      await db.settings.put({ key: THREAD_ARCHIVE_KEY, value: { ...choices, [key]: { archived, at: Date.now() } } });
-    });
+    await settingsRepo.update(THREAD_ARCHIVE_KEY, (value) => ({ ...(value as ArchiveChoices | undefined), [key]: { archived, at: Date.now() } }));
   },
 
   /** The ring he last opened the Talk line from (docs/protocol.md §21). */

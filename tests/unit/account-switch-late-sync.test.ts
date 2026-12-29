@@ -7,6 +7,7 @@
 // (or its parts queued, or its card read) when he switches.
 // mw-ncb3zqc: and so is what he said, though the recogniser's last words or the voice note come back after the switch.
 // mw-06ggew.158: and a key he is making, restoring or unlocking, though the passkey or the derivation answers after it.
+// mw-06ggew.165: and a filter he saves or deletes, or a thread he archives, though the list is still being read.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
 import { PrivateKey, Transaction } from '@bsv/sdk';
@@ -26,10 +27,12 @@ import { keepFailedWords } from '../../src/cockpit/useDraft';
 import { currentToasts } from '../../src/ui/toastStore';
 import { NeedCard } from '../../src/cockpit/NeedCard';
 import { forgetTaps, useOneTap } from '../../src/cockpit/oneTap';
+import { deleteFilter, saveFilter } from '../../src/cockpit/savedFilters';
 import { sendToThread, sendTurn } from '../../src/cockpit/send';
 import { useTalkLine } from '../../src/cockpit/useTalkLine';
 import { accountDb, activateAccountDb, db } from '../../src/data/db';
 import { accountsRepo, draftsRepo, messagesRepo, outboxRepo, settingsRepo, vaultRepo } from '../../src/data/repositories';
+import { EMPTY_FILTER, type SavedFilter } from '../../src/model/filter';
 import { EMPTY_SETTING, recordedWords } from '../../src/model/ideasOnly';
 import type { Need } from '../../src/model/view';
 import { forgetHeardIdeasOnly } from '../../src/services/ideasOnly';
@@ -1074,5 +1077,83 @@ describe('mw-06ggew.158: a key made, restored or unlocked while he switches acco
     expect((await accountDb(account.id).vault.get('default'))?.publicKeyHex).toBe(publicKeyHexFromMasterKey(KEY_A));
     await switchAccount(account.id);
     expect(getKey()).toEqual(KEY_A);
+  });
+});
+
+describe('mw-06ggew.165: a filter saved or deleted, or a thread archived, while he switches account is the account’s he did it in', () => {
+  const filter = (name: string): SavedFilter => ({ name, filter: EMPTY_FILTER });
+  const FILTERS = 'saved-filters';
+  const ARCHIVE = 'threadArchive';
+  const kept = { old: { archived: true, at: 1 } };
+
+  const read = async (accountId: string, key: string) => (await accountDb(accountId).settings.get(key))?.value;
+  const names = async (accountId: string) => ((await read(accountId, FILTERS)) as SavedFilter[]).map((saved) => saved.name);
+
+  beforeEach(async () => {
+    for (const [accountId, name] of [['1', 'mine'], [b.id, 'Luke’s']]) {
+      await accountDb(accountId).settings.bulkPut([
+        { key: FILTERS, value: [filter(name)] },
+        { key: ARCHIVE, value: kept },
+      ]);
+    }
+  });
+
+  /** The next read of the second account's settings has its row, and does not hand it over until the gate opens.
+   * The second account's: the first's store holds the list of accounts too, so a held transaction there holds the switch. */
+  function holdRead() {
+    const gate = deferred();
+    let held = false;
+    const table = accountDb(b.id).settings;
+    const real = table.get.bind(table);
+    vi.spyOn(table, 'get').mockImplementationOnce((async (key: string) => {
+      const row = await real(key);
+      held = true;
+      await Dexie.waitFor(gate.promise);
+      return row;
+    }) as never);
+    return { gate, held: () => held };
+  }
+
+  /** He is in the second account, taps, and is in the first before the read is back. */
+  async function switchedMidRead(write: () => Promise<void>): Promise<void> {
+    await switchAccount(b.id);
+    const { gate, held } = holdRead();
+    const writing = write();
+    await until(held);
+    await switchAccount('1');
+    gate.resolve();
+    await writing;
+  }
+
+  async function expectTheFirstAsItWas(): Promise<void> {
+    expect(await names('1')).toEqual(['mine']);
+    expect(await read('1', ARCHIVE)).toEqual(kept);
+  }
+
+  it('a saved filter', async () => {
+    await switchedMidRead(() => saveFilter(filter('new')));
+
+    await expectTheFirstAsItWas();
+    expect(await names(b.id)).toEqual(['Luke’s', 'new']);
+  });
+
+  it('a deleted filter', async () => {
+    await switchedMidRead(() => deleteFilter('Luke’s'));
+
+    await expectTheFirstAsItWas();
+    expect(await names(b.id)).toEqual([]);
+  });
+
+  it('an archived thread', async () => {
+    await switchedMidRead(() => settingsRepo.setThreadArchived('luke garden', true));
+
+    await expectTheFirstAsItWas();
+    expect(await read(b.id, ARCHIVE)).toEqual({ ...kept, 'luke garden': { archived: true, at: expect.any(Number) } });
+  });
+
+  it('two filters saved together are both kept', async () => {
+    await Promise.all([saveFilter(filter('one')), saveFilter(filter('two'))]);
+
+    expect(await names('1')).toEqual(['mine', 'one', 'two']);
   });
 });

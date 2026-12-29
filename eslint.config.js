@@ -4,6 +4,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 import { defineConfig, globalIgnores } from 'eslint/config';
+import noUtcDay from 'pwa-kit/day/eslint';
 import noOneshotFindAssert from './eslint-rules/no-oneshot-find-assert.js';
 import noRealTimeWait from './eslint-rules/no-real-time-wait.js';
 import layers from './eslint-rules/layers.js';
@@ -38,6 +39,12 @@ export default defineConfig([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+  },
+  {
+    // mw-mr4xgrw.245: no day key cut from the UTC day, and no Date made from a bare day (tests/unit/lint-no-utc-day.test.ts).
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.{ts,tsx}'],
+    ...noUtcDay,
   },
   {
     // inside src/services a chain module is './name'; elsewhere './send' may be some other module's own

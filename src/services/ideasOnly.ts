@@ -138,7 +138,14 @@ export async function recordedNoteNow(accountId: string = accountsRepo.activeNow
   const left = accountId !== accountsRepo.activeNow().id;
   const key = left ? undefined : getKey();
   if (!left && !key) return undefined;
-  const stored = (await accountsRepo.list()).find((account) => account.id === accountId)?.ideasOnly;
+  let stored: IdeasOnlyKept | undefined;
+  try {
+    stored = (await accountsRepo.list()).find((account) => account.id === accountId)?.ideasOnly;
+  } catch (err) {
+    // The message goes without the note: the send does not need this read (mw-06ggew.168).
+    console.error('Could not read the Ideas only note for a send:', err);
+    return undefined;
+  }
   const keyHex = key ? publicKeyHexFromMasterKey(key) : stored?.key;
   if (!keyHex) return undefined;
   const kept = newerIdeasOnly(keyHex, stored, heardIdeasOnly(accountId, keyHex));
